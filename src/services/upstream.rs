@@ -23,7 +23,11 @@ fn build_clients_with(
     };
     // Every profile's client has the same settings, and building one loads the system root
     // certificates. A `Client` is a cheap handle, so one build serves all profiles.
-    let shared = new_builder()
+    let mut builder = new_builder();
+    if config.copilot_business_only {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let shared = builder
         .pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
@@ -78,6 +82,42 @@ mod tests {
         assert!(
             error.starts_with("failed to build http client for profile alpha: "),
             "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn business_only_disables_redirects() {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::path};
+        let server = MockServer::start().await;
+        Mock::given(path("/start"))
+            .respond_with(ResponseTemplate::new(302).insert_header("location", "/end"))
+            .mount(&server)
+            .await;
+        Mock::given(path("/end"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut config = config();
+        let client = build_clients(&config).unwrap().remove("alpha").unwrap();
+        assert_eq!(
+            client
+                .get(format!("{}/start", server.uri()))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            reqwest::StatusCode::OK
+        );
+        config.copilot_business_only = true;
+        let client = build_clients(&config).unwrap().remove("alpha").unwrap();
+        assert_eq!(
+            client
+                .get(format!("{}/start", server.uri()))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            reqwest::StatusCode::FOUND
         );
     }
 }

@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
-use super::copilot_auth::CopilotAuth;
 use super::keep_warm_config::KeepWarmConfig;
 use super::local_serving_config::LocalServingConfig;
 use super::local_tuner_config::LocalTunerConfig;
@@ -56,6 +55,8 @@ pub struct HubConfig {
     pub store_kind: String,
     pub store_path: Option<String>,
     pub auto_update: bool,
+    /// Reject individual Copilot endpoints and require business for native sessions.
+    pub copilot_business_only: bool,
     /// Inject `role:"assistant"` into the first streamed delta when the
     /// upstream omits it. Opt-out (`LLM_HUB_STREAM_ROLE=false`): the clients
     /// this repairs cannot set a request header, so it defaults on.
@@ -141,6 +142,12 @@ impl HubConfig {
             vars.get(&format!("{PREFIX}{key}"))
                 .map(|v| v.trim().to_string())
         };
+        let copilot_business_only = match get("COPILOT_BUSINESS_ONLY").as_deref() {
+            None | Some("") => false,
+            Some(value) if is_truthy(value) => true,
+            Some(value) if is_falsy(value) => false,
+            Some(_) => return Err("LLM_HUB_COPILOT_BUSINESS_ONLY must be a boolean".into()),
+        };
 
         let profile_names = match get("PROFILES") {
             Some(list) if !list.is_empty() => list
@@ -168,10 +175,11 @@ impl HubConfig {
         let mut usage_sources = HashMap::new();
         let mut profile_errors = Vec::new();
         for name in &profile_names {
-            let parsed = Self::parse_profile(name, vars, quota_cooldown).and_then(|profile| {
-                let sources = usage_sources_from_map(std::slice::from_ref(&profile), vars)?;
-                Ok((profile, sources))
-            });
+            let parsed = Self::parse_profile(name, vars, quota_cooldown, copilot_business_only)
+                .and_then(|profile| {
+                    let sources = usage_sources_from_map(std::slice::from_ref(&profile), vars)?;
+                    Ok((profile, sources))
+                });
             match parsed {
                 Ok((profile, sources)) => {
                     profiles.push(profile);
@@ -278,6 +286,7 @@ impl HubConfig {
             store_kind: get("STORE").unwrap_or_else(|| "sqlite".to_string()),
             store_path: get("STORE_PATH").filter(|v| !v.is_empty()),
             auto_update: get("AUTO_UPDATE").is_none_or(|v| !is_falsy(&v)),
+            copilot_business_only,
             stream_role_inject: get("STREAM_ROLE").is_none_or(|v| !is_falsy(&v)),
             copilot_guard_models: get("COPILOT_GUARD_MODELS").map_or_else(
                 || DEFAULT_COPILOT_GUARD_MODELS.map(String::from).to_vec(),
@@ -313,6 +322,7 @@ impl HubConfig {
         name: &str,
         vars: &HashMap<String, String>,
         global_quota_cooldown: Option<Duration>,
+        copilot_business_only: bool,
     ) -> Result<ProfileConfig, String> {
         if name.contains('/') {
             return Err(format!("profile name may not contain '/': {name}"));
@@ -382,12 +392,13 @@ impl HubConfig {
             global_quota_cooldown,
         )?;
         let api_key = get("API_KEY").unwrap_or_default();
-        let copilot = CopilotAuth::from_env(&upper, &get)?;
-        if copilot.is_some() && !api_key.is_empty() {
-            return Err(format!(
-                "LLM_HUB_{upper}_AUTH and LLM_HUB_{upper}_API_KEY cannot both be set: AUTH supplies the upstream credential"
-            ));
-        }
+        let copilot = crate::configs::copilot_auth::for_profile(
+            &upper,
+            &get,
+            &base_url,
+            &api_key,
+            copilot_business_only,
+        )?;
 
         Ok(ProfileConfig {
             name: name.to_string(),
@@ -616,6 +627,63 @@ mod tests {
             ),
             ("LLM_HUB_GROQ_API_KEY".into(), "gsk-abc".into()),
         ])
+    }
+
+    #[test]
+    fn business_only_rejects_individual_profile_and_github_endpoints() {
+        let mut vars = base_vars();
+        vars.insert("LLM_HUB_COPILOT_BUSINESS_ONLY".into(), "true".into());
+        vars.insert(
+            "LLM_HUB_OPENAI_BASE_URL".into(),
+            "https://API.INDIVIDUAL.githubcopilot.com.".into(),
+        );
+        assert!(HubConfig::from_map(&vars).is_err());
+        vars.insert(
+            "LLM_HUB_OPENAI_BASE_URL".into(),
+            "https://api.githubcopilot.com".into(),
+        );
+        assert!(HubConfig::from_map(&vars).is_err());
+        vars.insert(
+            "LLM_HUB_OPENAI_BASE_URL".into(),
+            "https://api.business.githubcopilot.com".into(),
+        );
+        vars.insert("LLM_HUB_OPENAI_AUTH".into(), "github-copilot".into());
+        vars.remove("LLM_HUB_OPENAI_API_KEY");
+        vars.insert(
+            "LLM_HUB_OPENAI_GITHUB_API_URL".into(),
+            "https://api.githubcopilot.com".into(),
+        );
+        assert!(HubConfig::from_map(&vars).is_err());
+        vars.remove("LLM_HUB_OPENAI_GITHUB_API_URL");
+        let config = HubConfig::from_map(&vars).unwrap();
+        assert!(
+            config
+                .profile("openai")
+                .unwrap()
+                .copilot
+                .as_ref()
+                .unwrap()
+                .business_only
+        );
+        vars.insert(
+            "LLM_HUB_OPENAI_GITHUB_DOMAIN".into(),
+            "individual.githubcopilot.com".into(),
+        );
+        assert!(HubConfig::from_map(&vars).is_err());
+    }
+
+    #[test]
+    fn business_only_is_opt_in_and_rejects_invalid_values() {
+        let mut vars = base_vars();
+        vars.insert(
+            "LLM_HUB_OPENAI_BASE_URL".into(),
+            "https://api.individual.githubcopilot.com".into(),
+        );
+        assert!(!HubConfig::from_map(&vars).unwrap().copilot_business_only);
+        vars.insert("LLM_HUB_COPILOT_BUSINESS_ONLY".into(), "false".into());
+        assert!(HubConfig::from_map(&vars).is_ok());
+        vars.insert("LLM_HUB_COPILOT_BUSINESS_ONLY".into(), "tru".into());
+        assert!(HubConfig::from_map(&vars).is_err());
     }
 
     #[test]

@@ -326,6 +326,7 @@ mod tests {
             github_api_url: api_url.to_string(),
             gh_path: "gh".to_string(),
             gh_user: None,
+            business_only: false,
         }
     }
 

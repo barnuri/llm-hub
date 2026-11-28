@@ -110,6 +110,13 @@ impl CopilotSessionCache {
                 lookup_user(client, profile, auth, github_token, now_secs).await?
             }
         };
+        if auth.business_only
+            && session.api_base.as_deref() != Some("https://api.business.githubcopilot.com")
+        {
+            return Err(format!(
+                "profile {profile}: Copilot did not report the business API endpoint. Use a business-authorized account"
+            ));
+        }
         let result = (session.bearer.clone(), session.api_base.clone());
         *slot = Some(session);
         Ok(result)
@@ -390,6 +397,7 @@ mod tests {
             github_api_url: api_url.to_string(),
             gh_path: "gh".to_string(),
             gh_user: None,
+            business_only: false,
         }
     }
 
@@ -452,6 +460,44 @@ mod tests {
             "chat_enabled": true,
             "endpoints": {"api": BUSINESS_API},
         }))
+    }
+
+    #[tokio::test]
+    async fn business_only_accepts_reported_business_for_both_flows() {
+        let server = MockServer::start().await;
+        mount_exchange(&server, token_body(NOW + 1800, 1500), 1).await;
+        mount_user(&server, business_user(), 1).await;
+        let client = crate::services::http_client::client();
+        for mut auth in [vscode_auth(&server), opencode_auth(&server)] {
+            auth.business_only = true;
+            let cache = vscode_cache(&auth);
+            let (_, base) = cache.get_at(&client, PROFILE, &auth, NOW).await.unwrap();
+            assert_eq!(base.as_deref(), Some(BUSINESS_API));
+        }
+    }
+
+    #[tokio::test]
+    async fn business_only_rejects_individual_and_missing_endpoints() {
+        for endpoint in [Some("https://api.individual.githubcopilot.com"), None] {
+            let server = MockServer::start().await;
+            let body = json!({"chat_enabled": true, "endpoints": {"api": endpoint}});
+            mount_user(&server, ResponseTemplate::new(200).set_body_json(body), 2).await;
+            let client = crate::services::http_client::client();
+            let mut auth = opencode_auth(&server);
+            auth.business_only = true;
+            let cache = vscode_cache(&auth);
+            assert!(cache.get_at(&client, PROFILE, &auth, NOW).await.is_err());
+            auth.business_only = false;
+            assert_eq!(
+                cache
+                    .get_at(&client, PROFILE, &auth, NOW)
+                    .await
+                    .unwrap()
+                    .1
+                    .as_deref(),
+                endpoint
+            );
+        }
     }
 
     #[tokio::test]

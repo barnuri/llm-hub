@@ -15,6 +15,12 @@ uses it only when Copilot reports no API endpoint of its own. Do not set `API_KE
 with `AUTH`: the hub rejects that config. Every native Copilot variable is in
 [Configuration](configuration.md#per-profile-native-copilot).
 
+Set `LLM_HUB_COPILOT_BUSINESS_ONLY=true` to require the business endpoint for native Copilot
+profiles. The hub discovers the endpoint from GitHub and rejects a missing, individual, or other
+endpoint instead of falling back. It rejects configured individual Copilot URLs and non-business
+Copilot URLs on profiles without native auth. It disables upstream redirects for all profiles. The
+setting does not control external proxies.
+
 ### Flows
 
 | `AUTH` | Flow | GitHub token |

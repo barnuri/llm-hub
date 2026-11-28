@@ -12,6 +12,8 @@ pub struct CopilotAuth {
     pub github_api_url: String,
     pub gh_path: String,
     pub gh_user: Option<String>,
+    /// Require the API endpoint reported by Copilot to be the business endpoint.
+    pub business_only: bool,
 }
 
 impl CopilotAuth {
@@ -90,6 +92,7 @@ impl CopilotAuth {
                 .filter(|v| !v.is_empty())
                 .unwrap_or_else(|| DEFAULT_GH_PATH.to_string()),
             gh_user,
+            business_only: false,
         }))
     }
 }
@@ -107,6 +110,77 @@ fn normalize_domain(raw: &str) -> Option<String> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
     is_host.then(|| host.to_ascii_lowercase())
+}
+
+fn is_individual_host(host: Option<&str>) -> bool {
+    host.is_some_and(|host| {
+        let host = host.trim_end_matches('.');
+        host.eq_ignore_ascii_case("individual.githubcopilot.com")
+            || host
+                .to_ascii_lowercase()
+                .ends_with(".individual.githubcopilot.com")
+    })
+}
+
+fn is_non_business_copilot_host(host: Option<&str>) -> bool {
+    host.is_some_and(|host| {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        (host == "githubcopilot.com" || host.ends_with(".githubcopilot.com"))
+            && host != "api.business.githubcopilot.com"
+    })
+}
+
+pub(crate) fn for_profile(
+    upper: &str,
+    get: &dyn Fn(&str) -> Option<String>,
+    base_url: &str,
+    api_key: &str,
+    business_only: bool,
+) -> Result<Option<CopilotAuth>, String> {
+    let mut auth = CopilotAuth::from_env(upper, get)?;
+    apply_business_policy(upper, base_url, &mut auth, business_only)?;
+    if auth.is_some() && !api_key.is_empty() {
+        return Err(format!(
+            "LLM_HUB_{upper}_AUTH and LLM_HUB_{upper}_API_KEY cannot both be set: AUTH supplies the upstream credential"
+        ));
+    }
+    Ok(auth)
+}
+
+fn apply_business_policy(
+    upper: &str,
+    base_url: &str,
+    auth: &mut Option<CopilotAuth>,
+    enabled: bool,
+) -> Result<(), String> {
+    if !enabled {
+        return Ok(());
+    }
+    let url = reqwest::Url::parse(base_url)
+        .map_err(|_| format!("LLM_HUB_{upper}_BASE_URL is not a valid URL"))?;
+    if is_individual_host(url.host_str())
+        || (auth.is_none() && is_non_business_copilot_host(url.host_str()))
+    {
+        return Err(format!(
+            "LLM_HUB_{upper}_BASE_URL cannot use a non-business Copilot endpoint when LLM_HUB_COPILOT_BUSINESS_ONLY is enabled"
+        ));
+    }
+    if let Some(auth) = auth {
+        auth.business_only = true;
+        if is_non_business_copilot_host(Some(&auth.github_domain)) {
+            return Err(format!(
+                "LLM_HUB_{upper}_GITHUB_DOMAIN cannot use a non-business Copilot endpoint when LLM_HUB_COPILOT_BUSINESS_ONLY is enabled"
+            ));
+        }
+        let url = reqwest::Url::parse(&auth.github_api_url)
+            .map_err(|_| format!("LLM_HUB_{upper}_GITHUB_API_URL is not a valid URL"))?;
+        if is_non_business_copilot_host(url.host_str()) {
+            return Err(format!(
+                "LLM_HUB_{upper}_GITHUB_API_URL cannot use a non-business Copilot endpoint when LLM_HUB_COPILOT_BUSINESS_ONLY is enabled"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -141,6 +215,7 @@ mod tests {
                 github_api_url: "https://api.github.com".into(),
                 gh_path: "gh".into(),
                 gh_user: None,
+                business_only: false,
             }
         );
     }

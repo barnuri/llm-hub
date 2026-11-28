@@ -646,7 +646,11 @@ async fn run_copilot_command() -> Result<(), String> {
         }
         return Ok(());
     }
-    let client = crate::services::http_client::builder()
+    let mut builder = crate::services::http_client::builder();
+    if config.copilot_business_only {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
+    let client = builder
         .user_agent(format!("llm-hub/{VERSION}"))
         .build()
         .map_err(|e| e.to_string())?;

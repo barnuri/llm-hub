@@ -118,6 +118,7 @@ mod tests {
             github_api_url: "https://api.github.com".to_string(),
             gh_path: "gh".to_string(),
             gh_user: None,
+            business_only: false,
         }
     }
 
