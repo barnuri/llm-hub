@@ -9,6 +9,9 @@ target/
 node_modules/
 docs/demo-video/
 llm-hub.db
+llm-hub.db-shm
+llm-hub.db-wal
+.claude/skills/smart-auto-improve/local/
 logs/
 llm-hub.log
 
