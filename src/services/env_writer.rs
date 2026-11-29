@@ -33,8 +33,9 @@ const OPERATOR_ONLY_KEYS: [&str; 25] = [
     "TUNER_APPLY_TIMEOUT_MS",
     "BUDGET_MONTHLY_USD",
 ];
-/// Global keys a profile named `extensions`, `local`, `notify` or `budget` would otherwise claim as its own lines.
-const GLOBAL_KEYS: [&str; 12] = [
+/// Global keys that a profile with the same prefix would otherwise claim.
+const GLOBAL_KEYS: [&str; 13] = [
+    "COPILOT_BUSINESS_ONLY",
     "EXTENSIONS_DISABLED",
     "EXTENSIONS_FILE",
     "LOCAL_TUNER",
@@ -510,6 +511,28 @@ mod tests {
             "{content}"
         );
         assert!(!content.contains("BASE_URL"), "{content}");
+    }
+
+    #[test]
+    fn copilot_profile_changes_keep_the_business_only_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "LLM_HUB_COPILOT_BUSINESS_ONLY=true\n").unwrap();
+        let mut profile = sample_profile();
+        profile.name = "copilot".into();
+
+        upsert_profile(&path, &profile, &["copilot".to_string()]).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("LLM_HUB_COPILOT_BUSINESS_ONLY=true\n")
+        );
+        remove_profile(&path, "copilot", &[]).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("LLM_HUB_COPILOT_BUSINESS_ONLY=true\n")
+        );
     }
 
     #[test]

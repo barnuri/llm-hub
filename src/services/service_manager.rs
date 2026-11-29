@@ -119,8 +119,28 @@ where
     allow(dead_code, reason = "Only the macOS service manager uses it")
 )]
 pub fn render_launchd_plist(exe: &Path, cwd: &Path) -> String {
+    render_launchd_plist_with_environment(exe, cwd, &[])
+}
+
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "Only the macOS service manager uses it")
+)]
+fn render_launchd_plist_with_environment(
+    exe: &Path,
+    cwd: &Path,
+    env: &[(String, String)],
+) -> String {
     let exe = xml_escape(exe.display());
     let cwd = xml_escape(cwd.display());
+    let mut extra_env = String::new();
+    for (key, value) in env {
+        extra_env.push_str("        <key>");
+        extra_env.push_str(&xml_escape(key));
+        extra_env.push_str("</key>\n        <string>");
+        extra_env.push_str(&xml_escape(value));
+        extra_env.push_str("</string>\n");
+    }
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -142,7 +162,7 @@ pub fn render_launchd_plist(exe: &Path, cwd: &Path) -> String {
         <string>{SERVICE_PORT}</string>
         <key>LLM_HUB_BIND</key>
         <string>{SERVICE_BIND}</string>
-    </dict>
+{extra_env}    </dict>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
@@ -155,6 +175,43 @@ pub fn render_launchd_plist(exe: &Path, cwd: &Path) -> String {
 </plist>
 "#
     )
+}
+
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "Only the macOS service manager uses it")
+)]
+fn preserved_launchd_environment(json: &[u8]) -> Result<Vec<(String, String)>, String> {
+    const KEYS: &[&str] = &[
+        "LLM_HUB_COPILOT_BUSINESS_ONLY",
+        "LLM_HUB_COPILOT_AUTH",
+        "LLM_HUB_COPILOT_GITHUB_TOKEN_SOURCE",
+        "LLM_HUB_COPILOT_GH_USER",
+        "LLM_HUB_COPILOT_GH_PATH",
+        "LLM_HUB_COPILOT_BASE_URL",
+        "LLM_HUB_COPILOT_GITHUB_DOMAIN",
+        "LLM_HUB_COPILOT_GITHUB_API_URL",
+    ];
+    let value: serde_json::Value = serde_json::from_slice(json)
+        .map_err(|_| "cannot parse existing LaunchAgent".to_string())?;
+    let root = value
+        .as_object()
+        .ok_or("existing LaunchAgent is not a dictionary")?;
+    let Some(env) = root.get("EnvironmentVariables") else {
+        return Ok(Vec::new());
+    };
+    let env = env
+        .as_object()
+        .ok_or("LaunchAgent environment is not a dictionary")?;
+    KEYS.iter()
+        .filter_map(|key| env.get(*key).map(|value| (*key, value)))
+        .map(|(key, value)| {
+            value
+                .as_str()
+                .map(|value| (key.to_string(), value.to_string()))
+                .ok_or_else(|| format!("LaunchAgent {key} is not a string"))
+        })
+        .collect()
 }
 
 #[cfg_attr(
@@ -251,12 +308,17 @@ fn install_launchd_agent(
     cwd: &Path,
     mut run: impl FnMut(&str, &[&str]) -> Result<(), String>,
     is_loaded: impl FnMut(&str) -> bool,
-    firewall_on: bool,
+    options: (bool, &[(String, String)]),
 ) -> Result<(), String> {
     if let Some(dir) = plist.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(plist, render_launchd_plist(exe, cwd)).map_err(|e| e.to_string())?;
+    let contents = if options.1.is_empty() {
+        render_launchd_plist(exe, cwd)
+    } else {
+        render_launchd_plist_with_environment(exe, cwd, options.1)
+    };
+    std::fs::write(plist, contents).map_err(|e| e.to_string())?;
     println!("wrote {}", plist.display());
     let domain = format!("gui/{uid}");
     let plist_arg = plist.display().to_string();
@@ -268,7 +330,7 @@ fn install_launchd_agent(
     }
     wait_until_unloaded(&target, is_loaded);
     run("launchctl", &["bootstrap", &domain, &plist_arg])?;
-    if firewall_on {
+    if options.0 {
         allow_through_firewall(exe, run);
     }
     println!("service {SERVICE_LABEL} installed and running");
@@ -459,18 +521,35 @@ mod platform {
 
     use crate::consts::SERVICE_LABEL;
 
-    use super::{FIREWALL, install_launchd_agent, run, uninstall_launchd_agent};
+    use super::{
+        FIREWALL, install_launchd_agent, preserved_launchd_environment, run,
+        uninstall_launchd_agent,
+    };
 
     pub fn install(exe: &Path, cwd: &Path) -> Result<(), String> {
+        let plist = plist_path()?;
+        let environment = if plist.try_exists().map_err(|e| e.to_string())? {
+            let output = std::process::Command::new("/usr/bin/plutil")
+                .args(["-convert", "json", "-o", "-", "--"])
+                .arg(&plist)
+                .output()
+                .map_err(|e| format!("cannot read existing LaunchAgent: {e}"))?;
+            if !output.status.success() {
+                return Err("cannot convert existing LaunchAgent".to_string());
+            }
+            preserved_launchd_environment(&output.stdout)?
+        } else {
+            Vec::new()
+        };
         let firewall_on = firewall_enabled();
         install_launchd_agent(
-            &plist_path()?,
+            &plist,
             &uid()?,
             exe,
             cwd,
             run,
             is_loaded,
-            firewall_on,
+            (firewall_on, &environment),
         )
     }
 
@@ -867,6 +946,29 @@ mod tests {
     }
 
     #[test]
+    fn launchd_environment_preserves_only_copilot_settings_and_escapes_values() {
+        let env = preserved_launchd_environment(
+            br#"{"EnvironmentVariables":{"LLM_HUB_COPILOT_BUSINESS_ONLY":"true","LLM_HUB_COPILOT_GH_PATH":"/a&b","SECRET":"do-not-copy"}}"#,
+        )
+        .unwrap();
+        let out = render_launchd_plist_with_environment(Path::new("/exe"), Path::new("/cwd"), &env);
+        assert!(
+            out.contains("<key>LLM_HUB_COPILOT_BUSINESS_ONLY</key>\n        <string>true</string>")
+        );
+        assert!(out.contains("<string>/a&amp;b</string>"));
+        assert!(!out.contains("do-not-copy"));
+        assert!(preserved_launchd_environment(br"{}").unwrap().is_empty());
+        assert!(preserved_launchd_environment(b"not json").is_err());
+        assert!(preserved_launchd_environment(br#"{"EnvironmentVariables":[]}"#).is_err());
+        assert!(
+            preserved_launchd_environment(
+                br#"{"EnvironmentVariables":{"LLM_HUB_COPILOT_BUSINESS_ONLY":true}}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn systemd_unit_runs_exe_in_cwd_with_restart() {
         let out = render_systemd_unit(Path::new("/opt/bin/llm-hub"), Path::new("/srv/hub"));
 
@@ -1144,6 +1246,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let plist = dir.path().join("LaunchAgents/llm-hub.plist");
         let mut runner = FakeRunner::default();
+        let env = vec![(
+            "LLM_HUB_COPILOT_BUSINESS_ONLY".to_string(),
+            "true".to_string(),
+        )];
 
         install_launchd_agent(
             &plist,
@@ -1152,13 +1258,17 @@ mod tests {
             Path::new("/srv/hub"),
             |p, a| runner.run(p, a),
             |_| false,
-            false,
+            (false, &env),
         )
         .unwrap();
 
         assert_eq!(
             std::fs::read_to_string(&plist).unwrap(),
-            render_launchd_plist(Path::new("/opt/bin/llm-hub"), Path::new("/srv/hub"))
+            render_launchd_plist_with_environment(
+                Path::new("/opt/bin/llm-hub"),
+                Path::new("/srv/hub"),
+                &env
+            )
         );
         assert_eq!(
             runner.calls,
@@ -1186,7 +1296,7 @@ mod tests {
                 probes += 1;
                 probes < 2
             },
-            false,
+            (false, &[]),
         )
         .unwrap();
 
@@ -1206,7 +1316,7 @@ mod tests {
             dir.path(),
             |p, a| runner.run(p, a),
             |_| false,
-            true,
+            (true, &[]),
         );
 
         assert_eq!(result, Err("launchctl exited with exit status: 1".into()));
@@ -1227,7 +1337,7 @@ mod tests {
             dir.path(),
             |p, a| runner.run(p, a),
             |_| false,
-            false,
+            (false, &[]),
         );
 
         assert!(result.is_err());
@@ -1246,7 +1356,7 @@ mod tests {
             dir.path(),
             |p, a| runner.run(p, a),
             |_| false,
-            true,
+            (true, &[]),
         )
         .unwrap();
 
@@ -1271,7 +1381,7 @@ mod tests {
             dir.path(),
             |p, a| runner.run(p, a),
             |_| false,
-            true,
+            (true, &[]),
         );
 
         assert_eq!(result, Ok(()));
