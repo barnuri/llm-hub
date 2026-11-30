@@ -375,9 +375,17 @@ mod tests {
     use crate::services::launch::hub_endpoint::HubEndpoint;
 
     async fn stub(body: impl Fn(usize) -> Vec<String> + Send + Sync + 'static) -> String {
+        stub_with_delay(body, Duration::ZERO).await
+    }
+
+    async fn stub_with_delay(
+        body: impl Fn(usize) -> Vec<String> + Send + Sync + 'static,
+        delay: Duration,
+    ) -> String {
         let state = Arc::new(StubState {
             requests: AtomicUsize::new(0),
             body: Box::new(body),
+            delay,
         });
         let app = Router::new()
             .route("/v1/chat/completions", post(chat))
@@ -391,6 +399,7 @@ mod tests {
     struct StubState {
         requests: AtomicUsize,
         body: Box<dyn Fn(usize) -> Vec<String> + Send + Sync>,
+        delay: Duration,
     }
 
     async fn chat(
@@ -400,6 +409,7 @@ mod tests {
         assert_eq!(request["stream"], true);
         assert_eq!(request["stream_options"]["include_usage"], true);
         assert!(request["messages"][0]["content"].as_str().unwrap().len() > 1_000);
+        tokio::time::sleep(state.delay).await;
         let body = (state.body)(state.requests.fetch_add(1, Ordering::SeqCst));
         let stream = futures_util::stream::iter(body.into_iter().map(Ok::<_, std::io::Error>));
         (StatusCode::OK, axum::body::Body::from_stream(stream))
@@ -548,9 +558,9 @@ mod tests {
 
     #[tokio::test]
     async fn request_timeout_becomes_a_timeout_record() {
-        let url = stub(|_| vec![]).await;
+        let url = stub_with_delay(|_| vec![], Duration::from_secs(2)).await;
         let limits = Limits {
-            request_timeout: Duration::from_nanos(1),
+            request_timeout: Duration::from_millis(50),
             ..Limits::default()
         };
 
