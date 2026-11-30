@@ -9,7 +9,7 @@ use std::path::Path;
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub(crate) fn write_json_report(
+pub fn write_json_report(
     path: &Path,
     records: &[BenchRecord],
 ) -> Result<(), Box<dyn Error>> {
@@ -24,7 +24,7 @@ pub(crate) fn write_json_report(
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub(crate) fn write_markdown_report(
+pub fn write_markdown_report(
     path: &Path,
     records: &[BenchRecord],
 ) -> Result<(), Box<dyn Error>> {
@@ -65,7 +65,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn json_report__writes_the_record_schema() {
+    fn json_report_writes_the_record_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("results.json");
 
@@ -79,7 +79,7 @@ mod tests {
     }
 
     #[test]
-    fn markdown_report__writes_rows_and_escapes_content() {
+    fn markdown_report_writes_rows_and_escapes_content() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("report.md");
         let mut row = record();
@@ -93,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn writers__propagate_io_errors() {
+    fn writers_propagate_io_errors() {
         let missing = tempfile::tempdir()
             .unwrap()
             .path()

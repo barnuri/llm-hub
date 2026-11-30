@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Describes an invalid keep-list file.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct KeepListError {
+pub struct KeepListError {
     message: String,
 }
 
@@ -23,7 +23,7 @@ impl Error for KeepListError {}
 /// # Errors
 ///
 /// Returns an error when the file cannot be read or contains an invalid row.
-pub(crate) fn parse_keep_list(path: &Path) -> Result<Vec<String>, KeepListError> {
+pub fn parse_keep_list(path: &Path) -> Result<Vec<String>, KeepListError> {
     let content = fs::read_to_string(path).map_err(|error| KeepListError {
         message: format!("failed to read keep list {}: {error}", path.display()),
     })?;
@@ -80,7 +80,7 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn file__dispatches_json_and_text_paths() {
+    fn file_dispatches_json_and_text_paths() {
         let dir = tempfile::tempdir().unwrap();
         let text_path = dir.path().join("keep-list.txt");
         let json_path = dir.path().join("keep-list.json");
@@ -92,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn file__reports_read_errors() {
+    fn file_reports_read_errors() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.txt");
 
@@ -102,28 +102,28 @@ mod tests {
     }
 
     #[test]
-    fn text__keeps_models_and_ignores_comments_and_blank_lines() {
+    fn text_keeps_models_and_ignores_comments_and_blank_lines() {
         let models = parse_text("# retained models\n\n local/m \nlocal/big\n").unwrap();
 
         assert_eq!(models, ["local/m", "local/big"]);
     }
 
     #[test]
-    fn text__rejects_non_local_models() {
+    fn text_rejects_non_local_models() {
         let error = parse_text("remote/model").unwrap_err();
 
         assert_eq!(error.to_string(), "invalid local model id: remote/model");
     }
 
     #[test]
-    fn json__reads_hub_model_fields_and_ignores_other_fields() {
+    fn json_reads_hub_model_fields_and_ignores_other_fields() {
         let models = parse_json(r#"[{"hub_model":"local/m","score":1}]"#).unwrap();
 
         assert_eq!(models, ["local/m"]);
     }
 
     #[test]
-    fn json__reports_invalid_json() {
+    fn json_reports_invalid_json() {
         let error = parse_json("{").unwrap_err();
 
         assert!(
@@ -134,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn json__requires_hub_model() {
+    fn json_requires_hub_model() {
         let error = parse_json(r#"[{"model":"local/m"}]"#).unwrap_err();
 
         assert!(

@@ -1,7 +1,7 @@
 use super::{BenchRecord, BenchStatus, BenchSuite};
 use serde_json::json;
 
-pub(crate) fn run(model: &str) -> BenchRecord {
+pub fn run(model: &str) -> BenchRecord {
     BenchRecord {
         schema: 1,
         model: model.to_owned(),
@@ -21,7 +21,7 @@ mod tests {
     use crate::services::bench::BenchStatus;
 
     #[test]
-    fn run__returns_a_skipped_record() {
+    fn run_returns_a_skipped_record() {
         assert_eq!(run("local/m").status, BenchStatus::Skipped);
     }
 }

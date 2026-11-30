@@ -50,7 +50,7 @@ impl fmt::Display for BenchStatus {
 
 /// Stores one benchmark result.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub(crate) struct BenchRecord {
+pub struct BenchRecord {
     /// Identifies the result schema version.
     pub schema: u8,
     /// Identifies the evaluated local model.
@@ -76,7 +76,7 @@ mod tests {
     use super::{BenchStatus, BenchSuite};
 
     #[test]
-    fn suite_and_status__format_as_stable_wire_values() {
+    fn suite_and_status_format_as_stable_wire_values() {
         assert_eq!(BenchSuite::Speed.to_string(), "speed");
         assert_eq!(BenchSuite::Checks.to_string(), "checks");
         assert_eq!(BenchSuite::Generic.to_string(), "generic");

@@ -6,7 +6,7 @@ const CONCURRENCY: usize = 4;
 
 /// Defines upper bounds for one benchmark run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Limits {
+pub struct Limits {
     pub request_timeout: Duration,
     pub harness_timeout: Duration,
     pub concurrency: usize,
@@ -58,16 +58,16 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn defaults__use_the_built_in_caps() {
+    fn defaults_use_the_built_in_caps() {
         let limits = Limits::default();
 
-        assert_eq!(limits.request_timeout, Duration::from_secs(300));
-        assert_eq!(limits.harness_timeout, Duration::from_secs(900));
+        assert_eq!(limits.request_timeout, Duration::from_mins(5));
+        assert_eq!(limits.harness_timeout, Duration::from_mins(15));
         assert_eq!(limits.concurrency, 4);
     }
 
     #[test]
-    fn clamp__lowers_each_requested_limit() {
+    fn clamp_lowers_each_requested_limit() {
         let limits = Limits::clamp(Limits {
             request_timeout: Duration::from_secs(12),
             harness_timeout: Duration::from_secs(45),
@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn clamp__does_not_raise_limits_above_the_caps() {
+    fn clamp_does_not_raise_limits_above_the_caps() {
         let limits = Limits::clamp(Limits {
             request_timeout: Duration::from_secs(301),
             harness_timeout: Duration::from_secs(901),

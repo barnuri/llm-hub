@@ -1,7 +1,7 @@
 use super::{BenchRecord, BenchStatus, BenchSuite};
 use serde_json::json;
 
-pub(crate) fn run(model: &str) -> BenchRecord {
+pub fn run(model: &str) -> BenchRecord {
     skipped_record(model, BenchSuite::Speed, "speed")
 }
 
@@ -25,7 +25,7 @@ mod tests {
     use crate::services::bench::BenchStatus;
 
     #[test]
-    fn run__returns_a_skipped_record() {
+    fn run_returns_a_skipped_record() {
         let record = run("local/m");
 
         assert_eq!(record.model, "local/m");
