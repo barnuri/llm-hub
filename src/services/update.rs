@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use serde::Deserialize;
 
 use crate::consts::{GITHUB_REPO, UPDATE_CHECK_INTERVAL, VERSION};
+use crate::dependencies::state::AppState;
 use crate::services::source_install;
+use crate::services::update_status::UpdateResultKind;
 
 #[derive(Deserialize)]
 struct Release {
@@ -51,29 +52,47 @@ pub async fn self_update() -> Result<UpdateOutcome, String> {
     Updater::system(current).self_update().await
 }
 
-/// Checks at startup and every `UPDATE_CHECK_INTERVAL`. With auto-update
-/// enabled it applies new releases; otherwise it only logs that one exists.
-/// Never blocks serving.
-pub fn spawn_auto_update(auto_update_enabled: bool, restart_notify: Arc<tokio::sync::Notify>) {
+/// The report from one update check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckReport {
+    pub latest_version: Option<String>,
+    pub kind: UpdateResultKind,
+    pub message: String,
+}
+
+/// Checks at startup and every `UPDATE_CHECK_INTERVAL`. It reads the live config so the UI toggle
+/// takes effect without a restart. Never blocks serving.
+pub fn spawn_auto_update(state: AppState) {
     tokio::spawn(async move {
         loop {
-            check_and_maybe_update(auto_update_enabled, &restart_notify).await;
+            let apply = state.config().auto_update;
+            check_now(&state, apply).await;
             tokio::time::sleep(UPDATE_CHECK_INTERVAL).await;
         }
     });
 }
 
-async fn check_and_maybe_update(auto_update_enabled: bool, restart_notify: &tokio::sync::Notify) {
-    let current = match crate::utils::exe::current_exe_resolved() {
-        Ok(current) => current,
-        Err(e) => {
-            tracing::debug!("update check failed: {e}");
-            return;
-        }
+/// Runs one update check unless another check already owns the guard.
+pub async fn check_now(state: &AppState, apply: bool) -> bool {
+    let Some(_guard) = state.update_status().check_guard() else {
+        return false;
     };
-    Updater::system(current)
-        .check_and_maybe_update(auto_update_enabled, restart_notify)
-        .await;
+    let report = match crate::utils::exe::current_exe_resolved() {
+        Ok(current) => {
+            Updater::system(current)
+                .check_and_maybe_update(apply, state.restart_notify().as_ref())
+                .await
+        }
+        Err(error) => CheckReport {
+            latest_version: None,
+            kind: UpdateResultKind::Failed,
+            message: format!("update check failed: {error}"),
+        },
+    };
+    state
+        .update_status()
+        .record(report.latest_version, report.kind, report.message);
+    true
 }
 
 /// The `cargo build` arguments for a source rebuild. A binary built with the
@@ -212,27 +231,39 @@ impl<C: RepoCommands> Updater<C> {
         &self,
         auto_update_enabled: bool,
         restart_notify: &tokio::sync::Notify,
-    ) {
+    ) -> CheckReport {
         if let Some(repo) = source_install::find_source_repo(&self.current) {
-            self.check_source_update(auto_update_enabled, restart_notify, &repo)
+            return self
+                .check_source_update(auto_update_enabled, restart_notify, &repo)
                 .await;
-            return;
         }
 
         let release = match self.fetch_latest().await {
             Ok(Some(release)) => release,
             Ok(None) => {
                 tracing::debug!("no mistral.rs release found yet; waiting");
-                return;
+                return CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Skipped,
+                    message: "no eligible release found".into(),
+                };
             }
-            Err(e) => {
-                tracing::debug!("update check failed: {e}");
-                return;
+            Err(error) => {
+                tracing::debug!("update check failed: {error}");
+                return CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Failed,
+                    message: format!("update check failed: {error}"),
+                };
             }
         };
         let latest = release_version_tag(&release.tag_name, self.release_stream);
         if latest == release_version() {
-            return;
+            return CheckReport {
+                latest_version: Some(latest),
+                kind: UpdateResultKind::UpToDate,
+                message: format!("running v{VERSION}, the latest version"),
+            };
         }
         if self.release_stream == ReleaseStream::Mistralrs
             && !release
@@ -241,28 +272,50 @@ impl<C: RepoCommands> Updater<C> {
                 .any(|asset| asset.name == expected_asset_name())
         {
             tracing::debug!("no mistral.rs release asset found for this platform; waiting");
-            return;
+            return CheckReport {
+                latest_version: Some(latest),
+                kind: UpdateResultKind::Skipped,
+                message: "latest release has no asset for this platform".into(),
+            };
         }
         if !auto_update_enabled {
             tracing::info!(
                 "new version available: v{latest} (running v{VERSION}) — run `llm-hub update`"
             );
-            return;
+            return CheckReport {
+                latest_version: Some(latest.clone()),
+                kind: UpdateResultKind::Available,
+                message: format!("v{latest} is available"),
+            };
         }
         match self.self_update().await {
-            Err(e) => {
-                tracing::warn!("auto-update to v{latest} failed: {e}");
-                return;
+            Err(error) => {
+                tracing::warn!("auto-update to v{latest} failed: {error}");
+                CheckReport {
+                    latest_version: Some(latest.clone()),
+                    kind: UpdateResultKind::Failed,
+                    message: format!("update to v{latest} failed: {error}"),
+                }
             }
             Ok(UpdateOutcome::AlreadyUpToDate) => {
                 tracing::debug!(
                     "no update to apply (running v{VERSION}, latest release v{latest})"
                 );
-                return;
+                CheckReport {
+                    latest_version: Some(latest),
+                    kind: UpdateResultKind::UpToDate,
+                    message: format!("running v{VERSION}, the latest version"),
+                }
             }
-            Ok(UpdateOutcome::Applied) => {}
+            Ok(UpdateOutcome::Applied) => {
+                self.notify_or_log_restart(restart_notify, &format!("auto-updated to v{latest}"));
+                CheckReport {
+                    latest_version: Some(latest.clone()),
+                    kind: UpdateResultKind::Applied,
+                    message: format!("updated to v{latest}; restart required"),
+                }
+            }
         }
-        self.notify_or_log_restart(restart_notify, &format!("auto-updated to v{latest}"));
     }
 
     /// Source installs are stale when upstream has new commits, not when a new
@@ -272,32 +325,62 @@ impl<C: RepoCommands> Updater<C> {
         auto_update_enabled: bool,
         restart_notify: &tokio::sync::Notify,
         repo: &Path,
-    ) {
+    ) -> CheckReport {
         if !auto_update_enabled {
             tracing::debug!("auto-update disabled — run `llm-hub update` to pull + rebuild");
-            return;
+            return CheckReport {
+                latest_version: None,
+                kind: UpdateResultKind::Skipped,
+                message: "source checkout updates require Install now".into(),
+            };
         }
         match self.worktree_dirty(repo).await {
-            Err(e) => {
-                tracing::debug!("source auto-update skipped: {e}");
-                return;
+            Err(error) => {
+                tracing::debug!("source auto-update skipped: {error}");
+                return CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Failed,
+                    message: format!("source update check failed: {error}"),
+                };
             }
             Ok(true) => {
                 tracing::info!(
                     "source auto-update skipped: uncommitted changes in {} — commit/stash them or run `llm-hub update`",
                     repo.display()
                 );
-                return;
+                return CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Skipped,
+                    message: "source update skipped because the checkout has uncommitted changes"
+                        .into(),
+                };
             }
             Ok(false) => {}
         }
         match self.update_from_source(repo).await {
-            Err(e) => tracing::warn!("source auto-update failed: {e}"),
+            Err(error) => {
+                tracing::warn!("source auto-update failed: {error}");
+                CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Failed,
+                    message: format!("source update failed: {error}"),
+                }
+            }
             Ok(UpdateOutcome::AlreadyUpToDate) => {
                 tracing::debug!("source checkout already up to date");
+                CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::UpToDate,
+                    message: "source checkout is up to date".into(),
+                }
             }
             Ok(UpdateOutcome::Applied) => {
                 self.notify_or_log_restart(restart_notify, "auto-updated from source");
+                CheckReport {
+                    latest_version: None,
+                    kind: UpdateResultKind::Applied,
+                    message: "updated from source; restart required".into(),
+                }
             }
         }
     }
@@ -1040,8 +1123,10 @@ mod tests {
         let updater = release_updater(dir.path(), &server, supervised);
         let notify = Notify::new();
 
-        updater.check_and_maybe_update(true, &notify).await;
+        let report = updater.check_and_maybe_update(true, &notify).await;
 
+        assert_eq!(report.kind, UpdateResultKind::Applied);
+        assert_eq!(report.latest_version.as_deref(), Some("999.0.0"));
         assert_eq!(read(&updater.current), b"new binary");
         assert!(restarted(&notify));
     }
@@ -1078,8 +1163,10 @@ mod tests {
         let updater = release_updater(dir.path(), &server, supervised);
         let notify = Notify::new();
 
-        updater.check_and_maybe_update(false, &notify).await;
+        let report = updater.check_and_maybe_update(false, &notify).await;
 
+        assert_eq!(report.kind, UpdateResultKind::Available);
+        assert_eq!(report.latest_version.as_deref(), Some("999.0.0"));
         assert_eq!(read(&updater.current), b"old binary");
         assert!(!restarted(&notify));
     }
@@ -1092,8 +1179,10 @@ mod tests {
         let updater = release_updater(dir.path(), &server, supervised);
         let notify = Notify::new();
 
-        updater.check_and_maybe_update(true, &notify).await;
+        let report = updater.check_and_maybe_update(true, &notify).await;
 
+        assert_eq!(report.kind, UpdateResultKind::UpToDate);
+        assert_eq!(report.latest_version.as_deref(), Some(release_version()));
         assert_eq!(read(&updater.current), b"old binary");
         assert!(!restarted(&notify));
     }
@@ -1109,8 +1198,9 @@ mod tests {
         let updater = release_updater(dir.path(), &server, supervised);
         let notify = Notify::new();
 
-        updater.check_and_maybe_update(true, &notify).await;
+        let report = updater.check_and_maybe_update(true, &notify).await;
 
+        assert_eq!(report.kind, UpdateResultKind::Failed);
         assert_eq!(read(&updater.current), b"old binary");
         assert!(!restarted(&notify));
     }
@@ -1316,8 +1406,9 @@ mod tests {
         let updater = source_updater(&repo, commands, supervised);
         let notify = Notify::new();
 
-        updater.check_and_maybe_update(true, &notify).await;
+        let report = updater.check_and_maybe_update(true, &notify).await;
 
+        assert_eq!(report.kind, UpdateResultKind::Skipped);
         assert_eq!(updater.commands.calls(), ["git status --porcelain"]);
         assert!(!restarted(&notify));
     }

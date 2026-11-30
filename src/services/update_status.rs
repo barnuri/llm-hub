@@ -10,8 +10,11 @@ const STORE_KEY: &str = "update_status";
 /// The persisted outcome of the most recent update check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateResult {
+    /// Result category.
     pub kind: UpdateResultKind,
+    /// Human-readable result summary.
     pub message: String,
+    /// Unix time in milliseconds when the result was recorded.
     pub at_ms: u64,
 }
 
@@ -26,19 +29,31 @@ pub enum UpdateResultKind {
     Skipped,
 }
 
+/// Serializable fields exposed by the update-status endpoint.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct SavedUpdateStatus {
-    latest_version: Option<String>,
-    last_check_ms: Option<u64>,
-    last_result: Option<UpdateResult>,
+pub struct UpdateStatusSnapshot {
+    /// Latest release version found by the most recent check.
+    pub latest_version: Option<String>,
+    /// Unix time in milliseconds when the most recent check completed.
+    pub last_check_ms: Option<u64>,
+    /// Result of the most recent check or install.
+    pub last_result: Option<UpdateResult>,
 }
 
 /// Shared status for scheduled and on-demand update checks.
 #[derive(Debug)]
 pub struct UpdateStatus {
-    state: Mutex<SavedUpdateStatus>,
+    state: Mutex<UpdateStatusSnapshot>,
     checking: AtomicBool,
     store: Option<Arc<Store>>,
+}
+
+pub(crate) struct CheckGuard<'a>(&'a UpdateStatus);
+
+impl Drop for CheckGuard<'_> {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
 }
 
 impl UpdateStatus {
@@ -72,6 +87,11 @@ impl UpdateStatus {
             .is_ok()
     }
 
+    /// Acquires a guard that releases the update-check slot on drop.
+    pub fn check_guard(&self) -> Option<CheckGuard<'_>> {
+        self.try_begin().then_some(CheckGuard(self))
+    }
+
     /// Releases the update-check slot.
     pub fn finish(&self) {
         self.checking.store(false, Ordering::Release);
@@ -83,17 +103,12 @@ impl UpdateStatus {
     }
 
     /// Returns a snapshot of the persisted status fields.
-    pub fn snapshot(&self) -> SavedUpdateStatus {
+    pub fn snapshot(&self) -> UpdateStatusSnapshot {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Records a completed check and persists it on a best-effort basis.
-    pub fn record(
-        &self,
-        latest_version: Option<String>,
-        kind: UpdateResultKind,
-        message: String,
-    ) {
+    pub fn record(&self, latest_version: Option<String>, kind: UpdateResultKind, message: String) {
         let at_ms = now_ms();
         let saved = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -109,7 +124,7 @@ impl UpdateStatus {
         self.persist(&saved);
     }
 
-    fn persist(&self, state: &SavedUpdateStatus) {
+    fn persist(&self, state: &UpdateStatusSnapshot) {
         let Some(store) = &self.store else {
             return;
         };
@@ -127,7 +142,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::services::store::StoreKind;
 
     #[test]
     fn no_store_records_in_memory() {
@@ -141,14 +155,17 @@ mod tests {
 
         let snapshot = status.snapshot();
         assert_eq!(snapshot.latest_version.as_deref(), Some("9.0.0"));
-        assert_eq!(snapshot.last_result.as_ref().map(|r| r.kind), Some(UpdateResultKind::Available));
+        assert_eq!(
+            snapshot.last_result.as_ref().map(|r| r.kind),
+            Some(UpdateResultKind::Available)
+        );
     }
 
     #[test]
     fn json_store_round_trips_status() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("state.json");
-        let store = Arc::new(Store::open(StoreKind::Json, &path).unwrap());
+        let store = Arc::new(Store::open("json", path.to_str()).unwrap());
         let status = UpdateStatus::load(Some(&store));
         status.record(
             Some("9.0.0".into()),
@@ -158,10 +175,13 @@ mod tests {
         drop(status);
         drop(store);
 
-        let reopened = Arc::new(Store::open(StoreKind::Json, &path).unwrap());
+        let reopened = Arc::new(Store::open("json", path.to_str()).unwrap());
         let loaded = UpdateStatus::load(Some(&reopened)).snapshot();
         assert_eq!(loaded.latest_version.as_deref(), Some("9.0.0"));
-        assert_eq!(loaded.last_result.as_ref().map(|r| r.kind), Some(UpdateResultKind::Applied));
+        assert_eq!(
+            loaded.last_result.as_ref().map(|r| r.kind),
+            Some(UpdateResultKind::Applied)
+        );
     }
 
     #[test]

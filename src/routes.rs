@@ -13,3 +13,4 @@ pub mod proxy;
 pub mod sessions;
 pub mod smart_auto;
 pub mod ui;
+pub mod update;
