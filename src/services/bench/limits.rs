@@ -27,8 +27,14 @@ impl Limits {
     #[must_use]
     pub const fn clamp(requested: Self) -> Self {
         Self {
-            request_timeout: min_duration(requested.request_timeout, Duration::from_secs(REQUEST_TIMEOUT_S)),
-            harness_timeout: min_duration(requested.harness_timeout, Duration::from_secs(HARNESS_TIMEOUT_S)),
+            request_timeout: min_duration(
+                requested.request_timeout,
+                Duration::from_secs(REQUEST_TIMEOUT_S),
+            ),
+            harness_timeout: min_duration(
+                requested.harness_timeout,
+                Duration::from_secs(HARNESS_TIMEOUT_S),
+            ),
             concurrency: min_usize(requested.concurrency, CONCURRENCY),
         }
     }

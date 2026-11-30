@@ -53,7 +53,9 @@ fn parse_json(content: &str) -> Result<Vec<String>, KeepListError> {
         message: format!("failed to parse JSON keep list: {error}"),
     })?;
 
-    rows.into_iter().map(|row| validate_model(&row.hub_model)).collect()
+    rows.into_iter()
+        .map(|row| validate_model(&row.hub_model))
+        .collect()
 }
 
 fn validate_model(model: &str) -> Result<String, KeepListError> {
@@ -74,7 +76,30 @@ struct KeepListRow {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_json, parse_text};
+    use super::{parse_json, parse_keep_list, parse_text};
+    use std::fs;
+
+    #[test]
+    fn file__dispatches_json_and_text_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let text_path = dir.path().join("keep-list.txt");
+        let json_path = dir.path().join("keep-list.json");
+        fs::write(&text_path, "local/m\n").unwrap();
+        fs::write(&json_path, r#"[{"hub_model":"local/big"}]"#).unwrap();
+
+        assert_eq!(parse_keep_list(&text_path).unwrap(), ["local/m"]);
+        assert_eq!(parse_keep_list(&json_path).unwrap(), ["local/big"]);
+    }
+
+    #[test]
+    fn file__reports_read_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing.txt");
+
+        let error = parse_keep_list(&missing).unwrap_err();
+
+        assert!(error.to_string().starts_with("failed to read keep list"));
+    }
 
     #[test]
     fn text__keeps_models_and_ignores_comments_and_blank_lines() {
@@ -101,13 +126,21 @@ mod tests {
     fn json__reports_invalid_json() {
         let error = parse_json("{").unwrap_err();
 
-        assert!(error.to_string().starts_with("failed to parse JSON keep list:"));
+        assert!(
+            error
+                .to_string()
+                .starts_with("failed to parse JSON keep list:")
+        );
     }
 
     #[test]
     fn json__requires_hub_model() {
         let error = parse_json(r#"[{"model":"local/m"}]"#).unwrap_err();
 
-        assert!(error.to_string().starts_with("failed to parse JSON keep list:"));
+        assert!(
+            error
+                .to_string()
+                .starts_with("failed to parse JSON keep list:")
+        );
     }
 }

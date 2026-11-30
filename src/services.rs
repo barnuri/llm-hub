@@ -1,8 +1,8 @@
 pub mod answer_text;
 pub mod anthropic;
-pub mod bench;
 pub mod attempt_outcomes;
 pub mod auth;
+pub mod bench;
 pub mod bifrost_usage;
 pub mod body_transform;
 pub mod bounded_ring;

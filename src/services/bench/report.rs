@@ -9,7 +9,10 @@ use std::path::Path;
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub(crate) fn write_json_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_json_report(
+    path: &Path,
+    records: &[BenchRecord],
+) -> Result<(), Box<dyn Error>> {
     let file = File::create(path)?;
     let writer = BufWriter::new(file);
     serde_json::to_writer_pretty(writer, records)?;
@@ -21,12 +24,18 @@ pub(crate) fn write_json_report(path: &Path, records: &[BenchRecord]) -> Result<
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub(crate) fn write_markdown_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_markdown_report(
+    path: &Path,
+    records: &[BenchRecord],
+) -> Result<(), Box<dyn Error>> {
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     writeln!(writer, "# Local benchmark report")?;
     writeln!(writer)?;
-    writeln!(writer, "| Model | Suite | Case | Status | Wall (s) | Detail |")?;
+    writeln!(
+        writer,
+        "| Model | Suite | Case | Status | Wall (s) | Detail |"
+    )?;
     writeln!(writer, "|---|---|---|---|---:|---|")?;
     for record in records {
         writeln!(
@@ -62,7 +71,8 @@ mod tests {
 
         write_json_report(&path, &[record()]).unwrap();
 
-        let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(value[0]["schema"], 1);
         assert_eq!(value[0]["suite"], "speed");
         assert_eq!(value[0]["status"], "pass");
@@ -84,7 +94,11 @@ mod tests {
 
     #[test]
     fn writers__propagate_io_errors() {
-        let missing = tempfile::tempdir().unwrap().path().join("missing").join("report");
+        let missing = tempfile::tempdir()
+            .unwrap()
+            .path()
+            .join("missing")
+            .join("report");
 
         assert!(write_json_report(&missing, &[]).is_err());
         assert!(write_markdown_report(&missing, &[]).is_err());
