@@ -15,9 +15,12 @@ esac
 out="${PR_BINARY_DIR:-$HOME/.local/share/llm-hub-pr}/pr${pr}"
 
 sha="$("$gh_cmd" pr view "$pr" --json headRefOid --jq .headRefOid)"
+branch="$("$gh_cmd" pr view "$pr" --json headRefName --jq .headRefName)"
+# Filter by name, not --workflow: a workflow file that is only on the PR branch is unknown to --workflow.
 runs_for_sha() {
-  "$gh_cmd" run list --workflow pr-binary.yml --commit "$sha" --json databaseId,event,createdAt \
-    --jq '[.[] | select(.event == "pull_request")] | sort_by(.createdAt) | reverse | .[].databaseId'
+  "$gh_cmd" run list --branch "$branch" --event pull_request --limit 100 \
+    --json databaseId,workflowName,headSha,createdAt \
+    --jq "[.[] | select(.workflowName == \"pr-binary\" and .headSha == \"$sha\")] | sort_by(.createdAt) | reverse | .[].databaseId"
 }
 mkdir -p "$out"
 download() {
