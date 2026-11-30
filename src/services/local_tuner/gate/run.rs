@@ -1348,6 +1348,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn wait_gate_ready_reports_ready_exit_and_timeout() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let mut child = wait_gate_ready(
+            sleeping_child(),
+            Duration::from_secs(1),
+            &reqwest::Client::new(),
+            &format!("{}/health", server.uri()),
+            Path::new("missing.log"),
+        )
+        .await
+        .unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        terminate(child).await;
+
+        #[cfg(unix)]
+        let exited = tokio::process::Command::new("sh")
+            .args(["-c", "exit 7"])
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        let exited = tokio::process::Command::new("cmd")
+            .args(["/C", "exit 7"])
+            .spawn()
+            .unwrap();
+        let failure = wait_gate_ready(
+            exited,
+            Duration::from_secs(1),
+            &reqwest::Client::new(),
+            &format!("{}/health", server.uri()),
+            Path::new("missing.log"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.2, GateReason::LoadExit);
+
+        let timeout = wait_gate_ready(
+            sleeping_child(),
+            Duration::from_millis(25),
+            &reqwest::Client::new(),
+            "http://127.0.0.1:1/health",
+            Path::new("missing.log"),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(timeout.2, GateReason::LoadTimeout);
+    }
+
+    #[tokio::test]
     async fn request_stage_parses_stream_and_reports_response_failures() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
