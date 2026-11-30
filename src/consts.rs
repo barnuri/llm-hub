@@ -132,6 +132,11 @@ pub const ANTHROPIC_THINKING_SIGNATURE: &str = "llm-hub-unsigned";
 /// Ceiling for a transform that must buffer a whole (non-SSE) body.
 pub const MAX_TRANSFORM_BUFFER_BYTES: usize = 8 * 1024 * 1024;
 
+/// Requests a worker needs in the active window to keep an idle stream pinging.
+pub const KEEP_WARM_ACTIVE_WORKER_REQUESTS: usize = 100;
+/// Window in which worker requests count toward the keep-warm exemption.
+pub const KEEP_WARM_ACTIVE_WORKER_WINDOW: Duration = Duration::from_hours(2);
+
 pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_hours(24);
 /// How often the running process re-reads `.env` for external edits.
 pub const ENV_WATCH_INTERVAL: Duration = Duration::from_secs(1);
