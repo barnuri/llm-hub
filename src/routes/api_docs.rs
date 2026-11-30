@@ -78,7 +78,16 @@ Auth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `
         license(name = "MIT", identifier = "MIT"),
     ),
     paths(crate::routes::admin::healthz, crate::routes::proxy::get_model_by_id, proxy_get, proxy_post, proxy_put, proxy_patch, proxy_delete),
-    components(schemas(ErrorBody, ErrorDetail, crate::schemas::insights::pick_by::PickBy)),
+    components(schemas(
+        ErrorBody,
+        ErrorDetail,
+        crate::schemas::compaction_stats::CompactionStats,
+        crate::schemas::compaction_stats::CompactionEvent,
+        crate::schemas::compaction_stats::CompactionTrigger,
+        crate::schemas::compaction_stats::CompactionTotals,
+        crate::schemas::compaction_stats::CompactionCount,
+        crate::schemas::insights::pick_by::PickBy
+    )),
     modifiers(&HubSecurity),
     tags(
         (name = "proxy", description = "Model traffic: Anthropic Messages and the pass-through catch-all."),

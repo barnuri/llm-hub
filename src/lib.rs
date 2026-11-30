@@ -692,7 +692,8 @@ async fn run_service_command() {
 fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
     use routes::smart_auto;
     use routes::{
-        admin, anthropic, cache, claude_code, copilot, live, models, profile_usage, sessions,
+        admin, anthropic, cache, claude_code, compactions, copilot, live, models, profile_usage,
+        sessions,
     };
 
     let proxied = OpenApiRouter::new()
@@ -748,6 +749,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::resolve_error_group))
         .routes(routes!(sessions::list))
         .routes(routes!(sessions::detail))
+        .routes(routes!(compactions::list))
         .routes(routes!(admin::insights))
         .routes(routes!(admin::insights_pick))
         .routes(routes!(admin::insights_agent_report))
@@ -1027,8 +1029,27 @@ mod tests {
             .await
             .unwrap();
         assert!(spec["openapi"].as_str().unwrap().starts_with("3.1"));
+        assert!(spec["paths"]["/api/compactions"]["get"].is_object());
         let health = client.get(format!("{base}/healthz")).send().await.unwrap();
         assert_eq!(health.status(), 200);
+    }
+
+    #[tokio::test]
+    async fn compactions_route_validates_range_and_requires_master_key() {
+        let base = serve_hub_with_auth().await;
+        let client = crate::services::http_client::client();
+        let url = format!("{base}/api/compactions?range=90d");
+
+        let with_key = client
+            .get(&url)
+            .bearer_auth(MASTER_KEY)
+            .send()
+            .await
+            .unwrap();
+        let without_key = client.get(&url).send().await.unwrap();
+
+        assert_eq!(with_key.status().as_u16(), 400);
+        assert_eq!(without_key.status().as_u16(), 401);
     }
 
     #[tokio::test]

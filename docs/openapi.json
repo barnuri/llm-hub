@@ -112,6 +112,68 @@
         }
       }
     },
+    "/api/compactions": {
+      "get": {
+        "tags": [
+          "stats"
+        ],
+        "summary": "Compaction analysis",
+        "operationId": "compaction_analysis",
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "description": "`1d`, `7d` (default), or `30d`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compactions in the range",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactionStats"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/copilot/auto/decisions": {
       "get": {
         "tags": [
@@ -4176,6 +4238,158 @@
             "type": "string"
           }
         }
+      },
+      "CompactionCount": {
+        "type": "object",
+        "required": [
+          "total",
+          "lost",
+          "overflow"
+        ],
+        "properties": {
+          "lost": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "overflow": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CompactionEvent": {
+        "type": "object",
+        "required": [
+          "ts_ms",
+          "client",
+          "model",
+          "stream",
+          "previous_prompt_tokens",
+          "prompt_tokens",
+          "served_window",
+          "fill_percent",
+          "trigger",
+          "lost"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "fill_percent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "lost": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string"
+          },
+          "previous_prompt_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "prompt_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "served_window": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "stream": {
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/CompactionTrigger"
+          },
+          "ts_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "CompactionStats": {
+        "type": "object",
+        "required": [
+          "range",
+          "events",
+          "totals"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompactionEvent"
+            }
+          },
+          "range": {
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CompactionTotals"
+          }
+        }
+      },
+      "CompactionTotals": {
+        "type": "object",
+        "required": [
+          "overall",
+          "by_client",
+          "by_model",
+          "by_day"
+        ],
+        "properties": {
+          "by_client": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CompactionCount"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "by_day": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CompactionCount"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "by_model": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CompactionCount"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "overall": {
+            "$ref": "#/components/schemas/CompactionCount"
+          }
+        }
+      },
+      "CompactionTrigger": {
+        "type": "string",
+        "enum": [
+          "planned",
+          "overflow"
+        ]
       },
       "CopilotPricesInput": {
         "type": "object",
