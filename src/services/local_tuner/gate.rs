@@ -2,6 +2,7 @@
 
 pub mod classify;
 pub mod fingerprint;
+pub(crate) mod run;
 pub mod verdict;
 
 pub use classify::{

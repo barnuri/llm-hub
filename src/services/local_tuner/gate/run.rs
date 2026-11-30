@@ -1,0 +1,1078 @@
+//! Runs the staged local model gate for one profile, model and engine.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use tokio::process::Child;
+
+use super::{
+    FingerprintEngine, GateLimits, GateOutcome, GateReason, GateStage, GateVerdict, OutputShape,
+    StderrClass, check_output_shape, classify_stderr, fingerprint, is_contention,
+};
+use crate::configs::LocalServingConfig;
+use crate::services::local_serving::command::build_argv;
+use crate::services::local_serving::gate_file::{GateRecord, append_record};
+use crate::services::local_serving::memory::{budget_gb, estimate_gb, total_ram_bytes};
+use crate::services::local_serving::pool::{GateSlot, LocalPool};
+use crate::services::local_serving::registry_rows::{Engine, RegistryRow, resolve_model_file};
+use crate::services::managed_process::{NotReady, spawn_logged, terminate, wait_ready};
+use crate::services::sse::{SseFrames, parse_data_frame};
+
+const GATE_VERSION: u64 = 1;
+const IMPLEMENTATION: &str = "llm-hub";
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+const LOOPBACK: &str = "127.0.0.1";
+const STDERR_TAIL_BYTES: usize = 4_000;
+
+/// Runs one local model gate attempt and writes its result to the profile gate file.
+pub(crate) async fn run(
+    pool: &LocalPool,
+    profile: &str,
+    model: &str,
+    engine: Engine,
+    config: &LocalServingConfig,
+) -> GateRecord {
+    let record = run_with_limits(
+        pool,
+        profile,
+        model,
+        engine,
+        config,
+        GateLimits::production(),
+    )
+    .await;
+    record.and_append(&config.gate_file)
+}
+
+async fn run_with_limits(
+    pool: &LocalPool,
+    profile: &str,
+    model: &str,
+    engine: Engine,
+    config: &LocalServingConfig,
+    limits: GateLimits,
+) -> GateRecord {
+    let started = Instant::now();
+    let rows = pool.rows(profile);
+    let row = rows
+        .as_deref()
+        .and_then(|rows| rows.iter().find(|row| row.id == model));
+    let Some(row) = row.cloned() else {
+        return missing_record(model, engine, started, GateReason::RowMissing, None);
+    };
+    let model_file = match resolve_model_file(&row, &config.models_dir, &config.hf_cache) {
+        Ok(path) => path,
+        Err(reason) => {
+            return missing_record(
+                model,
+                engine,
+                started,
+                GateReason::FileMissing,
+                Some(reason),
+            );
+        }
+    };
+    let estimate_gb = estimate_gb(&row, &model_file);
+    if let Some(budget) = budget_gb(config.memory_gb, total_ram_bytes())
+        && estimate_gb > budget
+    {
+        return final_record(
+            model,
+            engine,
+            started,
+            GateVerdict::NoFit,
+            GateStage::G0,
+            GateReason::EstimateOverBudget,
+            Some(format!(
+                "pick a smaller quantization or lower the context; the model needs {estimate_gb:.1} GB and the budget is {budget:.1} GB"
+            )),
+            Some(&model_file),
+            None,
+            json!({"estimated_gb": estimate_gb, "budget_gb": budget}),
+        );
+    }
+    let slot = match pool.gate_slot(profile, model, estimate_gb) {
+        Ok(slot) => slot,
+        Err(reason) => return slot_deferred_record(model, engine, started, &model_file, &reason),
+    };
+    let port = match free_port() {
+        Ok(port) => port,
+        Err(reason) => {
+            return final_record(
+                model,
+                engine,
+                started,
+                GateVerdict::BadConfig,
+                GateStage::G0,
+                GateReason::LoadExit,
+                Some(format!("resolve the local port error: {reason}")),
+                Some(&model_file),
+                None,
+                json!({}),
+            );
+        }
+    };
+    let mut gate_row = row.clone();
+    gate_row.engine = engine;
+    let mut gate_config = config.clone();
+    gate_config.allow_ungated = true;
+    let argv = match build_argv(
+        &gate_row,
+        &gate_config,
+        &model_file,
+        port,
+        home().as_deref(),
+    ) {
+        Ok(argv) => argv,
+        Err(reason) => {
+            return argv_failure_record(model, engine, started, &model_file, reason);
+        }
+    };
+    let fingerprint = match fingerprint_value(&gate_row, &argv, port, &model_file) {
+        Ok(value) => value,
+        Err(reason) => {
+            return final_record(
+                model,
+                engine,
+                started,
+                GateVerdict::BadConfig,
+                GateStage::G0,
+                GateReason::EngineMissing,
+                Some(reason),
+                Some(&model_file),
+                None,
+                json!({}),
+            );
+        }
+    };
+    let log_path = gate_log_path(config, profile, model, engine);
+    let child = match spawn_logged(&argv, &log_path, &format!("gate {profile}/{model}")) {
+        Ok(child) => child,
+        Err(reason) => {
+            let (verdict, reason_code) = if reason.contains("No such file") {
+                (GateVerdict::Missing, GateReason::EngineMissing)
+            } else {
+                (GateVerdict::BadConfig, GateReason::LoadExit)
+            };
+            return final_record(
+                model,
+                engine,
+                started,
+                verdict,
+                GateStage::G0,
+                reason_code,
+                Some(reason),
+                Some(&model_file),
+                Some(&fingerprint),
+                json!({}),
+            );
+        }
+    };
+    run_started(
+        child,
+        slot,
+        &gate_row,
+        &model_file,
+        &fingerprint,
+        &log_path,
+        port,
+        started,
+        limits,
+    )
+    .await
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the gate stages share one owned run context"
+)]
+async fn run_started(
+    child: Child,
+    slot: GateSlot,
+    row: &RegistryRow,
+    model_file: &Path,
+    fingerprint: &str,
+    log_path: &Path,
+    port: u16,
+    started: Instant,
+    limits: GateLimits,
+) -> GateRecord {
+    let _slot = slot;
+    let health = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build();
+    let client = health.unwrap_or_default();
+    let health_url = format!("http://{LOOPBACK}:{port}/health");
+    let load_started = Instant::now();
+    let ready = wait_gate_ready(child, limits.load, &client, &health_url, log_path).await;
+    let load_s = load_started.elapsed().as_secs_f64();
+    let mut child = match ready {
+        Ok(child) => child,
+        Err(result) => {
+            return load_result_record(row, model_file, fingerprint, started, result, load_s);
+        }
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap_or_default();
+    let base_url = format!("http://{LOOPBACK}:{port}");
+    let smoke = request_stage(
+        &mut child,
+        &client,
+        &base_url,
+        1_024,
+        128,
+        limits.smoke,
+        log_path,
+    )
+    .await;
+    let mut metrics = json!({"load_s": load_s});
+    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Smoke, smoke) {
+        terminate(child).await;
+        return request_result_record(
+            row,
+            model_file,
+            fingerprint,
+            started,
+            GateStage::G2,
+            result,
+            metrics,
+            GateReason::SmokeTimeout,
+        );
+    }
+    let scale_10k = request_stage(
+        &mut child,
+        &client,
+        &base_url,
+        10_240,
+        16,
+        limits.scale,
+        log_path,
+    )
+    .await;
+    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Scale10k, scale_10k) {
+        terminate(child).await;
+        return request_result_record(
+            row,
+            model_file,
+            fingerprint,
+            started,
+            GateStage::G3,
+            result,
+            metrics,
+            GateReason::Scale10kTimeout,
+        );
+    }
+    let scale_20k = request_stage(
+        &mut child,
+        &client,
+        &base_url,
+        20_480,
+        16,
+        limits.scale,
+        log_path,
+    )
+    .await;
+    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Scale20k, scale_20k) {
+        terminate(child).await;
+        return request_result_record(
+            row,
+            model_file,
+            fingerprint,
+            started,
+            GateStage::G3,
+            result,
+            metrics,
+            GateReason::Scale20kTimeout,
+        );
+    }
+    terminate(child).await;
+    gate_record(
+        &row.id,
+        row.engine,
+        started,
+        GateOutcome::Final,
+        Some(GateVerdict::Pass),
+        GateStage::G3,
+        None,
+        None,
+        Some(model_file),
+        Some(fingerprint),
+        metrics,
+    )
+}
+
+type LoadFailure = (GateOutcome, Option<GateVerdict>, GateReason, Option<String>);
+
+async fn wait_gate_ready(
+    child: Child,
+    timeout: Duration,
+    client: &reqwest::Client,
+    url: &str,
+    log_path: &Path,
+) -> Result<Child, LoadFailure> {
+    let log = log_path.to_path_buf();
+    match wait_ready(child, timeout, POLL_INTERVAL, || async {
+        if classify_stderr(&read_log_tail(&log)).is_some() {
+            return true;
+        }
+        client
+            .get(url)
+            .send()
+            .await
+            .is_ok_and(|response| response.status().is_success())
+    })
+    .await
+    {
+        Ok(child) if classify_stderr(&read_log_tail(log_path)).is_none() => Ok(child),
+        Ok(child) => {
+            terminate(child).await;
+            Err(classified_load_exit(
+                &read_log_tail(log_path),
+                "after classified stderr".to_owned(),
+            ))
+        }
+        Err(NotReady::Exited(status)) => Err(classified_load_exit(
+            &read_log_tail(log_path),
+            status.to_string(),
+        )),
+        Err(NotReady::TimedOut) => Err(load_timeout(&read_log_tail(log_path))),
+    }
+}
+
+fn classified_load_exit(stderr: &str, status: String) -> LoadFailure {
+    if let Some(found) = classify_stderr(stderr) {
+        return match found.class {
+            StderrClass::NoFit
+                if found
+                    .avail_mb
+                    .is_some_and(|value| is_contention(value, ram_mb())) =>
+            {
+                (
+                    GateOutcome::Deferred,
+                    None,
+                    GateReason::ContentionAtLoad,
+                    Some("stop the other model and rerun the gate".to_owned()),
+                )
+            }
+            StderrClass::NoFit => (
+                GateOutcome::Final,
+                Some(GateVerdict::NoFit),
+                GateReason::NoFitAtLoad,
+                Some("lower the context or use the other engine".to_owned()),
+            ),
+            StderrClass::UnsupportedArch => (
+                GateOutcome::Final,
+                Some(GateVerdict::Unsupported),
+                GateReason::UnsupportedArch,
+                Some("use the other engine".to_owned()),
+            ),
+            StderrClass::BadFlags => (
+                GateOutcome::Final,
+                Some(GateVerdict::BadConfig),
+                GateReason::BadFlags,
+                found.flag.map(|flag| {
+                    format!("remove {flag} from the extra flags, or update the launcher")
+                }),
+            ),
+        };
+    }
+    (
+        GateOutcome::Final,
+        Some(GateVerdict::BadConfig),
+        GateReason::LoadExit,
+        Some(format!(
+            "read the stderr tail for the process exit {status}"
+        )),
+    )
+}
+
+fn load_timeout(stderr: &str) -> LoadFailure {
+    if classify_stderr(stderr).is_some() {
+        return classified_load_exit(stderr, "after the load limit".to_owned());
+    }
+    (
+        GateOutcome::Final,
+        Some(GateVerdict::TooSlow),
+        GateReason::LoadTimeout,
+        Some("check disk and memory pressure".to_owned()),
+    )
+}
+
+struct StageSuccess {
+    ttft_s: f64,
+    duration_s: f64,
+    output_bytes: usize,
+    content: String,
+    reasoning: String,
+    finish_reason: Option<String>,
+}
+
+enum StageFailure {
+    Timeout,
+    Rejected(StatusCode),
+    Empty,
+    ReasoningOnly,
+    Crashed(LoadFailure),
+    Transport(String),
+}
+
+async fn request_stage(
+    child: &mut Child,
+    client: &reqwest::Client,
+    base_url: &str,
+    prompt_tokens: usize,
+    max_tokens: usize,
+    timeout: Duration,
+    log_path: &Path,
+) -> Result<StageSuccess, StageFailure> {
+    let prompt = format!(
+        "gate {} size {prompt_tokens}. {}",
+        nonce(),
+        "probe token ".repeat(prompt_tokens)
+    );
+    let body = json!({
+        "model": "gate",
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": true,
+        "max_tokens": max_tokens
+    });
+    let started = Instant::now();
+    let deadline = started + timeout;
+    let response = tokio::time::timeout(
+        deadline.saturating_duration_since(Instant::now()),
+        client
+            .post(format!("{base_url}/v1/chat/completions"))
+            .json(&body)
+            .send(),
+    )
+    .await
+    .map_err(|_| StageFailure::Timeout)?
+    .map_err(|err| {
+        if child.try_wait().is_ok_and(|status| status.is_some()) {
+            StageFailure::Crashed(classified_load_exit(
+                &read_log_tail(log_path),
+                "during a request".to_owned(),
+            ))
+        } else {
+            StageFailure::Transport(err.to_string())
+        }
+    })?;
+    if !response.status().is_success() {
+        return Err(StageFailure::Rejected(response.status()));
+    }
+    let mut response = response;
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut finish_reason = None;
+    let mut ttft_s = None;
+    let mut output_bytes = 0;
+    let mut frames = SseFrames::new();
+    let mut saw_done = false;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(StageFailure::Timeout);
+        }
+        let chunk = tokio::time::timeout(remaining, response.chunk()).await;
+        let Ok(chunk) = chunk else {
+            return Err(StageFailure::Timeout);
+        };
+        let chunk = chunk.map_err(|err| {
+            if child.try_wait().is_ok_and(|status| status.is_some()) {
+                StageFailure::Crashed(classified_load_exit(
+                    &read_log_tail(log_path),
+                    "during a request".to_owned(),
+                ))
+            } else {
+                StageFailure::Transport(err.to_string())
+            }
+        })?;
+        let Some(chunk) = chunk else {
+            if child.try_wait().is_ok_and(|status| status.is_some()) {
+                return Err(StageFailure::Crashed(classified_load_exit(
+                    &read_log_tail(log_path),
+                    "during a request".to_owned(),
+                )));
+            }
+            break;
+        };
+        for frame in frames.push(&chunk) {
+            let Some(data) = parse_data_frame(&frame) else {
+                continue;
+            };
+            if data == "[DONE]" {
+                saw_done = true;
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(&data) else {
+                continue;
+            };
+            if ttft_s.is_none() {
+                ttft_s = Some(started.elapsed().as_secs_f64());
+            }
+            if let Some(text) = value
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+            {
+                content.push_str(text);
+                output_bytes += text.len();
+            }
+            if let Some(text) = value
+                .pointer("/choices/0/delta/reasoning_content")
+                .and_then(Value::as_str)
+            {
+                reasoning.push_str(text);
+                output_bytes += text.len();
+            }
+            if let Some(reason) = value
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+            {
+                finish_reason = Some(reason.to_owned());
+            }
+        }
+    }
+    if !saw_done {
+        return Err(StageFailure::Empty);
+    }
+    Ok(StageSuccess {
+        ttft_s: ttft_s.unwrap_or_else(|| started.elapsed().as_secs_f64()),
+        duration_s: started.elapsed().as_secs_f64(),
+        output_bytes,
+        content,
+        reasoning,
+        finish_reason,
+    })
+}
+
+enum StageMetric {
+    Smoke,
+    Scale10k,
+    Scale20k,
+}
+
+fn record_stage_success(
+    metrics: &mut Value,
+    metric: StageMetric,
+    result: Result<StageSuccess, StageFailure>,
+) -> Result<(), StageFailure> {
+    let stage = result?;
+    let decode_s = (stage.duration_s - stage.ttft_s).max(f64::EPSILON);
+    match metric {
+        StageMetric::Smoke => {
+            metrics["ttft_1k_s"] = json!(stage.ttft_s);
+            metrics["decode_tps_1k"] = json!((stage.output_bytes as f64 / 4.0) / decode_s);
+            let shape = check_output_shape(
+                &stage.content,
+                &stage.reasoning,
+                stage.finish_reason.as_deref(),
+            );
+            metrics["truncated_in_reasoning"] = json!(shape == OutputShape::TruncatedInReasoning);
+            return match shape {
+                OutputShape::Content => Ok(()),
+                OutputShape::Empty => Err(StageFailure::Empty),
+                OutputShape::ReasoningOnly => Err(StageFailure::ReasoningOnly),
+                OutputShape::TruncatedInReasoning => Ok(()),
+            };
+        }
+        StageMetric::Scale10k => {
+            metrics["ttft_10k_s"] = json!(stage.ttft_s);
+            metrics["prefill_tps_10k"] = json!(10_240.0 / stage.ttft_s.max(f64::EPSILON));
+        }
+        StageMetric::Scale20k => {
+            metrics["ttft_20k_s"] = json!(stage.ttft_s);
+            metrics["prefill_tps_20k"] = json!(20_480.0 / stage.ttft_s.max(f64::EPSILON));
+        }
+    }
+    Ok(())
+}
+
+fn request_result_record(
+    row: &RegistryRow,
+    model_file: &Path,
+    fingerprint: &str,
+    started: Instant,
+    stage: GateStage,
+    failure: StageFailure,
+    metrics: Value,
+    timeout_reason: GateReason,
+) -> GateRecord {
+    let (outcome, verdict, reason, fix_hint) = match failure {
+        StageFailure::Timeout => (
+            GateOutcome::Final,
+            Some(GateVerdict::TooSlow),
+            timeout_reason,
+            None,
+        ),
+        StageFailure::Rejected(status) => (
+            GateOutcome::Final,
+            Some(GateVerdict::BadConfig),
+            GateReason::RequestRejected,
+            Some(format!("check the chat template after HTTP {status}")),
+        ),
+        StageFailure::Empty => (
+            GateOutcome::Final,
+            Some(GateVerdict::BadConfig),
+            GateReason::EmptyOutput,
+            Some("check the chat template and reasoning settings".to_owned()),
+        ),
+        StageFailure::ReasoningOnly => (
+            GateOutcome::Final,
+            Some(GateVerdict::BadConfig),
+            GateReason::ReasoningOnly,
+            Some("disable reasoning or add a reasoning budget".to_owned()),
+        ),
+        StageFailure::Crashed((outcome, verdict, reason, hint)) => (outcome, verdict, reason, hint),
+        StageFailure::Transport(reason) => (
+            GateOutcome::Final,
+            Some(GateVerdict::BadConfig),
+            GateReason::Crashed,
+            Some(format!(
+                "read the stderr tail after the request failed: {reason}"
+            )),
+        ),
+    };
+    record_with_outcome(
+        row,
+        model_file,
+        fingerprint,
+        started,
+        outcome,
+        verdict,
+        stage,
+        reason,
+        fix_hint,
+        metrics,
+    )
+}
+
+fn load_result_record(
+    row: &RegistryRow,
+    model_file: &Path,
+    fingerprint: &str,
+    started: Instant,
+    failure: LoadFailure,
+    load_s: f64,
+) -> GateRecord {
+    let (outcome, verdict, reason, fix_hint) = failure;
+    record_with_outcome(
+        row,
+        model_file,
+        fingerprint,
+        started,
+        outcome,
+        verdict,
+        GateStage::G1,
+        reason,
+        fix_hint,
+        json!({"load_s": load_s}),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the gate record mirrors the JSONL contract"
+)]
+fn record_with_outcome(
+    row: &RegistryRow,
+    model_file: &Path,
+    fingerprint: &str,
+    started: Instant,
+    outcome: GateOutcome,
+    verdict: Option<GateVerdict>,
+    stage: GateStage,
+    reason: GateReason,
+    fix_hint: Option<String>,
+    metrics: Value,
+) -> GateRecord {
+    gate_record(
+        &row.id,
+        row.engine,
+        started,
+        outcome,
+        verdict,
+        stage,
+        Some(reason),
+        fix_hint,
+        Some(model_file),
+        Some(fingerprint),
+        metrics,
+    )
+}
+
+fn slot_deferred_record(
+    model: &str,
+    engine: Engine,
+    started: Instant,
+    model_file: &Path,
+    reason: &str,
+) -> GateRecord {
+    let (reason, hint) = if reason.contains("duplicate_run") {
+        (
+            GateReason::DuplicateRun,
+            "wait for the other gate or model run",
+        )
+    } else {
+        (
+            GateReason::Contention,
+            "stop the other model and rerun the gate",
+        )
+    };
+    gate_record(
+        model,
+        engine,
+        started,
+        GateOutcome::Deferred,
+        None,
+        GateStage::G0,
+        Some(reason),
+        Some(hint.to_owned()),
+        Some(model_file),
+        None,
+        json!({}),
+    )
+}
+
+fn missing_record(
+    model: &str,
+    engine: Engine,
+    started: Instant,
+    reason: GateReason,
+    detail: Option<String>,
+) -> GateRecord {
+    final_record(
+        model,
+        engine,
+        started,
+        GateVerdict::Missing,
+        GateStage::G0,
+        reason,
+        detail.or_else(|| {
+            Some(match reason {
+                GateReason::RowMissing => "add the registry row".to_owned(),
+                _ => "fetch the model file".to_owned(),
+            })
+        }),
+        None,
+        None,
+        json!({}),
+    )
+}
+
+fn argv_failure_record(
+    model: &str,
+    engine: Engine,
+    started: Instant,
+    model_file: &Path,
+    reason: String,
+) -> GateRecord {
+    let (verdict, gate_reason, fix_hint) =
+        if reason.contains("cannot run") || reason.contains("cannot find") {
+            (
+                GateVerdict::Missing,
+                GateReason::EngineMissing,
+                "install the engine binary",
+            )
+        } else if reason.contains("unsupported") || reason.contains("not supported") {
+            (
+                GateVerdict::Unsupported,
+                GateReason::UnsupportedArch,
+                "use the other engine",
+            )
+        } else if reason.contains("extra_flags") {
+            (
+                GateVerdict::BadConfig,
+                GateReason::BadFlags,
+                "fix the registry extra flags",
+            )
+        } else {
+            (
+                GateVerdict::BadConfig,
+                GateReason::LoadExit,
+                "fix the launcher configuration",
+            )
+        };
+    final_record(
+        model,
+        engine,
+        started,
+        verdict,
+        GateStage::G0,
+        gate_reason,
+        Some(format!("{fix_hint}: {reason}")),
+        Some(model_file),
+        None,
+        json!({}),
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the final helper builds the complete gate contract"
+)]
+fn final_record(
+    model: &str,
+    engine: Engine,
+    started: Instant,
+    verdict: GateVerdict,
+    stage: GateStage,
+    reason: GateReason,
+    fix_hint: Option<String>,
+    model_file: Option<&Path>,
+    fingerprint: Option<&str>,
+    metrics: Value,
+) -> GateRecord {
+    gate_record(
+        model,
+        engine,
+        started,
+        GateOutcome::Final,
+        Some(verdict),
+        stage,
+        Some(reason),
+        fix_hint,
+        model_file,
+        fingerprint,
+        metrics,
+    )
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the record mirrors the JSONL schema"
+)]
+fn gate_record(
+    model: &str,
+    engine: Engine,
+    started: Instant,
+    outcome: GateOutcome,
+    verdict: Option<GateVerdict>,
+    stage: GateStage,
+    reason: Option<GateReason>,
+    fix_hint: Option<String>,
+    model_file: Option<&Path>,
+    fingerprint: Option<&str>,
+    metrics: Value,
+) -> GateRecord {
+    let identity = model_file.and_then(|path| {
+        std::fs::metadata(path)
+            .ok()
+            .map(|meta| (path.to_path_buf(), meta))
+    });
+    GateRecord {
+        model: model.to_owned(),
+        verdict: verdict
+            .map(enum_name)
+            .unwrap_or_else(|| "deferred".to_owned()),
+        path: identity.as_ref().map(|(path, _)| path.clone()),
+        size: identity.as_ref().map(|(_, meta)| meta.len()),
+        mtime: identity.and_then(|(_, meta)| {
+            meta.modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|age| age.as_secs())
+        }),
+        engine: Some(engine.as_str().to_owned()),
+        outcome: Some(enum_name(outcome)),
+        stage: Some(enum_name(stage)),
+        reason: reason.map(enum_name),
+        fix_hint,
+        fingerprint: fingerprint.map(str::to_owned),
+        gate_version: Some(GATE_VERSION),
+        implementation: Some(IMPLEMENTATION.to_owned()),
+        metrics: Some(metrics),
+        started_ms: Some(system_time_ms_now().saturating_sub(duration_ms(started.elapsed()))),
+    }
+}
+
+trait AppendResult {
+    fn and_append(self, path: &Path) -> GateRecord;
+}
+
+impl AppendResult for GateRecord {
+    fn and_append(self, path: &Path) -> GateRecord {
+        if let Err(reason) = append_record(path, &self) {
+            tracing::warn!(file = %path.display(), "cannot append local gate result: {reason}");
+        }
+        self
+    }
+}
+
+fn fingerprint_value(
+    row: &RegistryRow,
+    argv: &[String],
+    port: u16,
+    model_file: &Path,
+) -> Result<String, String> {
+    let engine = match row.engine {
+        Engine::Llama => FingerprintEngine::Llama {
+            path: Path::new(
+                argv.first()
+                    .ok_or_else(|| "gate launcher has no executable".to_owned())?,
+            ),
+        },
+        Engine::Mistralrs => FingerprintEngine::Mistralrs {
+            version: env!("CARGO_PKG_VERSION"),
+        },
+    };
+    fingerprint(row, argv, port, engine, model_file)
+}
+
+fn gate_log_path(
+    config: &LocalServingConfig,
+    profile: &str,
+    model: &str,
+    engine: Engine,
+) -> PathBuf {
+    config
+        .gate_file
+        .with_file_name("logs")
+        .join(format!("{profile}.{model}.{}.log", engine.as_str()))
+}
+
+fn read_log_tail(path: &Path) -> String {
+    let Ok(bytes) = std::fs::read(path) else {
+        return String::new();
+    };
+    let start = bytes.len().saturating_sub(STDERR_TAIL_BYTES);
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
+}
+
+fn free_port() -> std::io::Result<u16> {
+    Ok(std::net::TcpListener::bind((LOOPBACK, 0))?
+        .local_addr()?
+        .port())
+}
+
+fn home() -> Option<String> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+}
+
+fn ram_mb() -> u64 {
+    total_ram_bytes().unwrap_or_default() / (1024 * 1024)
+}
+
+fn nonce() -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{now:x}")
+}
+
+fn system_time_ms_now() -> u64 {
+    duration_ms(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default(),
+    )
+}
+
+fn duration_ms(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn enum_name(value: impl serde::Serialize) -> String {
+    serde_json::to_value(value)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_load_failures_into_final_and_deferred_records() {
+        for (stderr, verdict, reason, outcome) in [
+            (
+                "does not fit on the devices (avail: 999999999999MB)",
+                "no_fit",
+                "no_fit_at_load",
+                "final",
+            ),
+            (
+                "does not fit on the devices (avail: 1MB)",
+                "deferred",
+                "contention_at_load",
+                "deferred",
+            ),
+            (
+                "unknown architecture 'generic'",
+                "unsupported",
+                "unsupported_arch",
+                "final",
+            ),
+            (
+                "Error: Unrecognized option: '--bad'",
+                "bad_config",
+                "bad_flags",
+                "final",
+            ),
+        ] {
+            let (run_outcome, run_verdict, run_reason, _) =
+                classified_load_exit(stderr, "exit 1".to_owned());
+            assert_eq!(
+                run_outcome,
+                if outcome == "deferred" {
+                    GateOutcome::Deferred
+                } else {
+                    GateOutcome::Final
+                }
+            );
+            assert_eq!(
+                run_verdict
+                    .map(enum_name)
+                    .unwrap_or_else(|| "deferred".to_owned()),
+                verdict
+            );
+            assert_eq!(enum_name(run_reason), reason);
+        }
+    }
+
+    #[test]
+    fn deferred_slot_errors_keep_the_reason_and_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        std::fs::write(&model, b"x").unwrap();
+        let duplicate = slot_deferred_record(
+            "m",
+            Engine::Llama,
+            Instant::now(),
+            &model,
+            "deferred duplicate_run",
+        );
+        assert_eq!(duplicate.reason.as_deref(), Some("duplicate_run"));
+        assert_eq!(duplicate.outcome.as_deref(), Some("deferred"));
+        assert_eq!(duplicate.verdict, "deferred");
+    }
+
+    #[test]
+    fn missing_records_name_each_preflight_failure() {
+        let row_missing = missing_record(
+            "m",
+            Engine::Llama,
+            Instant::now(),
+            GateReason::RowMissing,
+            None,
+        );
+        let file_missing = missing_record(
+            "m",
+            Engine::Llama,
+            Instant::now(),
+            GateReason::FileMissing,
+            None,
+        );
+        assert_eq!(row_missing.verdict, "missing");
+        assert_eq!(row_missing.reason.as_deref(), Some("row_missing"));
+        assert_eq!(file_missing.reason.as_deref(), Some("file_missing"));
+    }
+}
