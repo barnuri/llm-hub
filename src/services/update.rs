@@ -137,7 +137,7 @@ pub fn next_check_at(schedule: &str) -> Option<u64> {
         .ok()?
         .duration_since(std::time::SystemTime::UNIX_EPOCH)
         .ok()
-        .map(|duration| duration.as_millis() as u64)
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok())
 }
 
 /// Runs one update check unless another check already owns the guard.
@@ -379,15 +379,7 @@ impl<C: RepoCommands> Updater<C> {
             tracing::info!(
                 "new version available: v{latest} (running v{VERSION}) — run `llm-hub update`"
             );
-            let mut report = CheckReport::new(
-                Some(latest.clone()),
-                UpdateResultKind::Available,
-                format!("v{latest} is available"),
-            );
-            report.changes = change_info.changes;
-            report.changes_truncated = change_info.changes_truncated;
-            report.compare_url = change_info.compare_url;
-            return report;
+            return available_report(latest, change_info);
         }
         match self.self_update().await {
             Err(error) => {
@@ -684,6 +676,18 @@ struct ChangeInfo {
     changes: Vec<UpdateChange>,
     changes_truncated: usize,
     compare_url: String,
+}
+
+fn available_report(latest: String, change_info: ChangeInfo) -> CheckReport {
+    let mut report = CheckReport::new(
+        Some(latest.clone()),
+        UpdateResultKind::Available,
+        format!("v{latest} is available"),
+    );
+    report.changes = change_info.changes;
+    report.changes_truncated = change_info.changes_truncated;
+    report.compare_url = change_info.compare_url;
+    report
 }
 
 /// The commit the currently installed binary was built from. Kept in a marker
