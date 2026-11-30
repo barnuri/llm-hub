@@ -1,5 +1,6 @@
 pub mod answer_text;
 pub mod anthropic;
+pub mod bench;
 pub mod attempt_outcomes;
 pub mod auth;
 pub mod bifrost_usage;
