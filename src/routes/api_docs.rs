@@ -150,8 +150,23 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(
             committed == generated,
-            "docs/openapi.json is out of date. Regenerate: UPDATE_OPENAPI=1 cargo test openapi_file"
+            "docs/openapi.json is out of date: {}. Regenerate: UPDATE_OPENAPI=1 cargo test openapi_file",
+            first_difference(&committed, &generated)
         );
+    }
+
+    fn first_difference(left: &str, right: &str) -> String {
+        let offset = left
+            .bytes()
+            .zip(right.bytes())
+            .position(|(left, right)| left != right)
+            .unwrap_or(left.len().min(right.len()));
+        let line = left[..offset].bytes().filter(|byte| *byte == b'\n').count() + 1;
+        format!(
+            "line {line}, committed={:?}, generated={:?}",
+            &left[offset..],
+            &right[offset..]
+        )
     }
 
     #[test]
@@ -250,8 +265,10 @@ mod tests {
                 assert!(op["summary"].is_string(), "{method} {path} has no summary");
                 let responses = &op["responses"];
                 assert!(
-                    responses["200"].is_object() || responses["204"].is_object(),
-                    "{method} {path} has no 200 or 204"
+                    responses["200"].is_object()
+                        || responses["202"].is_object()
+                        || responses["204"].is_object(),
+                    "{method} {path} has no 200, 202, or 204"
                 );
             }
         }

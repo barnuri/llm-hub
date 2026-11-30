@@ -158,7 +158,10 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
         let slow_at = std::env::var("TEST_LOCAL_GATE_SLOW_AT")
             .ok()
             .and_then(|value| value.parse::<usize>().ok());
-        if env_flag("TEST_LOCAL_GATE_SLOW") || slow_at == Some(request_number) {
+        if env_flag("TEST_LOCAL_GATE_SLOW")
+            || slow_at == Some(request_number)
+            || model.is_some_and(|model| model.starts_with("slow-"))
+        {
             hold_slow_request();
         }
         if body_text.contains("\"stream\":true") {

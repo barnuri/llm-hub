@@ -1,5 +1,6 @@
 //! Reads and writes the append-only local model gate file.
 
+#[cfg(test)]
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write;
