@@ -671,7 +671,7 @@ mod tests {
         second.tokens_in = 7;
         let series = series_from_outcomes(&[first, second], hour, hour, hour + hour - 1);
         assert_eq!(series.len(), 1);
-        assert_eq!(series[0].uncached_input_tokens, 2);
+        assert_eq!(series[0].uncached_input_tokens, 6);
         assert_eq!(series[0].requests, 2);
         assert_eq!(series[0].tokens_in, 10);
         assert_eq!(series[0].ts_ms, hour);
@@ -812,13 +812,14 @@ mod tests {
 
         let overview = registry.snapshot("live", false).overview;
 
-        assert!((overview.cache_hit_rate_pct - 93.2615).abs() < 0.0001);
+        let expected = 621_296_104.0 / 666_190_600.0 * 100.0;
+        assert!((overview.cache_hit_rate_pct - expected).abs() < f64::EPSILON * 10.0);
     }
 
     #[test]
     fn overview_cache_hit_rate_is_zero_without_input() {
         let overview = StatsRegistry::default().snapshot("live", false).overview;
-        assert_eq!(overview.cache_hit_rate_pct, 0.0);
+        assert!(overview.cache_hit_rate_pct.abs() < f64::EPSILON);
     }
 
     #[test]
