@@ -6,3 +6,5 @@ pub mod limits;
 pub mod record;
 pub mod report;
 pub mod speed;
+
+pub use record::{BenchRecord, BenchStatus, BenchSuite};
