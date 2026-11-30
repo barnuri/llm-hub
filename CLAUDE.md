@@ -65,6 +65,18 @@ cargo build --release
 
 Then confirm `http://127.0.0.1:8888/healthz` is 200. `service install` is reinstall-safe (bootout + bootstrap). Do this at the end of every session that changes Rust, the UI, or embedded assets.
 
+## Build a PR binary on GitHub
+
+To test a PR's binary without a local cargo build, label the PR. `.github/workflows/pr-binary.yml` builds a release binary for every `build:<platform>` label and re-builds on each push. The artifact lives 7 days.
+
+Labels: `build:macos-aarch64` (this Mac), `build:macos-x86_64`, `build:linux-x86_64`, `build:linux-aarch64`, `build:windows-x86_64`.
+
+```sh
+scripts/pr-binary.sh <pr> [platform]   # default macos-aarch64: labels the PR, waits, downloads, prints the path
+```
+
+The binary lands in `~/.local/share/llm-hub-pr/pr<N>/`. Its version is `<major>.<minor>.0-pr<N>.<sha>`, so it never looks like a release to the updater. Run it on another port (`LLM_HUB_PORT=8999`) to verify a change without touching the live service on 8888. Do not install it over `~/.local/bin/llm-hub` or run `service install` with it. Use `ghx`, not `gh` (`scripts/pr-binary.sh` prefers `ghx`).
+
 ## Commands
 
 | Command | Description |
