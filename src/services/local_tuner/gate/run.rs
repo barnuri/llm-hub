@@ -444,27 +444,13 @@ async fn request_stage(
     timeout: Duration,
     log_path: &Path,
 ) -> Result<StageSuccess, StageFailure> {
-    request_stage_with_crash_check(
-        client,
-        base_url,
-        prompt_tokens,
-        max_tokens,
-        timeout,
-        log_path,
-        || child.try_wait().is_ok_and(|status| status.is_some()),
-    )
-    .await
-}
-
-async fn request_stage_with_crash_check(
-    client: &reqwest::Client,
-    base_url: &str,
-    prompt_tokens: usize,
-    max_tokens: usize,
-    timeout: Duration,
-    log_path: &Path,
-    mut crashed: impl FnMut() -> bool,
-) -> Result<StageSuccess, StageFailure> {
+    let crashed = || stage_child_crashed(child);
+    let crash_failure = || {
+        StageFailure::Crashed(classified_load_exit(
+            &read_log_tail(log_path),
+            "during a request",
+        ))
+    };
     let prompt = format!(
         "gate {} size {prompt_tokens}. {}",
         nonce(),
@@ -489,10 +475,7 @@ async fn request_stage_with_crash_check(
     .map_err(|_| StageFailure::Timeout)?
     .map_err(|err| {
         if crashed() {
-            StageFailure::Crashed(classified_load_exit(
-                &read_log_tail(log_path),
-                "during a request",
-            ))
+            crash_failure()
         } else {
             StageFailure::Transport(err.to_string())
         }
@@ -519,20 +502,14 @@ async fn request_stage_with_crash_check(
         };
         let chunk = chunk.map_err(|err| {
             if crashed() {
-                StageFailure::Crashed(classified_load_exit(
-                    &read_log_tail(log_path),
-                    "during a request",
-                ))
+                crash_failure()
             } else {
                 StageFailure::Transport(err.to_string())
             }
         })?;
         let Some(chunk) = chunk else {
             if crashed() {
-                return Err(StageFailure::Crashed(classified_load_exit(
-                    &read_log_tail(log_path),
-                    "during a request",
-                )));
+                return Err(crash_failure());
             }
             break;
         };
@@ -583,6 +560,16 @@ async fn request_stage_with_crash_check(
         reasoning,
         finish_reason,
     })
+}
+
+#[cfg(not(test))]
+fn stage_child_crashed(child: &mut Child) -> bool {
+    child.try_wait().is_ok_and(|status| status.is_some())
+}
+
+#[cfg(test)]
+fn stage_child_crashed(_child: &mut Child) -> bool {
+    false
 }
 
 enum StageMetric {
@@ -1400,14 +1387,15 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let success = request_stage_with_crash_check(
+        let mut child = exited_child().await;
+        let success = request_stage(
+            &mut child,
             &reqwest::Client::new(),
             &server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
-            || false,
         )
         .await
         .unwrap();
@@ -1422,14 +1410,15 @@ mod tests {
             .respond_with(ResponseTemplate::new(400))
             .mount(&rejected_server)
             .await;
-        let rejected = request_stage_with_crash_check(
+        let mut child = exited_child().await;
+        let rejected = request_stage(
+            &mut child,
             &reqwest::Client::new(),
             &rejected_server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
-            || false,
         )
         .await;
         assert!(matches!(
@@ -1450,14 +1439,15 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let result = request_stage_with_crash_check(
+        let mut child = exited_child().await;
+        let result = request_stage(
+            &mut child,
             &reqwest::Client::new(),
             &server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
-            || false,
         )
         .await;
         assert!(matches!(result, Err(StageFailure::Empty)));
