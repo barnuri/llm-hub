@@ -86,6 +86,7 @@ pub struct LocalModelSnapshot {
 }
 
 /// Holds a model busy while a request uses it. Dropping it marks the request done.
+#[derive(Debug)]
 pub struct Lease {
     base_url: String,
     entry: Arc<ModelEntry>,
@@ -107,6 +108,7 @@ struct LocalProfile {
 
 type RegistryStamp = (SystemTime, u64);
 
+#[derive(Debug)]
 struct ModelEntry {
     key: String,
     profile: String,

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::services::local_serving::registry_rows::{Engine, RegistryRow};
+use crate::services::local_serving::registry_rows::RegistryRow;
 
 /// Engine-specific identity included in a gate fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +127,7 @@ fn argv_template(row: &RegistryRow, argv: &[String], port: u16) -> String {
     hex(&Sha256::digest(bytes.as_bytes()))
 }
 
-fn utf8(path: &Path, label: &str) -> Result<&str, String> {
+fn utf8<'a>(path: &'a Path, label: &str) -> Result<&'a str, String> {
     path.to_str()
         .ok_or_else(|| format!("{label} {} is not valid UTF-8", path.display()))
 }
