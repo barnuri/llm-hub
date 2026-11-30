@@ -1009,6 +1009,25 @@ fn enum_name(value: impl serde::Serialize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn sleeping_child() -> Child {
+        #[cfg(unix)]
+        {
+            tokio::process::Command::new("sh")
+                .args(["-c", "sleep 10"])
+                .spawn()
+                .unwrap()
+        }
+        #[cfg(windows)]
+        {
+            tokio::process::Command::new("cmd")
+                .args(["/C", "ping -n 11 127.0.0.1 > nul"])
+                .spawn()
+                .unwrap()
+        }
+    }
 
     fn row() -> RegistryRow {
         RegistryRow {
@@ -1326,6 +1345,92 @@ mod tests {
         let record = slot_deferred_record("m", Engine::Llama, Instant::now(), &model, "contention");
         assert_eq!(record.reason.as_deref(), Some("contention"));
         assert!(record.fix_hint.as_deref().unwrap().contains("other model"));
+    }
+
+    #[tokio::test]
+    async fn request_stage_parses_stream_and_reports_response_failures() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"answer\",",
+                        "\"reasoning_content\":\"think\"}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .mount(&server)
+            .await;
+        let mut child = sleeping_child();
+        let success = request_stage(
+            &mut child,
+            &reqwest::Client::new(),
+            &server.uri(),
+            1,
+            8,
+            Duration::from_secs(2),
+            Path::new("missing.log"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(success.content, "answer");
+        assert_eq!(success.reasoning, "think");
+        assert_eq!(success.finish_reason.as_deref(), Some("stop"));
+        assert_eq!(success.output_bytes, 11);
+        terminate(child).await;
+
+        let rejected_server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(400))
+            .mount(&rejected_server)
+            .await;
+        let mut child = sleeping_child();
+        let rejected = request_stage(
+            &mut child,
+            &reqwest::Client::new(),
+            &rejected_server.uri(),
+            1,
+            8,
+            Duration::from_secs(2),
+            Path::new("missing.log"),
+        )
+        .await;
+        assert!(matches!(
+            rejected,
+            Err(StageFailure::Rejected(StatusCode::BAD_REQUEST))
+        ));
+        terminate(child).await;
+    }
+
+    #[tokio::test]
+    async fn request_stage_rejects_a_stream_without_done() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string("data: not-json\n\nevent: ignored\n\n"),
+            )
+            .mount(&server)
+            .await;
+        let mut child = sleeping_child();
+        let result = request_stage(
+            &mut child,
+            &reqwest::Client::new(),
+            &server.uri(),
+            1,
+            8,
+            Duration::from_secs(2),
+            Path::new("missing.log"),
+        )
+        .await;
+        assert!(matches!(result, Err(StageFailure::Empty)));
+        terminate(child).await;
     }
 
     #[test]
