@@ -1246,7 +1246,7 @@ mod tests {
             record_stage_success(
                 &mut json!({}),
                 &StageMetric::Smoke,
-                Ok(success("", "thinking", Some("length"))),
+                Ok(success("", "thinking", Some("stop"))),
             ),
             Err(StageFailure::ReasoningOnly)
         ));
@@ -1353,8 +1353,8 @@ mod tests {
         assert_eq!(read_log_tail(&tail_file), "tail");
         assert_eq!(read_log_tail(&config_dir.path().join("missing")), "");
         assert!(nonce().len() > 1);
-        assert!(duration_ms(Duration::from_millis(3)) == 3);
-        assert!(enum_name(GateVerdict::Pass) == "pass");
+        assert_eq!(duration_ms(Duration::from_millis(3)), 3);
+        assert_eq!(enum_name(GateVerdict::Pass), "pass");
         assert!(free_port().unwrap() > 0);
     }
 }
