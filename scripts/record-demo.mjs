@@ -1,6 +1,6 @@
 // Records a demo tour of the llm-hub UI (every page, dark then light) and writes docs/demo.gif and docs/demo.mp4.
 // Usage: node scripts/record-demo.mjs [hub-url]
-// Set DEMO_BROWSER_CHANNEL=chrome (or msedge) to use an installed browser; DEMO_REDACT="a,b" adds literals to hide.
+// Set DEMO_BROWSER_CHANNEL=chrome (or msedge) to use an installed browser; DEMO_REDACT="a,b" adds literals to hide; DEMO_GATEWAY="name" adds names to show as "gateway" (remote profiles from /api/profiles are added automatically).
 // Requires: playwright (dev dependency), ffmpeg and trash on PATH.
 import { chromium } from "playwright";
 import { execFileSync } from "node:child_process";
@@ -33,10 +33,26 @@ for (const api of ["profiles", "keys", "setup"]) {
     if (response.ok) harvest(await response.json(), "", literals);
   } catch {}
 }
+// A remote profile (not loopback, not the Copilot profile) may name a company gateway.
+// Its name, label and display name become "gateway", so ids like "<profile>/<model>" read "gateway/<model>".
+const gatewayNames = new Set((process.env.DEMO_GATEWAY || "").split(",").map((item) => item.trim()).filter(Boolean));
+try {
+  const response = await fetch(`${HUB_URL}/api/profiles`);
+  const { profiles = [] } = response.ok ? await response.json() : {};
+  for (const profile of profiles) {
+    let host = "";
+    try { host = new URL(profile.base_url).hostname; } catch {}
+    if (profile.copilot || !host || ["localhost", "127.0.0.1", "::1", "[::1]"].includes(host)) continue;
+    for (const name of [profile.name, profile.label, profile.display_name]) if (name && name.length >= 3) gatewayNames.add(name);
+  }
+} catch {}
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const literalSource = [...literals].sort((a, b) => b.length - a.length).map(escapeRegex).join("|");
 
+const gatewaySource = [...gatewayNames].sort((a, b) => b.length - a.length).map(escapeRegex).join("|");
+
 const REDACT = `(() => {
+  const gateway = ${JSON.stringify(gatewaySource)};
   const literal = ${JSON.stringify(literalSource)};
   const patterns = [
     /[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+/g,
@@ -47,9 +63,16 @@ const REDACT = `(() => {
     /Bearer\\s+[\\w.~+\\/-]{8,}/gi,
     /\\b(?!(?:localhost|127\\.0\\.0\\.1)\\b)(?:[a-z0-9-]+\\.)+[a-z]{2,}(?::\\d+)?(?=[\\/\\s"'<)]|$)/gi,
   ];
+  const gatewayPatterns = [[/\\bLLM[ -]Gateway\\b/gi, "gateway"]];
+  if (gateway) {
+    gatewayPatterns.push([new RegExp("(?<![\\\\w])(?:" + gateway + ")/[\\\\w.:@-]+(?:/[\\\\w.:@-]+)*", "gi"), "provider/model"]);
+    gatewayPatterns.push([new RegExp("(?<![\\\\w])(?:" + gateway + ")/$", "gi"), "provider/"]);
+    gatewayPatterns.push([new RegExp("(?<![\\\\w])(?:" + gateway + ")(?![\\\\w])", "gi"), "gateway"]);
+  }
   if (literal) patterns.push(new RegExp(literal, "gi"));
   const clean = (value) => {
     let out = value;
+    for (const [pattern, text] of gatewayPatterns) out = out.replace(pattern, text);
     for (const pattern of patterns) out = out.replace(pattern, (m) => (/^bearer/i.test(m) ? "Bearer ***" : "example"));
     return out;
   };

@@ -1,10 +1,17 @@
 #!/usr/bin/env bash
-# Records the terminal demo to docs/copilot/images/demo-live.{gif,mp4} with vhs and ffmpeg.
-# Usage: scripts/demo/record-terminal.sh   (the hub must run on 127.0.0.1:8888 with the Copilot profile)
+# Records a terminal demo with vhs and ffmpeg: `terminal` (default) writes docs/copilot/images/demo-live.{gif,mp4},
+# `status-line` writes docs/copilot/images/claude-status-line.{gif,mp4}.
+# Usage: scripts/demo/record-terminal.sh [terminal|status-line]   (the hub must run on 127.0.0.1:8888 with the Copilot profile)
 # It runs the tape with a throwaway HOME, cwd /tmp/demo, a `$ ` prompt and a demo status line,
 # so no user name, path, org, token or quota owner reaches the recording.
 set -euo pipefail
 
+kind=${1:-terminal}
+case "$kind" in
+  terminal) name=demo-live ;;
+  status-line) name=claude-status-line ;;
+  *) echo "usage: $0 [terminal|status-line]" >&2; exit 2 ;;
+esac
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 out="$repo/docs/copilot/images"
 work=$(mktemp -d)
@@ -28,12 +35,12 @@ mkdir -p "$demo/out"
 cd "$demo/work"
 env -i HOME="$demo/home" USER=demo LOGNAME=demo DISABLE_AUTOUPDATER=1 TERM=xterm-256color LANG=en_US.UTF-8 \
   PATH="$work/bin:/opt/homebrew/bin:/usr/bin:/bin" \
-  vhs "$repo/scripts/demo/terminal.tape"
+  vhs "$repo/scripts/demo/$kind.tape"
 
-ffmpeg -y -loglevel error -i "$demo/out/terminal.mp4" -c:v libx264 -pix_fmt yuv420p -crf 28 \
-  -preset slow -movflags +faststart -an "$out/demo-live.mp4"
-ffmpeg -y -loglevel error -i "$demo/out/terminal.mp4" \
+ffmpeg -y -loglevel error -i "$demo/out/$kind.mp4" -c:v libx264 -pix_fmt yuv420p -crf 28 \
+  -preset slow -movflags +faststart -an "$out/$name.mp4"
+ffmpeg -y -loglevel error -i "$demo/out/$kind.mp4" \
   -vf "fps=10,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer" \
-  "$out/demo-live.gif"
+  "$out/$name.gif"
 rm -rf "$demo"
-echo "wrote $out/demo-live.gif and $out/demo-live.mp4"
+echo "wrote $out/$name.gif and $out/$name.mp4"
