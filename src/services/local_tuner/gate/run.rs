@@ -421,6 +421,7 @@ struct StageSuccess {
     finish_reason: Option<String>,
 }
 
+#[derive(Debug)]
 enum StageFailure {
     Timeout,
     Rejected(StatusCode),
