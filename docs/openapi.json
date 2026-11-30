@@ -5299,13 +5299,9 @@
         "type": "object",
         "properties": {
           "engine": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ],
             "description": "The engine to test. The registry engine is used when omitted."
           }

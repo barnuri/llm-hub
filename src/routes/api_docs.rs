@@ -150,23 +150,8 @@ mod tests {
             .replace("\r\n", "\n");
         assert!(
             committed == generated,
-            "docs/openapi.json is out of date: {}. Regenerate: UPDATE_OPENAPI=1 cargo test openapi_file",
-            first_difference(&committed, &generated)
+            "docs/openapi.json is out of date. Regenerate: UPDATE_OPENAPI=1 cargo test openapi_file"
         );
-    }
-
-    fn first_difference(left: &str, right: &str) -> String {
-        let offset = left
-            .bytes()
-            .zip(right.bytes())
-            .position(|(left, right)| left != right)
-            .unwrap_or(left.len().min(right.len()));
-        let line = left[..offset].bytes().filter(|byte| *byte == b'\n').count() + 1;
-        format!(
-            "line {line}, committed={:?}, generated={:?}",
-            &left[offset..],
-            &right[offset..]
-        )
     }
 
     #[test]

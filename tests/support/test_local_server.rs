@@ -17,19 +17,19 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     let mut bytes = Vec::new();
     let mut buffer = [0; 4096];
     let mut content_length = None;
-    let mut headers_end = None;
+    let mut end_of_headers = None;
     loop {
         let count = stream.read(&mut buffer).ok()?;
         if count == 0 {
             break;
         }
         bytes.extend_from_slice(&buffer[..count]);
-        if headers_end.is_none() {
-            headers_end = bytes
+        if end_of_headers.is_none() {
+            end_of_headers = bytes
                 .windows(4)
                 .position(|window| window == b"\r\n\r\n")
                 .map(|position| position + 4);
-            if let Some(end) = headers_end {
+            if let Some(end) = end_of_headers {
                 let headers = String::from_utf8_lossy(&bytes[..end]);
                 content_length = headers.lines().find_map(|line| {
                     let (name, value) = line.split_once(':')?;
@@ -39,7 +39,7 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
                 });
             }
         }
-        if let Some(end) = headers_end
+        if let Some(end) = end_of_headers
             && bytes.len() >= end + content_length.unwrap_or_default()
         {
             break;
@@ -160,7 +160,12 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
             .and_then(|value| value.parse::<usize>().ok());
         if env_flag("TEST_LOCAL_GATE_SLOW")
             || slow_at == Some(request_number)
-            || model.is_some_and(|model| model.starts_with("slow-"))
+            || model.is_some_and(|path| {
+                PathBuf::from(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("slow-"))
+            })
         {
             hold_slow_request();
         }
