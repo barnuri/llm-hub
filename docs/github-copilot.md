@@ -21,6 +21,17 @@ endpoint instead of falling back. It rejects configured individual Copilot URLs 
 Copilot URLs on profiles without native auth. It disables upstream redirects for all profiles. The
 setting does not control external proxies.
 
+`llm-hub copilot login` sets this for you. After the login it reads `copilot_internal/user` for
+the signed-in account and prints one line saying what it found. When the account is on the
+business endpoint (`endpoints.api` host `api.business.githubcopilot.com`), or when
+`copilot_plan` is `business` or `enterprise`, or `access_type_sku` is `copilot_for_business_seat`
+and the response names no other API host, the login adds `LLM_HUB_COPILOT_BUSINESS_ONLY=true` to
+`.env`. Restart the hub to apply it. The login never writes `false`, never touches an individual
+account, and never changes a value you already set in `.env` or the environment. A seat that
+Copilot serves from another host (for example an enterprise host) is left alone, because the
+business-only guard would reject that host. If the lookup fails, the login leaves the setting
+as it was.
+
 ### Flows
 
 | `AUTH` | Flow | GitHub token |

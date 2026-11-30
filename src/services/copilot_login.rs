@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,9 +9,11 @@ use tokio::time::Instant;
 
 use crate::configs::{CopilotAuth, GithubTokenSource, HubConfig, env_name};
 use crate::consts::{COPILOT_DEVICE_POLL_MARGIN, GITHUB_OAUTH_SCOPE, VERSION};
+use crate::schemas::copilot_user_response::{BusinessEndpointNeed, CopilotUserResponse};
 use crate::services::copilot_headers::ACCEPT_JSON;
-use crate::services::copilot_sessions::CopilotSessionCache;
+use crate::services::copilot_sessions::{CopilotSessionCache, fetch_user};
 use crate::services::credential_store::CredentialStore;
+use crate::services::env_writer::enable_copilot_business_only_if_unset;
 use crate::services::gh_cli::GhCli;
 use crate::utils::error_chain::error_chain;
 
@@ -112,14 +115,15 @@ pub fn select_profile<'a>(
 /// # Errors
 /// When the device login fails or expires, when GitHub denies Copilot access
 /// to the token, or when the credential store cannot be written. Nothing is
-/// stored on error.
+/// stored on error. Returns the account's Copilot user record when GitHub
+/// gave a readable one, for [`record_business_detection`].
 pub async fn login(
     client: &reqwest::Client,
     profile: &str,
     auth: &CopilotAuth,
     credentials: Arc<dyn CredentialStore>,
     gh: Arc<dyn GhCli>,
-) -> Result<(), String> {
+) -> Result<Option<CopilotUserResponse>, String> {
     let oauth_base = format!("https://{}", auth.github_domain);
     login_at(
         client,
@@ -142,7 +146,7 @@ pub(crate) async fn login_at(
     poll_margin: Duration,
     credentials: Arc<dyn CredentialStore>,
     gh: Arc<dyn GhCli>,
-) -> Result<(), String> {
+) -> Result<Option<CopilotUserResponse>, String> {
     let token = run_device_flow(client, oauth_base, auth.flow.client_id(), poll_margin).await?;
     verify_copilot_access(client, profile, auth, &token, gh)
         .await
@@ -151,10 +155,50 @@ pub(crate) async fn login_at(
                 "GitHub issued a token, but the Copilot check failed, so nothing was stored: {e}"
             )
         })?;
+    let user = fetch_user(client, profile, auth, &token)
+        .await
+        .ok()
+        .flatten();
     let account = auth.flow.credential_account(&auth.github_domain);
     tokio::task::spawn_blocking(move || credentials.set(&account, &token))
         .await
-        .map_err(|e| format!("the credential store write did not finish: {e}"))?
+        .map_err(|e| format!("the credential store write did not finish: {e}"))??;
+    Ok(user)
+}
+
+/// Sets `LLM_HUB_COPILOT_BUSINESS_ONLY=true` in `env_file` when the signed-in account needs the
+/// business endpoint, and returns one plain line saying what was detected.
+///
+/// It never writes `false`, and never changes a value the user already set: `explicit` is true
+/// when the variable is set in the environment, and the file is checked for the key too.
+pub fn record_business_detection(
+    user: Option<&CopilotUserResponse>,
+    env_file: &Path,
+    explicit: bool,
+) -> String {
+    let Some(user) = user else {
+        return "Account type: not detected, LLM_HUB_COPILOT_BUSINESS_ONLY left as it was"
+            .to_string();
+    };
+    match user.business_endpoint_need() {
+        BusinessEndpointNeed::NotNeeded => {
+            "Account type: individual, LLM_HUB_COPILOT_BUSINESS_ONLY left unset".to_string()
+        }
+        BusinessEndpointNeed::OtherEndpoint => "Account type: business or enterprise on a non-business endpoint, LLM_HUB_COPILOT_BUSINESS_ONLY left as it was".to_string(),
+        BusinessEndpointNeed::Business if explicit => {
+            "Account type: business or enterprise, LLM_HUB_COPILOT_BUSINESS_ONLY already set, kept as it is".to_string()
+        }
+        BusinessEndpointNeed::Business => match enable_copilot_business_only_if_unset(env_file) {
+            Ok(true) => format!(
+                "Account type: business or enterprise, set LLM_HUB_COPILOT_BUSINESS_ONLY=true in {}",
+                env_file.display()
+            ),
+            Ok(false) => "Account type: business or enterprise, LLM_HUB_COPILOT_BUSINESS_ONLY already set, kept as it is".to_string(),
+            Err(e) => format!(
+                "Account type: business or enterprise, but LLM_HUB_COPILOT_BUSINESS_ONLY was not written: {e}"
+            ),
+        },
+    }
 }
 
 /// Removes the stored login token for `auth`'s flow. Returns whether one existed.
@@ -413,6 +457,14 @@ mod tests {
         auth: &CopilotAuth,
         store: &Arc<MemoryCredentialStore>,
     ) -> Result<(), String> {
+        login_user_with(server, auth, store).await.map(|_| ())
+    }
+
+    async fn login_user_with(
+        server: &MockServer,
+        auth: &CopilotAuth,
+        store: &Arc<MemoryCredentialStore>,
+    ) -> Result<Option<CopilotUserResponse>, String> {
         login_at(
             &crate::services::http_client::client(),
             PROFILE,
@@ -696,5 +748,134 @@ mod tests {
             "{unknown}"
         );
         assert!(plain.contains("LLM_HUB_OPENAI_AUTH"), "{plain}");
+    }
+
+    fn user(body: &str) -> CopilotUserResponse {
+        serde_json::from_str(body).unwrap()
+    }
+
+    fn env_file(dir: &tempfile::TempDir, initial: Option<&str>) -> std::path::PathBuf {
+        let path = dir.path().join(".env");
+        if let Some(initial) = initial {
+            std::fs::write(&path, initial).unwrap();
+        }
+        path
+    }
+
+    fn read_env(path: &std::path::Path) -> String {
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
+    #[test]
+    fn business_account_gets_business_only_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, None);
+        let account = user(
+            r#"{"copilot_plan":"business","endpoints":{"api":"https://api.business.githubcopilot.com"}}"#,
+        );
+
+        let line = record_business_detection(Some(&account), &path, false);
+
+        assert!(
+            line.contains("business or enterprise") && line.contains("=true"),
+            "{line}"
+        );
+        assert_eq!(read_env(&path), "LLM_HUB_COPILOT_BUSINESS_ONLY=true\n");
+    }
+
+    #[test]
+    fn enterprise_account_gets_business_only_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, Some("LLM_HUB_PROFILES=copilot\n"));
+        let account =
+            user(r#"{"copilot_plan":"enterprise","access_type_sku":"copilot_enterprise_seat"}"#);
+
+        record_business_detection(Some(&account), &path, false);
+
+        assert!(read_env(&path).ends_with("LLM_HUB_COPILOT_BUSINESS_ONLY=true\n"));
+    }
+
+    #[test]
+    fn individual_account_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, None);
+        let account = user(
+            r#"{"copilot_plan":"individual","endpoints":{"api":"https://api.individual.githubcopilot.com"}}"#,
+        );
+
+        let line = record_business_detection(Some(&account), &path, false);
+
+        assert!(line.contains("individual"), "{line}");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn explicit_value_in_the_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, Some("LLM_HUB_COPILOT_BUSINESS_ONLY=false\n"));
+        let account = user(r#"{"copilot_plan":"business"}"#);
+
+        let line = record_business_detection(Some(&account), &path, false);
+
+        assert!(line.contains("kept as it is"), "{line}");
+        assert_eq!(read_env(&path), "LLM_HUB_COPILOT_BUSINESS_ONLY=false\n");
+    }
+
+    #[test]
+    fn explicit_value_in_the_environment_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, None);
+        let account = user(r#"{"copilot_plan":"business"}"#);
+
+        let line = record_business_detection(Some(&account), &path, true);
+
+        assert!(line.contains("kept as it is"), "{line}");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unknown_and_other_endpoint_accounts_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = env_file(&dir, None);
+        let other = user(
+            r#"{"copilot_plan":"enterprise","endpoints":{"api":"https://api.enterprise.githubcopilot.com"}}"#,
+        );
+
+        let none_line = record_business_detection(None, &path, false);
+        let other_line = record_business_detection(Some(&other), &path, false);
+
+        assert!(none_line.contains("not detected"), "{none_line}");
+        assert!(other_line.contains("non-business endpoint"), "{other_line}");
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn unwritable_env_file_is_reported_not_fatal() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = user(r#"{"copilot_plan":"business"}"#);
+
+        let line = record_business_detection(Some(&account), dir.path(), false);
+
+        assert!(line.contains("was not written"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn login_returns_the_user_record() {
+        let server = MockServer::start().await;
+        let auth = auth(CopilotFlow::Opencode, &server.uri());
+        mount_device_code(&server, auth.flow.client_id(), 60).await;
+        mount_polls(&server, auth.flow.client_id(), &[granted()]).await;
+        mount_user(&server, true).await;
+        let store = Arc::new(MemoryCredentialStore::default());
+
+        let account = login_user_with(&server, &auth, &store)
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            account.business_endpoint_need(),
+            BusinessEndpointNeed::Business
+        );
     }
 }

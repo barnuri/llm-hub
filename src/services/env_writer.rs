@@ -158,6 +158,28 @@ pub fn set_copilot_prices_refresh(path: &Path, secs: u64) -> Result<(), String> 
     write_atomic(path, &lines)
 }
 
+/// Writes `LLM_HUB_COPILOT_BUSINESS_ONLY=true` unless the file already sets that key to any
+/// value. Returns whether it wrote the line.
+pub fn enable_copilot_business_only_if_unset(path: &Path) -> Result<bool, String> {
+    let mut lines = read_lines(path)?;
+    if lines
+        .iter()
+        .any(|line| is_global_key_named(line, "COPILOT_BUSINESS_ONLY"))
+    {
+        return Ok(false);
+    }
+    set_var(&mut lines, "COPILOT_BUSINESS_ONLY", "true");
+    write_atomic(path, &lines)?;
+    Ok(true)
+}
+
+fn is_global_key_named(line: &str, key: &str) -> bool {
+    line.trim_start()
+        .strip_prefix(PREFIX)
+        .and_then(|rest| rest.strip_prefix(key))
+        .is_some_and(|tail| tail.starts_with('='))
+}
+
 pub fn remove_profile(
     path: &Path,
     name: &str,
@@ -512,6 +534,46 @@ mod tests {
             "{content}"
         );
         assert!(!content.contains("BASE_URL"), "{content}");
+    }
+
+    #[test]
+    fn business_only_is_written_when_unset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "LLM_HUB_PROFILES=copilot\n").unwrap();
+
+        assert!(enable_copilot_business_only_if_unset(&path).unwrap());
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            content,
+            "LLM_HUB_PROFILES=copilot\nLLM_HUB_COPILOT_BUSINESS_ONLY=true\n"
+        );
+    }
+
+    #[test]
+    fn business_only_is_written_to_a_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        assert!(enable_copilot_business_only_if_unset(&path).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "LLM_HUB_COPILOT_BUSINESS_ONLY=true\n"
+        );
+    }
+
+    #[test]
+    fn business_only_keeps_an_explicit_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        for existing in [
+            "LLM_HUB_COPILOT_BUSINESS_ONLY=false\n",
+            "LLM_HUB_COPILOT_BUSINESS_ONLY=true\n",
+        ] {
+            std::fs::write(&path, existing).unwrap();
+            assert!(!enable_copilot_business_only_if_unset(&path).unwrap());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), existing);
+        }
     }
 
     #[test]

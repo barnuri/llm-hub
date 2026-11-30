@@ -654,9 +654,18 @@ async fn run_copilot_command() -> Result<(), String> {
         .user_agent(format!("llm-hub/{VERSION}"))
         .build()
         .map_err(|e| e.to_string())?;
-    copilot_login::login(&client, profile, auth, credentials, Arc::new(ProcessGhCli)).await?;
+    let user =
+        copilot_login::login(&client, profile, auth, credentials, Arc::new(ProcessGhCli)).await?;
     println!(
         "Stored the login for profile {profile} in the OS credential store (account {account})"
+    );
+    let runtime = HubRuntime::process();
+    let explicit = runtime
+        .load_vars()
+        .contains_key("LLM_HUB_COPILOT_BUSINESS_ONLY");
+    println!(
+        "{}",
+        copilot_login::record_business_detection(user.as_ref(), runtime.env_file(), explicit)
     );
     Ok(())
 }
