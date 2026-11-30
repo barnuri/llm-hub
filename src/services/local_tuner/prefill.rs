@@ -21,6 +21,18 @@ const MAX_EXTRAPOLATION: u64 = 8;
 /// The fit runs on thousands of tokens so the normal equations stay well-conditioned.
 const SCALE: f64 = 1_000.0;
 
+/// Minimum timeout for a measured local prefill attempt.
+const TIMEOUT_FLOOR_MS: u64 = 60_000;
+
+/// Timeout for an estimated prefill, with margin and an optional configured guard floor.
+#[must_use]
+pub fn timeout_budget_ms(estimate_ms: u64, guard_ms: Option<u64>) -> u64 {
+    estimate_ms
+        .saturating_mul(4)
+        .max(TIMEOUT_FLOOR_MS)
+        .max(guard_ms.unwrap_or(0))
+}
+
 /// One measured request: uncached prompt tokens and the time to first token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PrefillSample {
@@ -208,6 +220,14 @@ mod tests {
             s(12_288, 108_600),
             s(16_384, 207_700),
         ]
+    }
+
+    #[test]
+    fn timeout_budget_adds_margin_floor_and_guard() {
+        assert_eq!(timeout_budget_ms(10_000, None), 60_000);
+        assert_eq!(timeout_budget_ms(20_000, None), 80_000);
+        assert_eq!(timeout_budget_ms(10_000, Some(90_000)), 90_000);
+        assert_eq!(timeout_budget_ms(u64::MAX, Some(1)), u64::MAX);
     }
 
     #[test]

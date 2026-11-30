@@ -79,6 +79,7 @@ use crate::services::keep_warm::{
 };
 use crate::services::local_serving::pool::{Lease, LocalPool};
 use crate::services::local_serving::watchdog::{StreamWatchdog, stall_event};
+use crate::services::local_tuner::prefill::timeout_budget_ms;
 use crate::services::media_fallback;
 use crate::services::model_health::FailureKind;
 use crate::services::multipart_model;
@@ -449,6 +450,15 @@ pub(crate) async fn attempt_loop(
             state
                 .local_tuner()
                 .prefill_budget(&model_id.qualified(), prompt_tokens)
+                .map(|estimate_ms| {
+                    timeout_budget_ms(
+                        estimate_ms,
+                        state
+                            .config()
+                            .profile(&model_id.profile)
+                            .and_then(|profile| profile.tuner.prefill_guard),
+                    )
+                })
                 .map(Duration::from_millis)
         } else {
             (attempt_timeout.is_none() && smart.is_some() && client_streams)
@@ -692,7 +702,7 @@ pub(crate) async fn attempt_loop(
                     record_transition(state, event, SelectionState::Rejected, None);
                 }
                 attempts_trail.push(format!("{}={reason}", model_id.qualified()));
-                let local_timeout = reason.starts_with("timeout:")
+                let local_timeout = is_timeout_reason(&reason)
                     && state
                         .config()
                         .profile(&model_id.profile)
@@ -740,6 +750,10 @@ pub(crate) async fn attempt_loop(
         }
     }
     unreachable!("attempt loop always returns on the last attempt");
+}
+
+fn is_timeout_reason(reason: &str) -> bool {
+    reason == "timeout" || reason.starts_with("timeout:")
 }
 
 /// The 504 of a chain whose deadline passed: the attempts made and the models it skipped.
@@ -3922,6 +3936,15 @@ fn build_response(
                         .prefill_budget(&model_id.qualified(), prompt_tokens)
                 })
                 .flatten()
+                .map(|estimate_ms| {
+                    timeout_budget_ms(
+                        estimate_ms,
+                        state
+                            .config()
+                            .profile(&model_id.profile)
+                            .and_then(|profile| profile.tuner.prefill_guard),
+                    )
+                })
                 .map(Duration::from_millis);
             StreamWatchdog::new(
                 first_byte,
@@ -4946,6 +4969,14 @@ mod tests {
 
     use super::*;
     use crate::services::store::Store;
+
+    #[test]
+    fn timeout_reason_matches_bare_and_prefixed_forms() {
+        assert!(is_timeout_reason("timeout"));
+        assert!(is_timeout_reason("timeout: first byte"));
+        assert!(!is_timeout_reason("request timed out"));
+        assert!(!is_timeout_reason("timeout_error"));
+    }
 
     #[test]
     fn body_limit_refuses_oversized_content_length() {
