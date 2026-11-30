@@ -1012,6 +1012,10 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    async fn stop_test_child(child: Child) {
+        crate::services::managed_process::terminate_within(child, Duration::ZERO).await;
+    }
+
     fn sleeping_child() -> Child {
         #[cfg(unix)]
         {
@@ -1365,23 +1369,24 @@ mod tests {
         .await
         .unwrap();
         assert!(child.try_wait().unwrap().is_none());
-        terminate(child).await;
+        stop_test_child(child).await;
 
         #[cfg(unix)]
-        let exited = tokio::process::Command::new("sh")
+        let mut exited = tokio::process::Command::new("sh")
             .args(["-c", "exit 7"])
             .spawn()
             .unwrap();
         #[cfg(windows)]
-        let exited = tokio::process::Command::new("cmd")
+        let mut exited = tokio::process::Command::new("cmd")
             .args(["/C", "exit 7"])
             .spawn()
             .unwrap();
+        exited.wait().await.unwrap();
         let failure = wait_gate_ready(
             exited,
             Duration::from_secs(1),
             &reqwest::Client::new(),
-            &format!("{}/health", server.uri()),
+            "http://127.0.0.1:1/health",
             Path::new("missing.log"),
         )
         .await
@@ -1433,7 +1438,7 @@ mod tests {
         assert_eq!(success.reasoning, "think");
         assert_eq!(success.finish_reason.as_deref(), Some("stop"));
         assert_eq!(success.output_bytes, 11);
-        terminate(child).await;
+        stop_test_child(child).await;
 
         let rejected_server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -1456,7 +1461,7 @@ mod tests {
             rejected,
             Err(StageFailure::Rejected(StatusCode::BAD_REQUEST))
         ));
-        terminate(child).await;
+        stop_test_child(child).await;
     }
 
     #[tokio::test]
@@ -1483,7 +1488,7 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(StageFailure::Empty)));
-        terminate(child).await;
+        stop_test_child(child).await;
     }
 
     #[test]
