@@ -7,7 +7,7 @@
 //! supervisor starts its own process, which takes the port over from the bridge the same way.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -66,7 +66,15 @@ async fn handover_with_install(install: impl FnOnce() -> Result<(), String>) -> 
     let resolved = crate::utils::exe::current_exe_resolved().map_err(|e| e.to_string())?;
     let exe = crate::utils::exe::stable_service_exe(&resolved);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let outcome = handover_to(&service_target(), &exe, &cwd, install, service_pid).await?;
+    let outcome = handover_to(
+        &service_target(),
+        &exe,
+        &cwd,
+        install,
+        service_pid,
+        process_cwd,
+    )
+    .await?;
     println!("{}", report(&outcome));
     Ok(())
 }
@@ -98,9 +106,10 @@ fn report(outcome: &Outcome) -> String {
 async fn handover_to(
     target: &Target,
     exe: &Path,
-    cwd: &Path,
+    caller_cwd: &Path,
     install: impl FnOnce() -> Result<(), String>,
     service_pid: impl FnOnce() -> Option<u32>,
+    process_cwd: impl FnOnce(u32) -> Option<PathBuf>,
 ) -> Result<Outcome, String> {
     let client = health_client()?;
     // A hub that answers /healthz wrote the PID file, so the PID names that hub.
@@ -109,7 +118,8 @@ async fn handover_to(
         install()?;
         return Ok(Outcome::Installed);
     };
-    let command = successor_command(exe, cwd, old, |key| std::env::var_os(key))?;
+    let cwd = successor_cwd(caller_cwd, old, process_cwd);
+    let command = successor_command(exe, &cwd, old, |key| std::env::var_os(key))?;
     let mut child = instance::start_successor(&target.bind, command).await?;
     let new = child.id();
     if !passes_health(target, &client, &mut child).await {
@@ -131,6 +141,42 @@ async fn handover_to(
         instance::terminate(waiter);
     }
     Ok(Outcome::HandedOver { old, new, waiter })
+}
+
+/// Uses the old hub's working directory when it can be read, otherwise the caller's directory.
+fn successor_cwd(
+    caller_cwd: &Path,
+    old: u32,
+    process_cwd: impl FnOnce(u32) -> Option<PathBuf>,
+) -> PathBuf {
+    process_cwd(old).unwrap_or_else(|| caller_cwd.to_path_buf())
+}
+
+fn process_cwd(pid: u32) -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = Command::new("lsof")
+            .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        String::from_utf8(output.stdout)
+            .ok()?
+            .lines()
+            .find_map(|line| line.strip_prefix('n').filter(|path| path.starts_with('/')))
+            .map(PathBuf::from)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 /// The supervisor's process when it is neither hub: an earlier copy that waits beside a hub that
@@ -254,6 +300,7 @@ mod tests {
             dir.path(),
             || Err("no install".into()),
             || None,
+            |_| None,
         )
         .await
         .unwrap();
@@ -298,6 +345,7 @@ mod tests {
             dir.path(),
             || Err("no install".into()),
             || Some(waiter_pid),
+            |_| None,
         )
         .await
         .unwrap();
@@ -355,6 +403,7 @@ mod tests {
             dir.path(),
             || Err("no install".into()),
             || None,
+            |_| None,
         )
         .await
         .unwrap_err();
@@ -399,6 +448,7 @@ mod tests {
             dir.path(),
             install,
             || None,
+            |_| None,
         )
         .await;
 
@@ -421,10 +471,28 @@ mod tests {
             dir.path(),
             install,
             || None,
+            |_| None,
         )
         .await;
 
         assert_eq!(outcome, Err("launchctl exited with exit status: 5".into()));
+    }
+
+    #[test]
+    fn the_successor_uses_the_old_hub_cwd_when_readable() {
+        let cwd = successor_cwd(Path::new("/caller"), 42, |pid| {
+            assert_eq!(pid, 42);
+            Some(PathBuf::from("/service"))
+        });
+
+        assert_eq!(cwd, Path::new("/service"));
+    }
+
+    #[test]
+    fn the_successor_uses_the_caller_cwd_when_the_old_hub_cwd_is_unreadable() {
+        let cwd = successor_cwd(Path::new("/caller"), 42, |_| None);
+
+        assert_eq!(cwd, Path::new("/caller"));
     }
 
     #[test]
