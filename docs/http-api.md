@@ -60,12 +60,19 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/api/keys` | Create a hub API key. Returns it once. | key |
 | DELETE | `/api/keys/{name}` | Delete a hub API key. | key |
 | POST | `/api/restart` | Restart the hub. A service manager restarts a service. A foreground run starts itself again. | key |
+| GET | `/api/update` | Update status, including the last result, available changes, comparison URL and next scheduled check. | key |
+| POST | `/api/update/check` | Check for an update and return status without installing it. | key |
+| POST | `/api/update/install` | Check for and install an available update. Returns 403 when config writes are read-only. | key |
+| POST | `/api/update/auto` | Set auto-update with `{"enabled": bool}`. | key |
+| POST | `/api/update/schedule` | Set the update schedule with `{"schedule": string}`. Accepts a preset or five-field UTC cron expression. | key |
 | GET | `/openapi.json` | Generated OpenAPI 3.1 document. See [API docs](../README.md#api-docs). | key |
 | GET | `/api-docs/` | Interactive Swagger UI, assets embedded. | key |
 | GET | any other path | The web UI. | none |
 
-`POST /api/profiles`, `DELETE /api/profiles/{name}` and `POST /api/fallbacks` fail while
-`LLM_HUB_CONFIG_READONLY=true`.
+`POST /api/profiles`, `DELETE /api/profiles/{name}`, `POST /api/fallbacks`,
+`POST /api/update/install`, `POST /api/update/auto` and `POST /api/update/schedule` fail while
+`LLM_HUB_CONFIG_READONLY=true`. The `/api/update/auto` and `/api/update/schedule` writes also fail
+when their process environment variables are set.
 
 ## Request and response headers
 

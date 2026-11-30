@@ -96,18 +96,30 @@ docker run --rm -p 8410:8410 --env-file .env -e LLM_HUB_BIND=0.0.0.0 llm-hub
 
 Auto-update is on by default. The hub checks GitHub releases on startup and on the schedule set by
 `LLM_HUB_UPDATE_SCHEDULE` (default `24h`). Accepted presets are `1h`, `6h`, `12h`, and `24h`.
-Custom five-field cron expressions run in UTC. Set `LLM_HUB_AUTO_UPDATE=false` to keep scheduled
-checks report-only; the UI **Check for updates** button also never installs.
+Custom five-field cron expressions run in UTC, with the fields minute, hour, day of month, month,
+and day of week. The preset interval starts when the hub starts; a cron schedule uses the next
+matching UTC minute. Set `LLM_HUB_AUTO_UPDATE=false` to keep scheduled checks report-only.
 
-An available release caches up to 100 comparison commits. If GitHub cannot provide the comparison,
-the check still succeeds and links to the full diff on GitHub with an empty change list.
+The **Settings → Update** page shows the schedule and next check time. It can change the schedule,
+toggle automatic installation, run **Check for updates** without installing, or use **Install now**
+to install an available release. It disables controls that a process environment variable pins or
+that `LLM_HUB_CONFIG_READONLY=true` blocks. Source installs show the source-checkout state instead
+of a release version.
+
+The check result includes up to 100 comparison commits, each with its short SHA and subject. It also
+returns `changes_truncated` when the list is capped and `compare_url` for the full diff. If GitHub
+cannot provide the comparison, the check still succeeds with an empty `changes` list and a full-diff
+link when one is available.
 
 ```sh
 llm-hub update   # update once
 ```
 
-Installed services use a zero-downtime handover after the replacement binary is ready. Unmanaged
-installs use a binary swap and require a restart. The update status records which path was used.
+Scheduled and manual installs for a running service use service handover after the replacement
+binary is ready: the new process starts beside the old one, passes `/healthz`, and takes over while
+the old process drains its open requests. This is the zero-downtime update path. Unmanaged installs
+use a binary swap and require a restart. The update status records which path was used.
+
 The protected `POST /api/update/install` endpoint installs an available release on demand and
 returns 403 when config writes are disabled.
 
