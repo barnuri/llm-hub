@@ -9,7 +9,7 @@ use std::path::Path;
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub fn write_json_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_json_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
     let file = File::create(path)?;
     let writer = BufWriter::new(file);
     serde_json::to_writer_pretty(writer, records)?;
@@ -21,7 +21,7 @@ pub fn write_json_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box
 /// # Errors
 ///
 /// Returns an error when the output file cannot be created or written.
-pub fn write_markdown_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
+pub(crate) fn write_markdown_report(path: &Path, records: &[BenchRecord]) -> Result<(), Box<dyn Error>> {
     let file = File::create(path)?;
     let mut writer = BufWriter::new(file);
     writeln!(writer, "# Local benchmark report")?;

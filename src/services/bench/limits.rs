@@ -6,7 +6,7 @@ const CONCURRENCY: usize = 4;
 
 /// Defines upper bounds for one benchmark run.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Limits {
+pub(crate) struct Limits {
     pub request_timeout: Duration,
     pub harness_timeout: Duration,
     pub concurrency: usize,

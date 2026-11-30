@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// Describes an invalid keep-list file.
 #[derive(Debug, Eq, PartialEq)]
-pub struct KeepListError {
+pub(crate) struct KeepListError {
     message: String,
 }
 
@@ -23,7 +23,7 @@ impl Error for KeepListError {}
 /// # Errors
 ///
 /// Returns an error when the file cannot be read or contains an invalid row.
-pub fn parse_keep_list(path: &Path) -> Result<Vec<String>, KeepListError> {
+pub(crate) fn parse_keep_list(path: &Path) -> Result<Vec<String>, KeepListError> {
     let content = fs::read_to_string(path).map_err(|error| KeepListError {
         message: format!("failed to read keep list {}: {error}", path.display()),
     })?;
