@@ -2748,6 +2748,18 @@ mod tests {
     }
 
     #[test]
+    fn json_rows_keep_cache_split_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private-cache-split.json");
+        let store = Store::open("json", path.to_str()).unwrap();
+        store.record(&sample_outcome()).unwrap();
+
+        let json = std::fs::read_to_string(path).unwrap();
+
+        assert!(!json.contains("cache_uncached_input_tokens"));
+    }
+
+    #[test]
     fn model_counts_include_only_requests_within_window() {
         for kind in ["sqlite", "json"] {
             let dir = tempfile::tempdir().unwrap();

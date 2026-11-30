@@ -18,7 +18,7 @@ pub struct UsageRow {
     pub cache_write_source: CacheWriteSource,
     /// Upper-bound estimate when the upstream reports no cache-write count.
     pub uncached_input_tokens: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub cache_uncached_input_tokens: Option<u64>,
     /// Estimated USD at read time. Not persisted; old JSON store files load as `$0`.
     pub cost_usd: f64,
