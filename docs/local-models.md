@@ -21,13 +21,27 @@ The pool checks `<LLM_HUB_<NAME>_MODELS_DIR>/<id>.gguf` first. It then searches 
 
 The pool stops idle processes after `LLM_HUB_<NAME>_IDLE_SECS`. `LLM_HUB_<NAME>_MODEL_TTL_SECS` sets per-model idle overrides. A value of `0` keeps that model loaded. `LLM_HUB_<NAME>_MEMORY_GB` sets the pool's memory budget. `LLM_HUB_<NAME>_START_TIMEOUT_SECS` sets the model startup deadline.
 
-### mistral.rs gate
+### Local model gate
 
-A `mistralrs` row starts only after the matching model file passes a gate record. The hub reads JSONL records from `LLM_HUB_<NAME>_GATE_FILE`. A pass record must match the model id, file path, size and modification time.
+The gate runs one registry row with `llama` or `mistralrs` and appends the result to the JSONL file at
+`LLM_HUB_<NAME>_GATE_FILE`. Each record contains the model id, `verdict`, and optional file identity
+(`path`, `size`, `mtime`) plus these optional extended fields: `engine`, `outcome`, `stage`, `reason`,
+`fix_hint`, `fingerprint`, `gate_version`, `impl`, `metrics` and `started_ms`. Legacy records with only
+the original file and verdict fields still parse. The tuner reads the latest record for each
+`profile/model/engine` in the background; the [local model tuner](local-tuner.md#gate) explains the
+rule and API behavior.
 
-Use `LLM_HUB_<NAME>_UNGATED_MODELS` for a comma-separated list of model ids that may start without a passed gate. Set `LLM_HUB_<NAME>_ALLOW_UNGATED=true` to allow every `mistralrs` row without a passed gate. Both overrides are unsafe for a model you have not checked.
+A `mistralrs` row starts only when the gate file contains a matching `pass` record for the same
+model id and model file. The pass is engine-aware: a record with an `engine` value passes only when
+that value is `mistralrs`; a legacy pass with no `engine` remains accepted. The start check requires
+the recorded size and modification time to match, and requires the path to match when the record
+contains one. It does not compare the fingerprint, so an existing pass still permits the current
+file to start while a changed configuration can raise a rerun proposal. A llama.cpp pass never
+unlocks a mistralrs row, and llama.cpp rows do not require a gate pass to start.
 
-A llama.cpp row does not use the mistral.rs gate.
+Use `LLM_HUB_<NAME>_UNGATED_MODELS` for a comma-separated list of mistral.rs model ids that may start
+without a passed gate. Set `LLM_HUB_<NAME>_ALLOW_UNGATED=true` to allow every `mistralrs` row without
+a passed gate. Both overrides bypass this startup check for a model that has not passed the gate.
 
 ## A stream stalls but a plain request answers
 
