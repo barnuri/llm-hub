@@ -1034,22 +1034,124 @@ mod tests {
         assert_eq!(health.status(), 200);
     }
 
-    #[tokio::test]
-    async fn compactions_route_validates_range_and_requires_master_key() {
-        let base = serve_hub_with_auth().await;
-        let client = crate::services::http_client::client();
-        let url = format!("{base}/api/compactions?range=90d");
+    async fn serve_hub_with_compaction_store() -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("hub.db");
+        let vars: HashMap<String, String> = [
+            ("LLM_HUB_PROFILES", "copilot"),
+            ("LLM_HUB_COPILOT_BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_HUB_MASTER_KEY", MASTER_KEY),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+        let store = Store::open("sqlite", store_path.to_str()).unwrap();
+        let Store::Sqlite(connection) = &store else {
+            panic!("expected sqlite store");
+        };
+        {
+            let guard = connection.lock().unwrap();
+            guard
+                .execute(
+                    "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out, client, worker)
+                     VALUES (?1, 'profile/model', 'profile', 200, 1, 50000, 1, 'opencode', 'worker')",
+                    [i64::try_from(crate::services::store::now_ms() - 1_000).unwrap()],
+                )
+                .unwrap();
+            let first_id = guard.last_insert_rowid();
+            guard
+                .execute(
+                    "INSERT INTO request_shapes (request_id, system_chars, messages, turn_start, tool_count, tool_bytes,
+                     mcp_tool_count, mcp_tool_bytes, image_count, stream_key)
+                     VALUES (?1, 0, 0, 0, 0, 0, 0, 0, 0, 'main')",
+                    [first_id],
+                )
+                .unwrap();
+            guard
+                .execute(
+                    "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out, client, worker)
+                     VALUES (?1, 'profile/model', 'profile', 200, 1, 20000, 1, 'opencode', 'worker')",
+                    [i64::try_from(crate::services::store::now_ms()).unwrap()],
+                )
+                .unwrap();
+            let second_id = guard.last_insert_rowid();
+            guard
+                .execute(
+                    "INSERT INTO request_shapes (request_id, system_chars, messages, turn_start, tool_count, tool_bytes,
+                     mcp_tool_count, mcp_tool_bytes, image_count, stream_key)
+                     VALUES (?1, 0, 0, 0, 0, 0, 0, 0, 0, 'main')",
+                    [second_id],
+                )
+                .unwrap();
+        }
+        let state = AppState::with_seams(
+            HubConfig::from_map(&vars).unwrap(),
+            Some(store),
+            Arc::new(MemoryCredentialStore::default()),
+            Arc::new(FakeGhCli::new(GhOutcome::NotInstalled)),
+        )
+        .unwrap();
+        state.model_limits().learn(
+            "profile",
+            "model",
+            100_000,
+            crate::services::store::now_ms(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let router = build_router(state);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        base
+    }
 
-        let with_key = client
-            .get(&url)
+    #[tokio::test]
+    async fn compactions_route_covers_ranges_auth_and_empty_store() {
+        let base = serve_hub_with_compaction_store().await;
+        let client = crate::services::http_client::client();
+
+        for (query, expected_range) in [
+            ("", "7d"),
+            ("?range=1d", "1d"),
+            ("?range=7d", "7d"),
+            ("?range=30d", "30d"),
+        ] {
+            let response = client
+                .get(format!("{base}/api/compactions{query}"))
+                .bearer_auth(MASTER_KEY)
+                .send()
+                .await
+                .unwrap();
+
+            assert_eq!(response.status(), 200, "query {query:?}");
+            let body: serde_json::Value = response.json().await.unwrap();
+            assert_eq!(body["range"], expected_range);
+            assert_eq!(body["events"].as_array().unwrap().len(), 1);
+            assert_eq!(body["events"][0]["served_window"], 100_000);
+            assert_eq!(body["totals"]["overall"]["total"], 1);
+        }
+
+        let invalid_range = client
+            .get(format!("{base}/api/compactions?range=90d"))
             .bearer_auth(MASTER_KEY)
             .send()
             .await
             .unwrap();
-        let without_key = client.get(&url).send().await.unwrap();
+        assert_eq!(invalid_range.status(), 400);
 
-        assert_eq!(with_key.status().as_u16(), 400);
-        assert_eq!(without_key.status().as_u16(), 401);
+        let missing_key = client
+            .get(format!("{base}/api/compactions"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(missing_key.status(), 401);
+
+        let invalid_key = client
+            .get(format!("{base}/api/compactions"))
+            .bearer_auth("wrong-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(invalid_key.status(), 401);
     }
 
     #[tokio::test]
