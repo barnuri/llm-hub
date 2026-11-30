@@ -82,6 +82,8 @@ struct Inner {
     restart_notify: Arc<tokio::sync::Notify>,
     /// Durable status for scheduled and on-demand update checks.
     update_status: Arc<UpdateStatus>,
+    /// Wakes the scheduler after the update schedule is changed through the API.
+    update_schedule_notify: Arc<tokio::sync::Notify>,
     managed: Arc<ProcessManager>,
     /// The model processes of the `KIND=local` profiles.
     local_pool: Arc<LocalPool>,
@@ -229,6 +231,7 @@ impl AppState {
             first_refresh: tokio::sync::OnceCell::new(),
             restart_notify: Arc::new(tokio::sync::Notify::new()),
             update_status,
+            update_schedule_notify: Arc::new(tokio::sync::Notify::new()),
             managed: Arc::new(ProcessManager::new(runtime.logs_dir(), timings)),
             local_pool,
             copilot_sessions: CopilotSessionCache::new(Arc::clone(&credentials), Arc::clone(&gh)),
@@ -781,6 +784,11 @@ impl AppState {
     /// The status shared by scheduled and on-demand update checks.
     pub fn update_status(&self) -> &Arc<UpdateStatus> {
         &self.0.update_status
+    }
+
+    /// Wakes the updater after a schedule change.
+    pub fn update_schedule_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.0.update_schedule_notify)
     }
 
     /// Sets the health flag of `profile`. A flip to unhealthy, or back to healthy, notifies with `reason`.

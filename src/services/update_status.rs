@@ -34,6 +34,9 @@ pub enum UpdateResultKind {
 pub struct UpdateStatusSnapshot {
     /// Latest release version found by the most recent check.
     pub latest_version: Option<String>,
+    /// Unix time in milliseconds when the next scheduled check begins.
+    #[serde(default)]
+    pub next_check_at: Option<u64>,
     /// Unix time in milliseconds when the most recent check completed.
     pub last_check_ms: Option<u64>,
     /// Result of the most recent check or install.
@@ -87,7 +90,7 @@ impl UpdateStatus {
     /// Loads the last saved update status from the install store.
     pub fn load(store: Option<&Arc<Store>>) -> Self {
         let state = store.and_then(|store| match store.install_setting(STORE_KEY) {
-            Ok(Some(text)) => match serde_json::from_str(&text) {
+            Ok(Some(text)) => match serde_json::from_str::<UpdateStatusSnapshot>(&text) {
                 Ok(saved) => Some(saved),
                 Err(error) => {
                     tracing::debug!("cannot parse saved update status: {error}");
@@ -100,8 +103,10 @@ impl UpdateStatus {
                 None
             }
         });
+        let mut state = state.unwrap_or_default();
+        state.next_check_at = None;
         Self {
-            state: Mutex::new(state.unwrap_or_default()),
+            state: Mutex::new(state),
             checking: AtomicBool::new(false),
             store: store.map(Arc::clone),
         }
@@ -127,6 +132,15 @@ impl UpdateStatus {
     /// Returns true while an update check is running.
     pub fn checking(&self) -> bool {
         self.checking.load(Ordering::Acquire)
+    }
+
+    /// Updates the next scheduler deadline without creating an update result.
+    pub fn set_next_check_at(&self, next_check_at: Option<u64>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.next_check_at = next_check_at;
     }
 
     /// Returns a snapshot of the persisted status fields.

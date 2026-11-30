@@ -42,7 +42,7 @@ fn status_value(state: &AppState) -> Value {
         "schedule": config.update_schedule,
         "schedule_overridden_by_env": std::env::var_os("LLM_HUB_UPDATE_SCHEDULE").is_some(),
         "schedule_presets": crate::services::update_schedule::UpdateSchedule::PRESETS,
-        "next_check_at": update::next_check_at(&config.update_schedule),
+        "next_check_at": saved.next_check_at.or_else(|| update::next_check_at(&config.update_schedule)),
         "readonly": config.config_readonly,
         "source_install": source_install,
         "checking": state.update_status().checking(),
@@ -105,6 +105,7 @@ fn set_schedule_in(
         .map_err(AppError::BadRequest)?;
     env_writer::set_update_schedule(env_file, &input.schedule).map_err(AppError::Internal)?;
     reload(state)?;
+    state.update_schedule_notify().notify_one();
     Ok(Json(status_value(state)))
 }
 

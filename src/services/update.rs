@@ -102,11 +102,25 @@ pub fn spawn_auto_update(state: AppState) {
             drop(config);
             check_now(&state, apply).await;
             match schedule.and_then(|schedule| schedule.next_after(std::time::SystemTime::now())) {
-                Ok(next) => match next.duration_since(std::time::SystemTime::now()) {
-                    Ok(delay) => tokio::time::sleep(delay).await,
-                    Err(_) => tokio::task::yield_now().await,
-                },
+                Ok(next) => {
+                    state.update_status().set_next_check_at(
+                        next.duration_since(std::time::SystemTime::UNIX_EPOCH)
+                            .ok()
+                            .map(|duration| duration.as_millis() as u64),
+                    );
+                    match next.duration_since(std::time::SystemTime::now()) {
+                        Ok(delay) => {
+                            let schedule_notify = state.update_schedule_notify();
+                            tokio::select! {
+                                () = tokio::time::sleep(delay) => {}
+                                () = schedule_notify.notified() => {}
+                            }
+                        }
+                        Err(_) => tokio::task::yield_now().await,
+                    }
+                }
                 Err(error) => {
+                    state.update_status().set_next_check_at(None);
                     tracing::warn!(%error, "cannot schedule the next update check");
                     tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
                 }
