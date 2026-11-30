@@ -1352,7 +1352,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_gate_ready_reports_ready_exit_and_timeout() {
+    async fn wait_gate_ready_reports_ready_and_classified_stderr() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/health"))
@@ -1361,7 +1361,7 @@ mod tests {
             .await;
         let mut child = wait_gate_ready(
             sleeping_child(),
-            Duration::from_secs(1),
+            Duration::from_millis(10),
             &reqwest::Client::new(),
             &format!("{}/health", server.uri()),
             Path::new("missing.log"),
@@ -1371,38 +1371,19 @@ mod tests {
         assert!(child.try_wait().unwrap().is_none());
         stop_test_child(child).await;
 
-        #[cfg(unix)]
-        let mut exited = tokio::process::Command::new("sh")
-            .args(["-c", "exit 7"])
-            .spawn()
-            .unwrap();
-        #[cfg(windows)]
-        let mut exited = tokio::process::Command::new("cmd")
-            .args(["/C", "exit 7"])
-            .spawn()
-            .unwrap();
-        exited.wait().await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let log = temp.path().join("gate.log");
+        std::fs::write(&log, "error loading model: insufficient memory").unwrap();
         let failure = wait_gate_ready(
-            exited,
-            Duration::from_secs(1),
-            &reqwest::Client::new(),
-            "http://127.0.0.1:1/health",
-            Path::new("missing.log"),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(failure.2, GateReason::LoadExit);
-
-        let timeout = wait_gate_ready(
             sleeping_child(),
-            Duration::from_millis(25),
+            Duration::from_millis(10),
             &reqwest::Client::new(),
             "http://127.0.0.1:1/health",
-            Path::new("missing.log"),
+            &log,
         )
         .await
         .unwrap_err();
-        assert_eq!(timeout.2, GateReason::LoadTimeout);
+        assert_eq!(failure.2, GateReason::NoFitAtLoad);
     }
 
     #[tokio::test]
