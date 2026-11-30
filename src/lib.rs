@@ -461,6 +461,11 @@ Other:
   llm-hub local-worker --id <id> --model <gguf> --port <port> [flags]
                                   serve one local model with mistral.rs (needs the `mistralrs`
                                   build); the hub starts it for `mistralrs` registry rows
+
+Bench:
+  llm-hub local bench --keep-list <path> [--suite <list>] [--model <id>]
+                      [--harness <list>] [--out <dir>] [--timeout <s>] [--resume]
+
   llm-hub help                    show this help (also --help, -h)
 
 Environment: LLM_HUB_URL (default http://localhost:8888) and LLM_HUB_API_KEY for the agent commands.";
@@ -488,6 +493,14 @@ async fn run_cli_command() -> bool {
         }
         Some("service") => {
             run_service_command().await;
+            true
+        }
+        Some("local") if std::env::args().nth(2).as_deref() == Some("bench") => {
+            let args: Vec<String> = std::env::args().skip(3).collect();
+            if let Err(error) = services::bench::cli::run(args).await {
+                eprintln!("llm-hub local bench: {error}");
+                std::process::exit(1);
+            }
             true
         }
         Some("extensions") => {

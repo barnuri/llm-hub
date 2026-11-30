@@ -52,9 +52,9 @@ impl LaunchSpec {
     }
 
     /// The arguments after the program.
-    #[cfg(test)]
     #[must_use]
-    pub fn argv(&self) -> &[String] {
+    #[cfg(test)]
+    pub(crate) fn argv(&self) -> &[String] {
         &self.args
     }
 
@@ -73,6 +73,11 @@ impl LaunchSpec {
     #[must_use]
     pub fn env_names(&self) -> Vec<&str> {
         self.env.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    #[must_use]
+    pub(crate) fn command_parts(&self) -> (PathBuf, &[String], &[(String, String)]) {
+        (self.program_path(), &self.args, &self.env)
     }
 
     /// Replaces this process with the harness, so it owns the terminal and

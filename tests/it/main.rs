@@ -10,6 +10,7 @@
 mod hub;
 
 mod anthropic_messages;
+mod bench;
 mod copilot_admin;
 mod fallback_resilience;
 mod insights_api;

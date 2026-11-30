@@ -2,6 +2,8 @@ pub mod answer_text;
 pub mod anthropic;
 pub mod attempt_outcomes;
 pub mod auth;
+#[allow(dead_code, reason = "B1 foundation is wired by the B6 CLI dispatcher")]
+pub mod bench;
 pub mod bifrost_usage;
 pub mod body_transform;
 pub mod bounded_ring;
