@@ -165,12 +165,24 @@ impl PricingBook {
         cache_read: u64,
         cache_write: u64,
     ) -> CostParts {
+        let (uncached_in, _) = split_cached_input(tokens_in, cache_read, cache_write);
+        self.estimate_parts_with_split(model_key, uncached_in, tokens_out, cache_read, cache_write)
+    }
+
+    #[must_use]
+    fn estimate_parts_with_split(
+        &self,
+        model_key: &str,
+        uncached_in: u64,
+        tokens_out: u64,
+        cache_read: u64,
+        cache_write: u64,
+    ) -> CostParts {
         let card = self.price_card(model_key);
-        let (uncached_in, cached_in) = split_cached_input(tokens_in, cache_read, cache_write);
-        let prompt_tokens = uncached_in + cached_in + cache_write;
-        let mut parts = estimate_parts_with_rates(
+        let prompt_tokens = uncached_in + cache_read + cache_write;
+        let mut parts = estimate_parts_with_split_rates(
             card.rates_for_prompt(prompt_tokens),
-            tokens_in,
+            uncached_in,
             tokens_out,
             cache_read,
             cache_write,
@@ -261,9 +273,17 @@ pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
 /// Prices one stored request at its own tier. Every per-request cost sum goes through this.
 #[must_use]
 pub fn outcome_cost_parts(book: &PricingBook, outcome: &RequestOutcome) -> CostParts {
-    book.estimate_parts(
+    let uncached_in = outcome.uncached_input_tokens.unwrap_or_else(|| {
+        split_cached_input(
+            outcome.tokens_in,
+            outcome.cache_read_tokens,
+            outcome.cache_write_tokens,
+        )
+        .0
+    });
+    book.estimate_parts_with_split(
         &outcome.model_key,
-        outcome.tokens_in,
+        uncached_in,
         outcome.tokens_out,
         outcome.cache_read_tokens,
         outcome.cache_write_tokens,
@@ -414,30 +434,26 @@ fn estimate_default_tier_with_split(
 /// Attach estimated `cost_usd` to each usage log row. Local / unknown models stay `$0`.
 pub fn apply_usage_costs(report: &mut UsageReport, book: &PricingBook) {
     for row in &mut report.recent {
-        row.cost_usd = book.estimate(
-            &row.model,
-            row.tokens_in,
-            row.tokens_out,
-            row.cache_read_tokens,
-            row.cache_write_tokens,
-        );
+        let uncached_in = row.cache_uncached_input_tokens.unwrap_or({
+            if row.uncached_input_tokens > 0
+                || row.cache_read_tokens > 0
+                || row.cache_write_tokens > 0
+            {
+                row.uncached_input_tokens
+            } else {
+                row.tokens_in
+            }
+        });
+        row.cost_usd = book
+            .estimate_parts_with_split(
+                &row.model,
+                uncached_in,
+                row.tokens_out,
+                row.cache_read_tokens,
+                row.cache_write_tokens,
+            )
+            .total();
     }
-}
-
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "Token counts → USD; mantissa loss is fine for estimates"
-)]
-pub fn estimate_parts_with_rates(
-    rates: TokenRates,
-    tokens_in: u64,
-    tokens_out: u64,
-    cache_read: u64,
-    cache_write: u64,
-) -> CostParts {
-    let rates = rates.with_cache_defaults();
-    let (uncached_in, cached_in) = split_cached_input(tokens_in, cache_read, cache_write);
-    estimate_parts_with_split_rates(rates, uncached_in, tokens_out, cached_in, cache_write)
 }
 
 #[allow(
@@ -468,8 +484,17 @@ pub fn split_cached_input(tokens_in: u64, cache_read: u64, cache_write: u64) -> 
     if cache_read > tokens_in || cache_write > 0 {
         (tokens_in, cache_read)
     } else {
-        (tokens_in - cache_read, cache_read)
+        (tokens_in.saturating_sub(cache_read), cache_read)
     }
+}
+
+/// Splits `OpenAI` usage, where `tokens_in` includes cache reads and writes.
+#[must_use]
+pub fn split_inclusive_input(tokens_in: u64, cache_read: u64, cache_write: u64) -> (u64, u64) {
+    (
+        tokens_in.saturating_sub(cache_read.saturating_add(cache_write)),
+        cache_read,
+    )
 }
 
 fn split_model_key(model_key: &str) -> (Option<&str>, Option<&str>) {
@@ -721,7 +746,8 @@ mod tests {
             cache_read_per_1m: 0.1,
             cache_write_per_1m: 1.0,
         };
-        let cost = estimate_parts_with_rates(rates, 100, 10, 80, 0).total();
+        let (uncached, cached) = split_cached_input(100, 80, 0);
+        let cost = estimate_parts_with_split_rates(rates, uncached, 10, cached, 0).total();
         assert!((cost - 48.0 / PER_MILLION).abs() < 1e-12);
     }
 
@@ -733,7 +759,8 @@ mod tests {
             cache_read_per_1m: 0.1,
             cache_write_per_1m: 1.25,
         };
-        let cost = estimate_parts_with_rates(rates, 20, 10, 80, 5).total();
+        let (uncached, cached) = split_cached_input(20, 80, 5);
+        let cost = estimate_parts_with_split_rates(rates, uncached, 10, cached, 5).total();
         let expected = (20.0 + 8.0 + 6.25 + 20.0) / PER_MILLION;
         assert!((cost - expected).abs() < 1e-12);
     }
@@ -749,6 +776,44 @@ mod tests {
     #[test]
     fn cache_write_with_small_cache_read_counts_input_as_uncached() {
         assert_eq!(split_cached_input(100, 10, 5), (100, 10));
+    }
+
+    #[test]
+    fn openai_cache_tokens_are_not_added_to_inclusive_input() {
+        let book = long_tier_book();
+        let outcome = RequestOutcome {
+            profile: "copilot".into(),
+            model_key: "copilot/demo-long-model".into(),
+            status: 200,
+            ts_ms: 0,
+            latency_ms: 1,
+            ttft_ms: None,
+            tokens_in: 9_370_149,
+            tokens_out: 0,
+            cache_read_tokens: 8_823_544,
+            cache_write_tokens: 546_407,
+            uncached_input_tokens: Some(198),
+            error: None,
+            session_id: None,
+            client: None,
+            worker: None,
+            routed_by: None,
+            attempt: None,
+            role: None,
+        };
+
+        let parts = outcome_cost_parts(&book, &outcome);
+        let expected = (198.0 * 0.5 + 8_823_544.0 * 0.05 + 546_407.0 * 0.625) / PER_MILLION;
+        assert!((parts.input + parts.cache_read + parts.cache_write - expected).abs() < 1e-12);
+        assert!(parts.long_tier > 0.0);
+    }
+
+    #[test]
+    fn inclusive_split_subtracts_cache_reads_and_writes() {
+        assert_eq!(
+            split_inclusive_input(9_370_149, 8_823_544, 546_407),
+            (198, 8_823_544)
+        );
     }
 
     fn long_card(base_output: f64, long_output: f64) -> PriceCard {

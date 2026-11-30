@@ -82,6 +82,7 @@ use crate::services::local_serving::watchdog::{StreamWatchdog, stall_event};
 use crate::services::media_fallback;
 use crate::services::model_health::FailureKind;
 use crate::services::multipart_model;
+use crate::services::pricing::split_inclusive_input;
 use crate::services::prompt_cache::{self, CacheHint};
 use crate::services::rate_limit::{CooldownHint, CooldownScope, HINT_CAP, reset_after};
 use crate::services::request_images::request_has_image;
@@ -3148,13 +3149,12 @@ struct InternalCall<'a> {
 async fn record_internal_call(state: &AppState, model_id: &ModelId, call: InternalCall<'_>) -> f64 {
     let usage = scrape_usage(call.raw);
     let model_key = model_id.qualified();
-    let cost_usd = state.pricing_book().estimate(
-        &model_key,
+    let uncached_input_tokens = split_inclusive_input(
         usage.tokens_in,
-        usage.tokens_out,
         usage.cache_read_tokens,
         usage.cache_write_tokens,
-    );
+    )
+    .0;
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key,
@@ -3166,7 +3166,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         tokens_out: usage.tokens_out,
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
-        uncached_input_tokens: None,
+        uncached_input_tokens: Some(uncached_input_tokens),
         error: (!call.ok).then(|| error_reason(call.status, call.raw)),
         client: Some(call.client.to_string()),
         session_id: call.session_id,
@@ -3175,6 +3175,8 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         attempt: None,
         role: None,
     };
+    let cost_usd =
+        crate::services::pricing::outcome_cost_parts(&state.pricing_book(), &outcome).total();
     state.record_outcome(&outcome, None);
     state.publish_live(&outcome);
     record_request(state, &outcome, None).await;
@@ -3974,6 +3976,14 @@ fn build_response(
             &summary.tail,
         );
         let usage = summary_usage(&summary);
+        let uncached_input_tokens = (!path.ends_with(MESSAGES_ENDPOINT)).then(|| {
+            split_inclusive_input(
+                usage.tokens_in,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+            )
+            .0
+        });
         let answer = std::mem::take(&mut summary.answer);
         if let Some(ttft_ms) = summary
             .ttft_ms
@@ -3993,7 +4003,7 @@ fn build_response(
             tokens_out: usage.tokens_out,
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
-            uncached_input_tokens: None,
+            uncached_input_tokens,
             error: (outcome_seed.status >= ERROR_STATUS_MIN)
                 .then(|| error_reason(outcome_seed.status, &summary.tail)),
             ..outcome_seed

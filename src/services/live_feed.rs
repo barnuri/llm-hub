@@ -3,7 +3,7 @@ use tokio::sync::broadcast;
 use crate::consts::LIVE_FEED_CAPACITY;
 use crate::schemas::usage_row::UsageRow;
 use crate::services::harness::is_keep_warm;
-use crate::services::pricing::PricingBook;
+use crate::services::pricing::{PricingBook, outcome_cost_parts};
 use crate::services::stats::RequestOutcome;
 use crate::services::store::now_ms;
 
@@ -30,13 +30,7 @@ impl LiveFeed {
             return;
         }
         let book = pricing();
-        let cost_usd = book.estimate(
-            &outcome.model_key,
-            outcome.tokens_in,
-            outcome.tokens_out,
-            outcome.cache_read_tokens,
-            outcome.cache_write_tokens,
-        );
+        let cost_usd = outcome_cost_parts(&book, outcome).total();
         let (cache_write_source, uncached_input_tokens) =
             crate::services::stats::cache_write_label(outcome);
         let row = UsageRow {
