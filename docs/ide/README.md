@@ -17,9 +17,11 @@ A foreground run uses `http://127.0.0.1:8410` by default. The background service
 If you enabled hub authentication, create a hub key in the **API keys** tab. Send it as the client
 API key. When hub authentication is off, the example value `unused` is sufficient.
 
-| IDE | How it connects | Guide |
+| IDE or app | How it connects | Guide |
 |---|---|---|
 | VS Code | Custom Endpoint, or the Claude Code/Codex extension with launcher config | [VS Code](vscode.md) |
+| Claude Code extension in VS Code | Claude Code user settings point the extension at the hub's Anthropic endpoint | [Claude Code for VS Code](claude-code-vscode.md) |
+| Claude Desktop | No per-user custom base URL; use Claude Code, or an admin-managed Desktop-on-3P gateway deployment | [Claude Desktop](claude-desktop.md) |
 | JetBrains IDEs | Integrated terminal; supported extensions use their own provider auth | [JetBrains IDEs](jetbrains.md) |
 | Zed | OpenAI-compatible or Anthropic-compatible provider; external agents keep their own config | [Zed](zed.md) |
 | Cursor | Integrated terminal or the Claude Code/Codex extension | [Cursor](cursor.md) |
