@@ -122,7 +122,7 @@ struct ModelEntry {
     gated: AtomicBool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 struct Details {
     state: LocalModelState,
     row: Option<RegistryRow>,
@@ -134,6 +134,7 @@ struct Details {
     started: Option<SystemTime>,
 }
 
+#[derive(Debug)]
 struct Backoff {
     until: Option<Instant>,
     secs: u64,

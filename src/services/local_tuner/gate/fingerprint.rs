@@ -144,9 +144,9 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
-    use std::path::PathBuf;
 
     use super::*;
+    use crate::services::local_serving::registry_rows::Engine;
 
     fn row() -> RegistryRow {
         RegistryRow {
@@ -321,6 +321,8 @@ mod tests {
     fn rejects_non_utf8_paths() {
         use std::ffi::OsString;
         use std::os::unix::ffi::OsStringExt;
+        use std::path::PathBuf;
+
         let path = PathBuf::from(OsString::from_vec(vec![0xff]));
         assert!(utf8(&path, "model path").is_err());
     }
