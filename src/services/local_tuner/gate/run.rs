@@ -1027,6 +1027,19 @@ mod tests {
         child
     }
 
+    fn live_child() -> Child {
+        #[cfg(unix)]
+        return tokio::process::Command::new("sh")
+            .args(["-c", "sleep 30"])
+            .spawn()
+            .unwrap();
+        #[cfg(windows)]
+        return tokio::process::Command::new("cmd")
+            .args(["/C", "ping -n 31 127.0.0.1 > nul"])
+            .spawn()
+            .unwrap();
+    }
+
     fn row() -> RegistryRow {
         RegistryRow {
             id: "m".to_owned(),
@@ -1379,7 +1392,7 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = exited_child().await;
+        let mut child = live_child();
         let success = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1395,6 +1408,7 @@ mod tests {
         assert_eq!(success.reasoning, "think");
         assert_eq!(success.finish_reason.as_deref(), Some("stop"));
         assert_eq!(success.output_bytes, 11);
+        child.kill().await.unwrap();
 
         let rejected_server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -1402,7 +1416,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(400))
             .mount(&rejected_server)
             .await;
-        let mut child = exited_child().await;
+        let mut child = live_child();
         let rejected = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1413,6 +1427,7 @@ mod tests {
             Path::new("missing.log"),
         )
         .await;
+        child.kill().await.unwrap();
         assert!(matches!(
             rejected,
             Err(StageFailure::Rejected(StatusCode::BAD_REQUEST))
@@ -1431,7 +1446,7 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = exited_child().await;
+        let mut child = live_child();
         let result = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1442,7 +1457,8 @@ mod tests {
             Path::new("missing.log"),
         )
         .await;
-        assert!(matches!(result, Err(StageFailure::Crashed(_))));
+        child.kill().await.unwrap();
+        assert!(matches!(result, Err(StageFailure::Empty)));
     }
 
     #[test]
