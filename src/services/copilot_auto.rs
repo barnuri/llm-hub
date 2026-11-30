@@ -17,7 +17,7 @@ use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::turn_signals::TurnSignals;
 use crate::services::copilot_auto_decisions::AutoDecisionLog;
 use crate::services::model_limits::{ModelLimit, ModelLimits};
-use crate::services::request_images::request_has_image;
+use crate::services::request_images::{image_estimate, request_has_image};
 use crate::services::smart_auto_effort::SmartAutoEffort;
 use crate::services::smart_auto_roles::SmartAutoRoles;
 
@@ -55,6 +55,7 @@ const COMPLEXITY_FAMILIES: [(&str, &str, &str); 3] = [
 ];
 const MAX_SELECTION_REASON_CHARS: usize = 300;
 const PROMPT_BYTES_PER_TOKEN: usize = 4;
+const IMAGE_TOKENS: u64 = 1_600;
 const ROLE_USER: &str = "user";
 const ROLES_SYSTEM: [&str; 2] = ["system", "developer"];
 
@@ -367,7 +368,7 @@ impl CopilotAutoRouter {
         input: &AutoInput<'_>,
         now_secs: u64,
     ) -> AutoRoute {
-        let estimated = estimated_prompt_tokens(input.prompt_bytes);
+        let estimated = estimated_prompt_tokens(input.path, input.body, input.prompt_bytes);
         let Some(turn) = Turn::parse(upstream.profile, input.tier, input.path, input.body) else {
             return AutoRoute::default_model(input.default_model, estimated);
         };
@@ -523,9 +524,19 @@ fn pick_effort(input: &AutoInput<'_>, model: &str) -> Option<EffortLevel> {
     )
 }
 
-/// Roughly one token per four request bytes: too rough for anything but ruling
-/// out prompt windows that are clearly too small.
-pub(crate) fn estimated_prompt_tokens(prompt_bytes: usize) -> u64 {
+/// Roughly one token per four request bytes, replacing encoded image data with a fixed estimate
+/// per image. This remains conservative enough only for ruling out clearly too-small windows.
+pub(crate) fn estimated_prompt_tokens(path: &str, body: &Value, prompt_bytes: usize) -> u64 {
+    let images = image_estimate(path, body);
+    let text_bytes = prompt_bytes.saturating_sub(images.payload_bytes);
+    let text_tokens = estimated_text_tokens(text_bytes);
+    let image_tokens = u64::try_from(images.count)
+        .unwrap_or(u64::MAX)
+        .saturating_mul(IMAGE_TOKENS);
+    text_tokens.saturating_add(image_tokens)
+}
+
+pub(crate) fn estimated_text_tokens(prompt_bytes: usize) -> u64 {
     u64::try_from(prompt_bytes / PROMPT_BYTES_PER_TOKEN).unwrap_or(u64::MAX)
 }
 
@@ -2293,6 +2304,35 @@ mod tests {
     }
 
     #[test]
+    fn twenty_large_images_do_not_turn_base64_bytes_into_tokens() {
+        let image = "A".repeat(300 * 1024);
+        let text = "word ".repeat(100_000);
+        let body = json!({
+            "messages": [{
+                "role": "user",
+                "content": std::iter::once(json!({"type": "text", "text": text}))
+                    .chain((0..20).map(|_| json!({
+                        "type": "image_url",
+                        "image_url": {"url": format!("data:image/png;base64,{image}")}
+                    })))
+                    .collect::<Vec<_>>()
+            }]
+        });
+        let body_bytes = body.to_string().len();
+
+        let estimate = estimated_prompt_tokens(CHAT_ENDPOINT, &body, body_bytes);
+
+        let images = image_estimate(CHAT_ENDPOINT, &body);
+        assert_eq!(images.count, 20);
+        assert_eq!(images.payload_bytes, 20 * 300 * 1024);
+        assert_eq!(
+            estimate,
+            estimated_text_tokens(body_bytes - images.payload_bytes) + 20 * 1_600
+        );
+        assert!(estimate < 200_000);
+    }
+
+    #[test]
     fn large_prompt_swaps_past_a_too_small_closest_model() {
         let selected = windowed("gpt-sol", &["/chat/completions"], 10.0, Some(400_000));
         let catalog = [
@@ -2301,7 +2341,7 @@ mod tests {
             windowed("claude-sonnet-5-5", &["/v1/messages"], 50.0, Some(200_000)),
             windowed("claude-opus-5-5", &["/v1/messages"], 500.0, Some(200_000)),
         ];
-        let estimated = estimated_prompt_tokens(CLAUDE_CODE_PROMPT_BYTES);
+        let estimated = estimated_text_tokens(CLAUDE_CODE_PROMPT_BYTES);
         let limits = learned(&[
             ("claude-haiku-5-5", 100_000),
             ("claude-sonnet-5-5", 200_000),

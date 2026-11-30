@@ -63,7 +63,7 @@ use crate::services::body_transform::BodyTransform;
 use crate::services::buffered_reply_stream::BufferedReplyStream;
 use crate::services::copilot_auto::{
     AutoInput, AutoTier, AutoUpstream, CHAT_ENDPOINT, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT,
-    bare_path, estimated_prompt_tokens,
+    bare_path, estimated_prompt_tokens, estimated_text_tokens,
 };
 use crate::services::copilot_auto_decisions::{AutoDecision, TieredDecision};
 use crate::services::copilot_body_fields::BodyField;
@@ -302,10 +302,11 @@ pub(crate) async fn attempt_loop(
             chain.push(id);
         }
     }
+    let input = bodies.auto_input();
     let needs = RequestNeeds {
         path: path_and_query,
-        input: bodies.auto_input(),
-        prompt_tokens: estimated_prompt_tokens(bodies.original.len()),
+        input,
+        prompt_tokens: estimated_prompt_tokens(input.0, input.1, bodies.original.len()),
     };
     let chain = servable_chain(state, &config, chain, &needs)?;
     // Media fallback scans the parsed body once per request, and only when it is on.
@@ -439,7 +440,11 @@ pub(crate) async fn attempt_loop(
                 .profile(&model_id.profile)
                 .is_some_and(|profile| profile.local.is_some())
         {
-            let prompt_tokens = estimated_prompt_tokens(bodies.original.len());
+            let prompt_tokens = estimated_prompt_tokens(
+                bodies.auto_input().0,
+                bodies.auto_input().1,
+                bodies.original.len(),
+            );
             state
                 .local_tuner()
                 .prefill_budget(&model_id.qualified(), prompt_tokens)
@@ -3479,7 +3484,7 @@ fn serves_native_count_tokens(state: &AppState, model_id: &ModelId) -> bool {
 /// Answers `count_tokens` locally, with the byte-based estimate, for an
 /// upstream without the route. It saves the round trip and the 405 it returns.
 fn local_count_tokens(body_bytes: usize) -> Response {
-    let body = serde_json::json!({"input_tokens": estimated_prompt_tokens(body_bytes)});
+    let body = serde_json::json!({"input_tokens": estimated_text_tokens(body_bytes)});
     let mut response = Response::new(Body::from(body.to_string()));
     response.headers_mut().insert(
         axum::http::header::CONTENT_TYPE,
@@ -3907,7 +3912,7 @@ fn build_response(
         .then(|| {
             let prompt_tokens = prompt_body
                 .as_ref()
-                .map_or(0, |body| estimated_prompt_tokens(body.len()));
+                .map_or(0, |body| estimated_text_tokens(body.len()));
             let first_byte = (prompt_tokens > 0)
                 .then(|| {
                     state
@@ -8926,7 +8931,7 @@ mod tests {
                 .to_string()
                 .into_bytes();
             body.resize(PADDED_BYTES, b' ');
-            let estimate = estimated_prompt_tokens(body.len());
+            let estimate = estimated_text_tokens(body.len());
             assert!(estimate * 100 > KNOWN_LIMIT * PROMPT_REFUSAL_MARGIN_PERCENT);
 
             let response = attempt_loop(
@@ -9000,6 +9005,48 @@ mod tests {
 
             assert_eq!(message, "copilot/gpt-4.1: image input is not supported");
             assert!(requests_to(&copilot, RESPONSES_ENDPOINT).await.is_empty());
+        }
+
+        #[tokio::test]
+        async fn twenty_large_images_plus_one_hundred_k_text_fit_the_200k_window() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 200_000, 1);
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(chat_completion())
+                .mount(&copilot.upstream)
+                .await;
+            let image = "A".repeat(300 * 1024);
+            let text = "word ".repeat(100_000);
+            let body = json!({
+                "model": format!("{PROFILE}/{PLAIN_ID}"),
+                "messages": [{
+                    "role": "user",
+                    "content": std::iter::once(json!({"type": "text", "text": text}))
+                        .chain((0..20).map(|_| json!({
+                            "type": "image_url",
+                            "image_url": {"url": format!("data:image/png;base64,{image}")}
+                        })))
+                        .collect::<Vec<_>>()
+                }]
+            });
+
+            let response = attempt_loop(
+                &copilot.state,
+                Method::POST,
+                "/v1/chat/completions",
+                &client_headers(),
+                Bytes::from(body.to_string()),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(chat_models(&copilot).await, [PLAIN_ID]);
         }
 
         #[tokio::test]
@@ -9435,7 +9482,7 @@ mod tests {
                 .await
                 .unwrap();
             let reply: Value = serde_json::from_slice(&bytes).unwrap();
-            assert_eq!(reply["input_tokens"], estimated_prompt_tokens(body.len()));
+            assert_eq!(reply["input_tokens"], estimated_text_tokens(body.len()));
             assert!(guard_events(&copilot).is_empty());
             assert!(
                 copilot

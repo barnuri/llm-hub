@@ -50,7 +50,7 @@ impl TurnSignals {
         let turn = Turn::parse(HubSelector::NAMESPACE, AutoTier::default(), path, body);
         let user_turns = turn.as_ref().map_or(0, |turn| turn.user_turns);
         TurnSignals {
-            estimated_prompt_tokens: estimated_prompt_tokens(prompt_bytes),
+            estimated_prompt_tokens: estimated_prompt_tokens(path, body, prompt_bytes),
             tool_continuation: turn
                 .as_ref()
                 .is_some_and(|turn| turn.prompt.is_none() && user_turns > 0),

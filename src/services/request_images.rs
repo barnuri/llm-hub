@@ -61,6 +61,85 @@ fn part_type(part: &Value) -> Option<&str> {
     part.get("type").and_then(Value::as_str)
 }
 
+/// Bytes occupied by encoded image payloads and the count of supported image parts.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ImageEstimate {
+    pub(crate) payload_bytes: usize,
+    pub(crate) count: usize,
+}
+
+/// Measures supported image payloads anywhere in the request body. The path selects the image
+/// shape, while recursive traversal includes history and nested tool results.
+#[must_use]
+pub(crate) fn image_estimate(path: &str, body: &Value) -> ImageEstimate {
+    let Some(shape) = BodyShape::from_path(path) else {
+        return ImageEstimate::default();
+    };
+    let (key, image_type) = match shape {
+        BodyShape::ChatCompletions => ("messages", "image_url"),
+        BodyShape::Responses => ("input", "input_image"),
+        BodyShape::AnthropicMessages => ("messages", "image"),
+    };
+    let Some(items) = body.get(key).and_then(Value::as_array) else {
+        return ImageEstimate::default();
+    };
+    let mut estimate = ImageEstimate::default();
+    for item in items {
+        measure_parts(item, shape, image_type, &mut estimate);
+    }
+    estimate
+}
+
+fn measure_parts(value: &Value, shape: BodyShape, image_type: &str, estimate: &mut ImageEstimate) {
+    if part_type(value) == Some(image_type) {
+        if let Some(payload) = image_payload_bytes(value, shape) {
+            estimate.payload_bytes = estimate.payload_bytes.saturating_add(payload);
+            estimate.count = estimate.count.saturating_add(1);
+        }
+        return;
+    }
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                measure_parts(item, shape, image_type, estimate);
+            }
+        }
+        Value::Object(fields) => {
+            for field in fields.values() {
+                measure_parts(field, shape, image_type, estimate);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn image_payload_bytes(part: &Value, shape: BodyShape) -> Option<usize> {
+    match shape {
+        BodyShape::ChatCompletions => part
+            .pointer("/image_url/url")
+            .and_then(Value::as_str)
+            .and_then(data_uri_payload_len),
+        BodyShape::Responses => part
+            .get("image_url")
+            .and_then(Value::as_str)
+            .and_then(data_uri_payload_len),
+        BodyShape::AnthropicMessages => {
+            let source = part.get("source")?;
+            (source.get("type").and_then(Value::as_str) == Some("base64"))
+                .then(|| source.get("data").and_then(Value::as_str).map(str::len))
+                .flatten()
+        }
+    }
+}
+
+fn data_uri_payload_len(url: &str) -> Option<usize> {
+    let (_, data) = url.split_once(',')?;
+    url.starts_with("data:image/")
+        .then(|| url[..url.len().saturating_sub(data.len())].contains(";base64"))
+        .filter(|is_base64| *is_base64)
+        .map(|_| data.len())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -138,6 +217,43 @@ mod tests {
         ]});
 
         assert!(request_has_image(RESPONSES, &body));
+    }
+
+    #[test]
+    fn estimates_base64_image_payloads_across_supported_shapes() {
+        let chat = json!({"messages": [{"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        ]}]});
+        let responses = json!({"input": [{"type": "function_call_output", "output": [
+            {"type": "input_image", "image_url": "data:image/png;base64,BBBB"}
+        ]}]});
+        let anthropic = json!({"messages": [{"role": "user", "content": [{
+            "type": "tool_result", "content": [
+                {"type": "image", "source": {"type": "base64", "data": "CCCC"}}
+            ]
+        }]}]});
+
+        assert_eq!(
+            image_estimate(CHAT, &chat),
+            ImageEstimate {
+                payload_bytes: 4,
+                count: 1
+            }
+        );
+        assert_eq!(
+            image_estimate(RESPONSES, &responses),
+            ImageEstimate {
+                payload_bytes: 4,
+                count: 1
+            }
+        );
+        assert_eq!(
+            image_estimate(MESSAGES, &anthropic),
+            ImageEstimate {
+                payload_bytes: 4,
+                count: 1
+            }
+        );
     }
 
     #[test]
