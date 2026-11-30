@@ -3,6 +3,7 @@ use std::time::Instant;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::retry::{self, RequestFailure};
 use super::{BenchRecord, BenchStatus, BenchSuite, limits::Limits};
 use crate::services::launch::hub_endpoint::HubEndpoint;
 
@@ -68,22 +69,30 @@ async fn run_task(
     limits: Limits,
 ) -> BenchRecord {
     let start = Instant::now();
-    let request = http
-        .post(format!("{}/chat/completions", endpoint.v1_url()))
-        .bearer_auth(endpoint.api_key())
-        .timeout(limits.request_timeout)
-        .json(&json!({
-            "model": model,
-            "messages": [{"role": "user", "content": task.prompt}],
-            "stream": false,
-            "temperature": 0
-        }));
-    let outcome = match request.send().await {
+    let body = json!({
+        "model": model,
+        "messages": [{"role": "user", "content": task.prompt}],
+        "stream": false,
+        "temperature": 0
+    });
+    let outcome = match retry::send(|| async {
+        let response = http
+            .post(format!("{}/chat/completions", endpoint.v1_url()))
+            .bearer_auth(endpoint.api_key())
+            .timeout(limits.request_timeout)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| RequestFailure::from_reqwest(&error))?
+            .error_for_status()
+            .map_err(|error| RequestFailure::from_reqwest(&error))?;
+        Ok(response)
+    })
+    .await
+    {
         Ok(response) => score_response(response, task.scorer, &task.expected).await,
-        Err(error) if error.is_timeout() => {
-            (BenchStatus::Timeout, String::from("request timed out"))
-        }
-        Err(error) => (BenchStatus::Error, format!("request failed: {error}")),
+        Err(error) if error.is_timeout() => (BenchStatus::Timeout, error.to_string()),
+        Err(error) => (BenchStatus::Error, error.to_string()),
     };
 
     BenchRecord {
@@ -324,6 +333,44 @@ mod tests {
             records
                 .iter()
                 .all(|record| record.status == BenchStatus::Error)
+        );
+    }
+
+    #[tokio::test]
+    async fn service_unavailable_requests_are_retried() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        let tasks = tasks().unwrap();
+        for task in &tasks {
+            let answer = match task.scorer {
+                Scorer::JsonExact => task.expected.to_string(),
+                Scorer::ExactOutput => task.expected.as_str().unwrap().to_owned(),
+            };
+            Mock::given(body_json(json!({
+                "model": "local/m",
+                "messages": [{"role": "user", "content": task.prompt}],
+                "stream": false,
+                "temperature": 0
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"content": answer}}]
+            })))
+            .mount(&server)
+            .await;
+        }
+
+        let records = run("local/m", &endpoint(&server.uri()), Limits::default())
+            .await
+            .unwrap();
+
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status == BenchStatus::Pass)
         );
     }
 

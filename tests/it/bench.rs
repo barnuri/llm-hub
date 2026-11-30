@@ -1,6 +1,6 @@
 use tokio::process::Command;
 
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::json;
 use tokio::net::TcpListener;
@@ -8,6 +8,14 @@ use tokio::net::TcpListener;
 async fn stub_hub(models: serde_json::Value) -> (String, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route("/healthz", get(|| async { "ok" }))
+        .route(
+            "/v1/chat/completions",
+            post(|| async {
+                Json(json!({
+                    "choices": [{"message": {"content": "OK"}}]
+                }))
+            }),
+        )
         .route(
             "/v1/models",
             get(move || {

@@ -4,6 +4,7 @@ use futures_util::future::join_all;
 use serde_json::{Value, json};
 
 use super::limits::Limits;
+use super::retry::{self, RequestFailure};
 use super::{BenchRecord, BenchStatus, BenchSuite};
 use crate::services::launch::hub_endpoint::HubEndpoint;
 
@@ -121,23 +122,26 @@ async fn send_request(
     endpoint: &HubEndpoint,
     body: Value,
     timeout: Duration,
-) -> Result<Value, RequestError> {
-    let request = client
-        .post(format!("{}/v1/chat/completions", endpoint.url()))
-        .bearer_auth(endpoint.api_key())
-        .json(&body)
-        .send();
-    let response = tokio::time::timeout(timeout, request)
-        .await
-        .map_err(|_| RequestError::Timeout)?
-        .map_err(|error| RequestError::Transport(error.to_string()))?
-        .error_for_status()
-        .map_err(|error| RequestError::Http(error.to_string()))?;
+) -> Result<Value, RequestFailure> {
+    retry::send(|| async {
+        let request = client
+            .post(format!("{}/v1/chat/completions", endpoint.url()))
+            .bearer_auth(endpoint.api_key())
+            .json(&body)
+            .send();
+        let response = tokio::time::timeout(timeout, request)
+            .await
+            .map_err(|_| RequestFailure::Timeout)?
+            .map_err(|error| RequestFailure::from_reqwest(&error))?
+            .error_for_status()
+            .map_err(|error| RequestFailure::from_reqwest(&error))?;
 
-    response
-        .json()
-        .await
-        .map_err(|error| RequestError::Body(error.to_string()))
+        response
+            .json()
+            .await
+            .map_err(|error| RequestFailure::Body(error.to_string()))
+    })
+    .await
 }
 
 fn tool_call_record(model: &str, started_at: String, wall_s: f64, payload: &Value) -> BenchRecord {
@@ -183,7 +187,7 @@ fn error_record(
     case: &str,
     started_at: String,
     elapsed: Duration,
-    error: &RequestError,
+    error: &RequestFailure,
 ) -> BenchRecord {
     BenchRecord {
         schema: 1,
@@ -233,31 +237,6 @@ fn civil_date(days_since_epoch: u64) -> (i64, u64, u64) {
     (adjusted_year, month, day)
 }
 
-#[derive(Debug)]
-enum RequestError {
-    Timeout,
-    Transport(String),
-    Http(String),
-    Body(String),
-}
-
-impl RequestError {
-    const fn is_timeout(&self) -> bool {
-        matches!(self, Self::Timeout)
-    }
-}
-
-impl std::fmt::Display for RequestError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Timeout => formatter.write_str("request timed out"),
-            Self::Transport(error) => write!(formatter, "request failed: {error}"),
-            Self::Http(error) => write!(formatter, "request returned an error: {error}"),
-            Self::Body(error) => write!(formatter, "response body could not be read: {error}"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
@@ -278,12 +257,25 @@ mod tests {
     use crate::services::bench::{BenchStatus, BenchSuite};
     use crate::services::launch::hub_endpoint::HubEndpoint;
 
-    #[derive(Clone, Default)]
+    #[derive(Clone)]
     struct StubState {
         requests: Arc<AtomicUsize>,
         delay: Duration,
         tool_call: bool,
         fail_every: Option<usize>,
+        failure_status: axum::http::StatusCode,
+    }
+
+    impl Default for StubState {
+        fn default() -> Self {
+            Self {
+                requests: Arc::new(AtomicUsize::new(0)),
+                delay: Duration::ZERO,
+                tool_call: false,
+                fail_every: None,
+                failure_status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            }
+        }
     }
 
     async fn completions(
@@ -300,7 +292,7 @@ mod tests {
             .fail_every
             .is_some_and(|every| (request + 1) % every == 0)
         {
-            return axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            return state.failure_status.into_response();
         }
         if state.tool_call && body.get("tools").is_some() {
             return Json(json!({
@@ -413,6 +405,7 @@ mod tests {
         let state = StubState {
             tool_call: true,
             fail_every: Some(3),
+            failure_status: axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             ..StubState::default()
         };
         let (url, task) = stub(state).await;

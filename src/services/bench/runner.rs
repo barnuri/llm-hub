@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use super::keep_list::parse_keep_list;
 use super::limits::Limits;
 use super::report::{write_json_report, write_markdown_report};
+use super::retry::{self, RequestFailure};
 use super::{BenchRecord, BenchStatus, BenchSuite};
 use crate::services::launch::harness::Harness;
 use crate::services::launch::hub_client::HubClient;
@@ -14,6 +15,7 @@ use crate::services::launch::hub_endpoint::HubEndpoint;
 const RESULTS_FILE: &str = "results.json";
 const REPORT_FILE: &str = "report.md";
 const LOCKS_DIR: &str = ".locks";
+const WARMUP_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(5);
 
 /// Defines one local benchmark invocation.
 #[derive(Debug)]
@@ -63,6 +65,13 @@ pub(super) async fn run(options: RunOptions) -> Result<(), String> {
 
     for model in models {
         let _lock = RowLock::acquire(&options.out_dir, &model)?;
+        warm_up(
+            &http,
+            &endpoint,
+            &model,
+            options.limits.request_timeout.max(WARMUP_TIMEOUT),
+        )
+        .await?;
         for suite in &options.suites {
             if resume_suite_complete(
                 &completed,
@@ -108,6 +117,34 @@ pub(super) async fn run(options: RunOptions) -> Result<(), String> {
     write_json_report(&results_path, &records).map_err(|error| error.to_string())?;
     write_markdown_report(&options.out_dir.join(REPORT_FILE), &records)
         .map_err(|error| error.to_string())
+}
+
+async fn warm_up(
+    http: &reqwest::Client,
+    endpoint: &HubEndpoint,
+    model: &str,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": "Reply with OK."}],
+        "max_tokens": 1,
+        "stream": false
+    });
+    retry::send(|| async {
+        http.post(format!("{}/v1/chat/completions", endpoint.url()))
+            .bearer_auth(endpoint.api_key())
+            .timeout(timeout)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| RequestFailure::from_reqwest(&error))?
+            .error_for_status()
+            .map_err(|error| RequestFailure::from_reqwest(&error))?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("warm-up failed for {model}: {error}"))
 }
 
 async fn run_suite(

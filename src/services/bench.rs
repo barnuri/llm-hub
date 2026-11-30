@@ -6,6 +6,7 @@ pub mod keep_list;
 pub mod limits;
 pub mod record;
 pub mod report;
+mod retry;
 pub mod runner;
 pub mod speed;
 
