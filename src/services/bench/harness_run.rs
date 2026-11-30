@@ -198,6 +198,7 @@ fn build_spec(
             "exec".to_owned(),
             "--sandbox".to_owned(),
             "workspace-write".to_owned(),
+            "--skip-git-repo-check".to_owned(),
             prompt.to_owned(),
         ]),
         Harness::Opencode => {
@@ -517,7 +518,7 @@ mod tests {
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
             let non_interactive = match harness {
                 Harness::Claude => vec!["--dangerously-skip-permissions"],
-                Harness::Codex => vec!["--sandbox", "workspace-write"],
+                Harness::Codex => vec!["--sandbox", "workspace-write", "--skip-git-repo-check"],
                 Harness::Opencode => vec!["run"],
                 Harness::CopilotCli => vec!["--yolo"],
                 Harness::Pi => vec!["--print"],
