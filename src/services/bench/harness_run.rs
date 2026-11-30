@@ -341,7 +341,7 @@ async fn drive_child(child: &mut Child) -> std::io::Result<(std::process::ExitSt
 }
 
 async fn read_pipe(pipe: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
-    let Some(mut pipe) = pipe else {
+    let Some(pipe) = pipe else {
         return Ok(Vec::new());
     };
     let mut bytes = Vec::with_capacity(OUTPUT_LIMIT);
@@ -572,6 +572,75 @@ mod tests {
             classify_result(BenchStatus::Pass, &["input.csv".to_owned()], dir.path()),
             BenchStatus::Fail
         );
+    }
+
+    #[cfg(unix)]
+    fn shell_spec(script: &str) -> HarnessSpec {
+        HarnessSpec {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), script.to_owned()],
+            env: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn result_helpers_preserve_outcome_details() {
+        let outcome = HarnessOutcome {
+            status: BenchStatus::Pass,
+            detail: "output".to_owned(),
+            exit_code: Some(0),
+            timeout: false,
+        };
+        assert_eq!(result_detail(&outcome, &[]), "output");
+        assert_eq!(
+            result_detail(&outcome, &["Cargo.toml".to_owned()]),
+            "protected files changed: Cargo.toml"
+        );
+        assert_eq!(output_tail(&vec![b'x'; 2_100]), "x".repeat(2_000));
+        assert_eq!(run("local/m").status, BenchStatus::Skipped);
+        assert_eq!(
+            error_record("local/m", "case", "now", Duration::ZERO, "bad".to_owned()).status,
+            BenchStatus::Error
+        );
+        assert!(timestamp().ends_with('Z'));
+        assert_eq!(civil_date(0), (1970, 1, 1));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn execute_reports_success_failure_and_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let success = execute(
+            shell_spec("printf success; printf warning >&2"),
+            dir.path(),
+            dir.path(),
+            Duration::from_secs(1),
+        )
+        .await;
+        assert_eq!(success.status, BenchStatus::Pass);
+        assert!(success.detail.contains("success"));
+        assert!(success.detail.contains("warning"));
+
+        let failure = execute(
+            shell_spec("printf failed >&2; exit 7"),
+            dir.path(),
+            dir.path(),
+            Duration::from_secs(1),
+        )
+        .await;
+        assert_eq!(failure.status, BenchStatus::Fail);
+        assert_eq!(failure.exit_code, Some(7));
+        assert!(failure.detail.contains("failed"));
+
+        let timeout = execute(
+            shell_spec("sleep 5"),
+            dir.path(),
+            dir.path(),
+            Duration::from_millis(10),
+        )
+        .await;
+        assert_eq!(timeout.status, BenchStatus::Timeout);
+        assert!(timeout.timeout);
     }
 
     #[tokio::test]
