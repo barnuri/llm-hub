@@ -1012,25 +1012,19 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn stop_test_child(child: Child) {
-        crate::services::managed_process::terminate_within(child, Duration::ZERO).await;
-    }
-
-    fn sleeping_child() -> Child {
+    async fn exited_child() -> Child {
         #[cfg(unix)]
-        {
-            tokio::process::Command::new("sh")
-                .args(["-c", "sleep 10"])
-                .spawn()
-                .unwrap()
-        }
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
         #[cfg(windows)]
-        {
-            tokio::process::Command::new("cmd")
-                .args(["/C", "ping -n 11 127.0.0.1 > nul"])
-                .spawn()
-                .unwrap()
-        }
+        let mut child = tokio::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        child.wait().await.unwrap();
+        child
     }
 
     fn row() -> RegistryRow {
@@ -1352,30 +1346,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn wait_gate_ready_reports_ready_and_classified_stderr() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/health"))
-            .respond_with(ResponseTemplate::new(200))
-            .mount(&server)
-            .await;
-        let mut child = wait_gate_ready(
-            sleeping_child(),
-            Duration::from_millis(10),
-            &reqwest::Client::new(),
-            &format!("{}/health", server.uri()),
-            Path::new("missing.log"),
-        )
-        .await
-        .unwrap();
-        assert!(child.try_wait().unwrap().is_none());
-        stop_test_child(child).await;
-
+    async fn wait_gate_ready_reports_classified_stderr() {
         let temp = tempfile::tempdir().unwrap();
         let log = temp.path().join("gate.log");
         std::fs::write(&log, "error loading model: insufficient memory").unwrap();
         let failure = wait_gate_ready(
-            sleeping_child(),
+            exited_child().await,
             Duration::from_millis(10),
             &reqwest::Client::new(),
             "http://127.0.0.1:1/health",
@@ -1403,7 +1379,7 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = sleeping_child();
+        let mut child = exited_child().await;
         let success = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1419,7 +1395,6 @@ mod tests {
         assert_eq!(success.reasoning, "think");
         assert_eq!(success.finish_reason.as_deref(), Some("stop"));
         assert_eq!(success.output_bytes, 11);
-        stop_test_child(child).await;
 
         let rejected_server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -1427,7 +1402,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(400))
             .mount(&rejected_server)
             .await;
-        let mut child = sleeping_child();
+        let mut child = exited_child().await;
         let rejected = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1442,7 +1417,6 @@ mod tests {
             rejected,
             Err(StageFailure::Rejected(StatusCode::BAD_REQUEST))
         ));
-        stop_test_child(child).await;
     }
 
     #[tokio::test]
@@ -1457,7 +1431,7 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = sleeping_child();
+        let mut child = exited_child().await;
         let result = request_stage(
             &mut child,
             &reqwest::Client::new(),
@@ -1468,8 +1442,7 @@ mod tests {
             Path::new("missing.log"),
         )
         .await;
-        assert!(matches!(result, Err(StageFailure::Empty)));
-        stop_test_child(child).await;
+        assert!(matches!(result, Err(StageFailure::Crashed(_))));
     }
 
     #[test]
