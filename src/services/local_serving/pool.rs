@@ -27,6 +27,7 @@ const HEALTH_PATH: &str = "/health";
 const BACKOFF_MIN_SECS: u64 = 5;
 const BACKOFF_MAX_SECS: u64 = 60;
 const NO_ROOM: &str = "no room to start local model";
+const BEING_GATED: &str = "being gated";
 
 /// Starts each `<profile>/<id>` registry model of a `KIND=local` profile on demand, and stops
 /// it when idle, when memory is needed, or when its registry row changes.
@@ -85,8 +86,16 @@ pub struct LocalModelSnapshot {
 }
 
 /// Holds a model busy while a request uses it. Dropping it marks the request done.
+#[derive(Debug)]
 pub struct Lease {
     base_url: String,
+    entry: Arc<ModelEntry>,
+    released: Arc<Notify>,
+}
+
+/// Reserves a model slot while a gate run tests it. Dropping the guard releases the slot.
+#[derive(Debug)]
+pub struct GateSlot {
     entry: Arc<ModelEntry>,
     released: Arc<Notify>,
 }
@@ -99,6 +108,7 @@ struct LocalProfile {
 
 type RegistryStamp = (SystemTime, u64);
 
+#[derive(Debug)]
 struct ModelEntry {
     key: String,
     profile: String,
@@ -109,9 +119,10 @@ struct ModelEntry {
     in_flight: AtomicUsize,
     stop_when_idle: AtomicBool,
     backoff: Mutex<Backoff>,
+    gated: AtomicBool,
 }
 
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 struct Details {
     state: LocalModelState,
     row: Option<RegistryRow>,
@@ -123,6 +134,7 @@ struct Details {
     started: Option<SystemTime>,
 }
 
+#[derive(Debug)]
 struct Backoff {
     until: Option<Instant>,
     secs: u64,
@@ -426,6 +438,55 @@ impl LocalPool {
             .map(|local| local.rows.load_full())
     }
 
+    /// Reserves memory for a gate run without stopping another model. The caller must keep the
+    /// returned guard alive for the full gate run.
+    pub fn gate_slot(&self, profile: &str, id: &str, estimate_gb: f64) -> Result<GateSlot, String> {
+        let local = self
+            .profiles
+            .load()
+            .get(profile)
+            .map(Arc::clone)
+            .ok_or_else(|| format!("profile {profile} does not serve local models"))?;
+        let Some(row) = local.row(id) else {
+            return Err(format!(
+                "model {id} is not in the local model registry {}",
+                local.config.registry.display()
+            ));
+        };
+        let entry = self.entry_for(profile, id);
+        let _guard = lock(&self.budget_lock);
+        if entry.holds_memory()
+            || entry.process.try_lock().is_err()
+            || entry.gated.swap(true, Ordering::SeqCst)
+        {
+            return Err("deferred duplicate_run: model is running or already gated".to_owned());
+        }
+        let Some(budget_gb) = memory::budget_gb(local.config.memory_gb, memory::total_ram_bytes())
+        else {
+            entry.reserve(&row, estimate_gb);
+            return Ok(GateSlot {
+                entry,
+                released: Arc::clone(&self.released),
+            });
+        };
+        let used_gb: f64 = self
+            .all_entries()
+            .iter()
+            .filter(|other| other.key != entry.key && other.holds_memory())
+            .map(|other| other.loaded_model(false).estimate_gb)
+            .sum();
+        if estimate_gb + used_gb > budget_gb {
+            entry.gated.store(false, Ordering::SeqCst);
+            self.released.notify_waiters();
+            return Err("deferred contention: the local memory budget has no room".to_owned());
+        }
+        entry.reserve(&row, estimate_gb);
+        Ok(GateSlot {
+            entry,
+            released: Arc::clone(&self.released),
+        })
+    }
+
     /// Returns a lease on the running process of model `id` of `profile`, and starts the
     /// process first when none runs. Concurrent calls for one model share one start.
     ///
@@ -443,8 +504,14 @@ impl LocalPool {
             .map(Arc::clone)
             .ok_or_else(|| format!("profile {profile} does not serve local models"))?;
         let entry = self.entry_for(profile, id);
+        if entry.gated.load(Ordering::SeqCst) {
+            return Err(format!("local model {} is {BEING_GATED}", entry.key));
+        }
         entry.touch();
         let mut process = entry.process.lock().await;
+        if entry.gated.load(Ordering::SeqCst) {
+            return Err(format!("local model {} is {BEING_GATED}", entry.key));
+        }
         if let Some(child) = process.as_mut()
             && is_alive(child)
         {
@@ -826,6 +893,14 @@ impl Drop for Lease {
     }
 }
 
+impl Drop for GateSlot {
+    fn drop(&mut self) {
+        self.entry.set_stopped(LocalModelState::Stopped);
+        self.entry.gated.store(false, Ordering::SeqCst);
+        self.released.notify_waiters();
+    }
+}
+
 impl LocalProfile {
     fn load(config: LocalServingConfig) -> LocalProfile {
         let stamp = registry_stamp(&config.registry);
@@ -857,6 +932,7 @@ impl ModelEntry {
             in_flight: AtomicUsize::new(0),
             stop_when_idle: AtomicBool::new(false),
             backoff: Mutex::new(Backoff::default()),
+            gated: AtomicBool::new(false),
         }
     }
 
@@ -1504,6 +1580,49 @@ mod tests {
         assert_eq!(fx.model("c").state, LocalModelState::Stopped);
         drop((a, b));
         fx.pool.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_gate_slot_rejects_duplicate_and_running_models() {
+        let fx = Fixture::new(&[("a", 1.0), ("b", 1.0)], &[("MEMORY_GB", "10")]);
+
+        let slot = fx.pool.gate_slot(PROFILE, "a", 1.0).unwrap();
+        let duplicate = fx.pool.gate_slot(PROFILE, "a", 1.0).unwrap_err();
+        let acquire = fx.acquire("a").await.unwrap_err();
+
+        assert!(duplicate.contains("deferred duplicate_run"), "{duplicate}");
+        assert!(acquire.contains(BEING_GATED), "{acquire}");
+        drop(slot);
+        drop(fx.acquire("a").await.unwrap());
+        let running = fx.pool.gate_slot(PROFILE, "a", 1.0).unwrap_err();
+        assert!(running.contains("deferred duplicate_run"), "{running}");
+        fx.pool.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_gate_slot_defers_contention_without_evicting() {
+        let fx = Fixture::new(&[("a", 4.0), ("b", 4.0)], &[("MEMORY_GB", "5")]);
+        drop(fx.acquire("a").await.unwrap());
+        let a_pid = fx.model("a").pid;
+
+        let err = fx.pool.gate_slot(PROFILE, "b", 4.0).unwrap_err();
+
+        assert!(err.contains("deferred contention"), "{err}");
+        assert_eq!(fx.model("a").pid, a_pid);
+        assert_eq!(fx.starts("b"), 0);
+        fx.pool.stop_all().await;
+    }
+
+    #[test]
+    fn dropping_a_gate_slot_releases_its_reserved_memory() {
+        let fx = Fixture::new(&[("a", 1.0)], &[("MEMORY_GB", "10")]);
+        let slot = fx.pool.gate_slot(PROFILE, "a", 1.0).unwrap();
+
+        assert!(fx.model("a").estimate_gb > 0.0);
+        drop(slot);
+
+        assert_eq!(fx.model("a").state, LocalModelState::Stopped);
+        assert!(fx.model("a").estimate_gb.abs() < f64::EPSILON);
     }
 
     #[tokio::test]

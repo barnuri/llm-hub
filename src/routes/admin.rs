@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 use utoipa::IntoParams;
 use utoipa::ToSchema;
 
@@ -132,6 +133,103 @@ pub struct SetLocalEngineInput {
     pub engine: String,
 }
 
+static ACTIVE_GATE_RUNS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+pub(crate) struct ActiveGateRun(String);
+
+impl ActiveGateRun {
+    pub(crate) fn acquire(key: String) -> Result<Self, AppError> {
+        let mut active = ACTIVE_GATE_RUNS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !active.insert(key.clone()) {
+            return Err(AppError::Conflict(
+                "a gate is already running for this model".to_owned(),
+            ));
+        }
+        Ok(Self(key))
+    }
+}
+
+impl Drop for ActiveGateRun {
+    fn drop(&mut self) {
+        ACTIVE_GATE_RUNS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.0);
+    }
+}
+
+#[derive(Debug, Deserialize, Default, ToSchema)]
+pub struct RunLocalGateInput {
+    /// The engine to test. The registry engine is used when omitted.
+    pub engine: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/local/models/{profile}/{model}/gate", tag = "models", summary = "Run a local model gate", params(("profile" = String, Path, description = "Local profile name"), ("model" = String, Path, description = "Registry model id")), request_body(content = RunLocalGateInput, description = "Optional engine selection", content_type = "application/json"), responses((status = 202, description = "The gate started", body = Object), (status = 400, description = "Invalid engine or model file.", body = ErrorBody), (status = 404, description = "Unknown local profile or model.", body = ErrorBody), (status = 409, description = "The model is running or already being gated.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn run_local_model_gate(
+    State(state): State<AppState>,
+    UrlPath((profile, model)): UrlPath<(String, String)>,
+    Json(input): Json<RunLocalGateInput>,
+) -> Result<(StatusCode, Json<Value>), AppError> {
+    let config = state.config();
+    let profile_config = config
+        .profile(&profile)
+        .ok_or_else(|| AppError::NotFound(format!("unknown profile {profile:?}")))?;
+    let local = profile_config
+        .local
+        .as_ref()
+        .ok_or_else(|| AppError::NotFound(format!("profile {profile:?} is not local")))?;
+    let rows = state
+        .local_pool()
+        .rows(&profile)
+        .ok_or_else(|| AppError::NotFound(format!("profile {profile:?} is not local")))?;
+    let row = rows
+        .iter()
+        .find(|row| row.id == model)
+        .ok_or_else(|| AppError::NotFound(format!("unknown model {profile}/{model}")))?;
+    let engine = input
+        .engine
+        .as_deref()
+        .map(registry_rows::Engine::from_name)
+        .transpose()
+        .map_err(AppError::BadRequest)?
+        .unwrap_or(row.engine);
+    registry_rows::resolve_model_file(row, &local.models_dir, &local.hf_cache)
+        .map_err(AppError::BadRequest)?;
+    let gate_guard = ActiveGateRun::acquire(format!("{profile}/{model}"))?;
+    let local = local.clone();
+    let task_state = state.clone();
+    let task_profile = profile.clone();
+    let task_model = model.clone();
+    tokio::spawn(async move {
+        let _guard = gate_guard;
+        crate::services::local_tuner::gate::run::run(
+            task_state.local_pool(),
+            &task_profile,
+            &task_model,
+            engine,
+            &local,
+        )
+        .await;
+    });
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "ok": true,
+            "profile": profile,
+            "model": model,
+            "engine": engine.as_str()
+        })),
+    ))
+}
+
+#[utoipa::path(get, path = "/api/local/gate", tag = "models", summary = "Latest local gate verdicts", responses((status = 200, description = "Latest gate records by profile, model and engine", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn list_local_gate_verdicts(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "records": state.local_tuner().gate_records().as_ref() }))
+}
+
 #[utoipa::path(put, path = "/api/local/models/{profile}/{model}/engine", tag = "models", summary = "Set a local model engine", params(("profile" = String, Path, description = "Local profile name"), ("model" = String, Path, description = "Registry model id")), request_body(content = SetLocalEngineInput, description = "Engine selection", content_type = "application/json"), responses((status = 200, description = "The new engine", body = Object), (status = 400, description = "Invalid engine or mistralrs gate.", body = ErrorBody), (status = 404, description = "Unknown local profile or model.", body = ErrorBody), (status = 500, description = "Registry write failed.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn set_local_model_engine(
     State(state): State<AppState>,
@@ -156,7 +254,7 @@ pub async fn set_local_model_engine(
     if engine == registry_rows::Engine::Mistralrs {
         let model_path = registry_rows::resolve_model_file(row, &local.models_dir, &local.hf_cache)
             .map_err(AppError::BadRequest)?;
-        crate::services::local_serving::check_gate(local, &model, &model_path)
+        crate::services::local_serving::gate_file::check_gate(local, &model, &model_path)
             .map_err(AppError::BadRequest)?;
     }
     registry_rows::set_engine(&local.registry, &model, engine).map_err(AppError::Internal)?;

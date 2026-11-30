@@ -17,6 +17,7 @@ mod insights_api;
 mod local_serving;
 mod local_serving_mistralrs;
 mod local_serving_watchdog;
+mod local_tuner_gate;
 mod managed_process;
 mod model_health;
 mod models_aggregation;

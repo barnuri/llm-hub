@@ -250,8 +250,10 @@ mod tests {
                 assert!(op["summary"].is_string(), "{method} {path} has no summary");
                 let responses = &op["responses"];
                 assert!(
-                    responses["200"].is_object() || responses["204"].is_object(),
-                    "{method} {path} has no 200 or 204"
+                    responses["200"].is_object()
+                        || responses["202"].is_object()
+                        || responses["204"].is_object(),
+                    "{method} {path} has no 200, 202, or 204"
                 );
             }
         }

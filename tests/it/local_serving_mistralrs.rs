@@ -187,6 +187,44 @@ mod gate {
     }
 
     #[tokio::test]
+    async fn llama_pass_record_does_not_unlock_a_mistralrs_row() {
+        let fixture_dir = tempfile::tempdir().unwrap();
+        let model_path = fixture_dir.path().join("m.gguf");
+        std::fs::write(&model_path, "not a model").unwrap();
+        let meta = std::fs::metadata(&model_path).unwrap();
+        let mtime = meta
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let gate_file = fixture_dir.path().join("gates.jsonl");
+        std::fs::write(
+            &gate_file,
+            serde_json::json!({
+                "model": "m",
+                "engine": "llama",
+                "path": model_path,
+                "size": meta.len(),
+                "mtime": mtime,
+                "verdict": "pass"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let gate_file_value = path_str(&gate_file);
+        let fixture = Fixture::start(
+            &mistral_row(""),
+            Some(fixture_dir.path()),
+            &[("LLM_HUB_LOCAL_GATE_FILE", &gate_file_value)],
+        )
+        .await;
+        let (status, body) = fixture.chat(chat_body("hi")).await;
+        assert!(status.is_server_error(), "{status}: {body}");
+        assert!(body.contains(REFUSED), "{body}");
+    }
+
+    #[tokio::test]
     async fn ungated_models_override_lets_the_row_past_the_gate() {
         let fixture = Fixture::start(
             &mistral_row(""),

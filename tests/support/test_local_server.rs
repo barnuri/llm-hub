@@ -2,8 +2,11 @@ use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::Duration;
+
+static REQUEST_NUMBER: AtomicUsize = AtomicUsize::new(0);
 
 fn argument_value(arguments: &[String], name: &str) -> Option<String> {
     let index = arguments.iter().position(|argument| argument == name)?;
@@ -13,13 +16,32 @@ fn argument_value(arguments: &[String], name: &str) -> Option<String> {
 fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     let mut bytes = Vec::new();
     let mut buffer = [0; 4096];
+    let mut content_length = None;
+    let mut end_of_headers = None;
     loop {
         let count = stream.read(&mut buffer).ok()?;
         if count == 0 {
             break;
         }
         bytes.extend_from_slice(&buffer[..count]);
-        if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+        if end_of_headers.is_none() {
+            end_of_headers = bytes
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+                .map(|position| position + 4);
+            if let Some(end) = end_of_headers {
+                let headers = String::from_utf8_lossy(&bytes[..end]);
+                content_length = headers.lines().find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                });
+            }
+        }
+        if let Some(end) = end_of_headers
+            && bytes.len() >= end + content_length.unwrap_or_default()
+        {
             break;
         }
     }
@@ -61,6 +83,10 @@ fn main() {
             eprintln!("cannot load the model");
             std::process::exit(3);
         }
+        if let Some(message) = gate_failure() {
+            eprintln!("{message}");
+            std::process::exit(4);
+        }
         if let Ok(spawn_log) = std::env::var("SPAWN_LOG") {
             let model_name = std::path::Path::new(model)
                 .file_name()
@@ -93,7 +119,8 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
 
     if method == "GET" {
         if path == "/health" || path == "/healthz" {
-            let ready = model.is_none_or(|model| !model.contains("unready"));
+            let ready = !env_flag("TEST_LOCAL_GATE_NEVER_READY")
+                && !model.is_some_and(|model| model.contains("unready"));
             write_response(
                 &mut stream,
                 if ready {
@@ -116,6 +143,11 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
     }
 
     if path == "/v1/chat/completions" {
+        let request_number = REQUEST_NUMBER.fetch_add(1, Ordering::Relaxed) + 1;
+        if env_flag("TEST_LOCAL_GATE_REJECT") {
+            write_response(&mut stream, "400 Bad Request", None, b"bad template");
+            return;
+        }
         if let Ok(body_log) = std::env::var("BODY_LOG") {
             let _ = std::fs::OpenOptions::new()
                 .create(true)
@@ -123,11 +155,28 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
                 .open(PathBuf::from(body_log))
                 .and_then(|mut file| file.write_all(format!("{body_text}\n").as_bytes()));
         }
-        if model.is_some_and(|model| model.contains("slow")) {
+        let slow_at = std::env::var("TEST_LOCAL_GATE_SLOW_AT")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok());
+        if env_flag("TEST_LOCAL_GATE_SLOW")
+            || slow_at == Some(request_number)
+            || model.is_some_and(|path| {
+                PathBuf::from(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("slow-"))
+            })
+        {
             hold_slow_request();
         }
         if body_text.contains("\"stream\":true") {
-            let stream_body = b"data: {\"choices\":[{\"delta\":{\"content\":\"local\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" reply\"}}]}\n\ndata: [DONE]\n\n";
+            let stream_body: &[u8] = if env_flag("TEST_LOCAL_GATE_EMPTY") {
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            } else if env_flag("TEST_LOCAL_GATE_REASONING_ONLY") {
+                b"data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            } else {
+                b"data: {\"choices\":[{\"delta\":{\"content\":\"local\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\" reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+            };
             write_response(
                 &mut stream,
                 "200 OK",
@@ -144,6 +193,19 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
     } else {
         write_response(&mut stream, "404 Not Found", None, b"");
     }
+}
+
+fn env_flag(name: &str) -> bool {
+    std::env::var(name)
+        .ok()
+        .as_deref()
+        .is_some_and(|value| value == "1")
+}
+
+fn gate_failure() -> Option<String> {
+    std::env::var("TEST_LOCAL_GATE_STDERR")
+        .ok()
+        .filter(|value| !value.is_empty())
 }
 
 /// Holds a request for a `slow` model: until the file named by `SLOW_RELEASE_FILE` exists (at most

@@ -3,10 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 
+use super::gate::{FingerprintEngine, fingerprint};
 use super::llama_swap::{self, EffectiveFlags, RunningModel};
 use super::prefill::{self, PrefillFit, PrefillSample};
 use super::registry;
@@ -17,6 +19,9 @@ use crate::dependencies::state::AppState;
 use crate::schemas::notification::{
     FlagDiff, Notification, NotificationKind, NotificationSeverity, NotificationStatus,
 };
+use crate::services::local_serving::command::build_argv;
+use crate::services::local_serving::gate_file::GateRecord;
+use crate::services::local_serving::registry_rows::{Engine, RegistryRow, resolve_model_file};
 use crate::services::stats::RequestOutcome;
 use crate::services::store::{StatsFilter, now_ms};
 
@@ -73,6 +78,8 @@ pub async fn run_once(state: &AppState, now_ms: u64) -> Vec<Notification> {
     let evidence = read_store(state, names, now_ms.saturating_sub(WINDOW_MS)).await;
     let fits = fit_models(evidence.values().flat_map(|e| &e.rows));
     state.local_tuner().set_fits(fits.clone());
+    let gate_records = read_gate_records(&profiles).await;
+    state.local_tuner().set_gate_records(gate_records);
 
     let no_rows = ProfileRows::default();
     let mut raised = Vec::new();
@@ -106,6 +113,7 @@ pub async fn run_once(state: &AppState, now_ms: u64) -> Vec<Notification> {
                     server: &server,
                     ctx,
                     stream_stalled,
+                    gate_records: state.local_tuner().gate_records(),
                 },
             );
             let mut found = rules::evaluate(&input, now_ms);
@@ -145,10 +153,11 @@ fn auto_approve_eligible(
                 .iter()
                 .any(|allowed| allowed == rule)
         })
-        && notification
-            .diff
-            .as_ref()
-            .is_some_and(diff_touches_only_registry_changes)
+        && (notification.rule.as_deref() == Some("gate_rerun")
+            || notification
+                .diff
+                .as_ref()
+                .is_some_and(diff_touches_only_registry_changes))
         && state.notifier().get(&notification.id).is_some_and(|item| {
             item.status == NotificationStatus::Pending && item.kind == NotificationKind::Proposal
         })
@@ -165,9 +174,7 @@ async fn auto_approve(state: &AppState, proposal: Notification) {
     let Some(model) = proposal.model.clone() else {
         return;
     };
-    let Some(diff) = proposal.diff.clone() else {
-        return;
-    };
+    let diff = proposal.diff.clone();
     let result = super::approve::approve(state, &proposal.id).await;
     let result_text = match &result {
         Ok(applied) => applied
@@ -195,12 +202,12 @@ async fn auto_approve(state: &AppState, proposal: Notification) {
         },
         body: format!(
             "The tuner attempted rule {rule} automatically for model {model}. Flag diff: {}. Result: {result_text}",
-            format_diff(&diff)
+            diff.as_ref().map_or_else(|| "none".to_owned(), format_diff)
         ),
         profile: proposal.profile,
         model: Some(model),
         rule: Some(rule),
-        diff: Some(diff),
+        diff,
         actions: Vec::new(),
         status: NotificationStatus::Pending,
         created_ms: now_ms(),
@@ -285,6 +292,50 @@ async fn read_store(
     .await;
     read.unwrap_or_else(|e| {
         tracing::debug!("tuner probe store read failed: {e}");
+        HashMap::new()
+    })
+}
+
+async fn read_gate_records(profiles: &[&ProfileConfig]) -> HashMap<String, GateRecord> {
+    let paths: Vec<_> = profiles
+        .iter()
+        .filter_map(|profile| {
+            profile
+                .local
+                .as_ref()
+                .map(|local| (profile.name.clone(), local.gate_file.clone()))
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        let mut out = HashMap::new();
+        for (profile, path) in paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    tracing::debug!(file = %path.display(), "tuner probe cannot read gate records: {error}");
+                    continue;
+                }
+            };
+            for line in text.lines() {
+                let Ok(record) = serde_json::from_str::<GateRecord>(line) else {
+                    continue;
+                };
+                let Some(engine) = record
+                    .engine
+                    .as_deref()
+                    .or_else(|| (record.verdict == "pass").then_some("mistralrs"))
+                else {
+                    continue;
+                };
+                out.insert(format!("{profile}/{}/{engine}", record.model), record);
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_else(|error| {
+        tracing::debug!("tuner probe gate read failed: {error}");
         HashMap::new()
     })
 }
@@ -412,10 +463,23 @@ struct RuleEvidence<'a> {
     server: &'a ServerEvidence,
     ctx: Option<u64>,
     stream_stalled: bool,
+    gate_records: Arc<HashMap<String, GateRecord>>,
 }
 
 fn rule_input(profile: &ProfileConfig, model: &str, evidence: &RuleEvidence<'_>) -> RuleInput {
     let qualified = format!("{}/{model}", profile.name);
+    let configured_engine = state_row(profile, model)
+        .map_or_else(|| "llama".to_owned(), |row| row.engine.as_str().to_owned());
+    let gate_records = evidence
+        .gate_records
+        .iter()
+        .filter_map(|(key, record)| {
+            let prefix = format!("{qualified}/");
+            key.strip_prefix(&prefix)
+                .map(|engine| (engine.to_owned(), record.clone()))
+        })
+        .collect();
+    let gate_fingerprints = current_gate_fingerprints(profile, model);
     let mut faster_models: Vec<(String, PrefillFit)> = evidence
         .fits
         .iter()
@@ -445,7 +509,67 @@ fn rule_input(profile: &ProfileConfig, model: &str, evidence: &RuleEvidence<'_>)
         ),
         faster_models,
         stream_stalled: evidence.stream_stalled,
+        gate_records,
+        gate_fingerprints,
+        configured_engine,
     }
+}
+
+fn state_row(profile: &ProfileConfig, model: &str) -> Option<RegistryRow> {
+    let local = profile.local.as_ref()?;
+    crate::services::local_serving::registry_rows::read(&local.registry)
+        .ok()?
+        .into_iter()
+        .find(|row| row.id == model)
+}
+
+fn current_gate_fingerprints(profile: &ProfileConfig, model: &str) -> HashMap<String, String> {
+    let Some(local) = profile.local.as_ref() else {
+        return HashMap::new();
+    };
+    let Some(row) = state_row(profile, model) else {
+        return HashMap::new();
+    };
+    let Ok(model_file) = resolve_model_file(&row, &local.models_dir, &local.hf_cache) else {
+        return HashMap::new();
+    };
+    [Engine::Llama, Engine::Mistralrs]
+        .into_iter()
+        .filter_map(|engine| {
+            let mut candidate = row.clone();
+            candidate.engine = engine;
+            let mut config = local.clone();
+            config.allow_ungated = true;
+            let argv = build_argv(
+                &candidate,
+                &config,
+                &model_file,
+                1,
+                std::env::var("HOME").ok().as_deref(),
+            )
+            .ok()?;
+            let engine_path = PathBuf::from(argv.first()?);
+            let value = match engine {
+                Engine::Llama => fingerprint(
+                    &candidate,
+                    &argv,
+                    1,
+                    FingerprintEngine::Llama { path: &engine_path },
+                    &model_file,
+                ),
+                Engine::Mistralrs => fingerprint(
+                    &candidate,
+                    &argv,
+                    1,
+                    FingerprintEngine::Mistralrs {
+                        version: env!("CARGO_PKG_VERSION"),
+                    },
+                    &model_file,
+                ),
+            };
+            value.ok().map(|value| (engine.as_str().to_owned(), value))
+        })
+        .collect()
 }
 
 /// The prefill guard budget, else the profile's first-byte limit, else its total timeout; 0 is none.
@@ -530,7 +654,6 @@ fn median(mut values: Vec<u64>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::sync::Arc;
 
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
