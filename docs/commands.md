@@ -21,6 +21,7 @@
 | `llm-hub copilot-cli [model] [args...]` | Start GitHub Copilot CLI against the hub. |
 | `llm-hub pi [model] [args...]` | Start pi against the hub. |
 | `llm-hub setup <harness> [--dry-run]` | Write the harness's user config so the plain command uses the hub. See [Persistent setup](coding-agents.md#persistent-setup-llm-hub-setup). |
+| `llm-hub local bench --keep-list <path> [flags]` | Benchmark hub-managed local models. See [Local benchmark](bench.md). |
 
 The five harness commands are in [Coding agents](coding-agents.md).
 

@@ -1,0 +1,9 @@
+{
+  "id": "date-reasoning",
+  "prompt": "A maintenance window starts on Monday, 2028-02-28 at 23:30 UTC and lasts 2 hours 45 minutes. Return only a JSON object with keys \"end_date\" and \"end_time\" in YYYY-MM-DD and 24-hour HH:MM UTC formats.",
+  "scorer": "json_exact",
+  "expected": {
+    "end_date": "2028-02-29",
+    "end_time": "02:15"
+  }
+}

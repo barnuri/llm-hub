@@ -1,0 +1,10 @@
+{
+  "id": "json-extraction",
+  "prompt": "Extract the request id, status, and retryable field from this log line. Return only valid JSON with exactly those three keys. Preserve strings, booleans, and null.\n\nINFO request_id=\"req-482\" status=failed retryable=true duration_ms=143 trace=9f2",
+  "scorer": "json_exact",
+  "expected": {
+    "request_id": "req-482",
+    "status": "failed",
+    "retryable": true
+  }
+}
