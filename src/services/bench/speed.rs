@@ -50,7 +50,7 @@ pub async fn run(model: &str, endpoint: &HubEndpoint, limits: Limits) -> Vec<Ben
                 &format!("prompt-{prompt_tokens}"),
                 started_at,
                 started.elapsed(),
-                error,
+                &error,
             )),
         }
     }
@@ -76,7 +76,7 @@ pub async fn run(model: &str, endpoint: &HubEndpoint, limits: Limits) -> Vec<Ben
             started.elapsed(),
             String::new(),
         ),
-        Err(error) => error_record(model, "cache-10k", started_at, started.elapsed(), error),
+        Err(error) => error_record(model, "cache-10k", started_at, started.elapsed(), &error),
     });
 
     records
@@ -115,9 +115,9 @@ async fn request(
         }))
         .send()
         .await
-        .map_err(RequestError::from_reqwest)?
+        .map_err(|error| RequestError::from_reqwest(&error))?
         .error_for_status()
-        .map_err(RequestError::from_reqwest)?;
+        .map_err(|error| RequestError::from_reqwest(&error))?;
 
     let mut frames = SseFrames::new();
     let mut stream = response.bytes_stream();
@@ -125,7 +125,7 @@ async fn request(
     let mut output_events = 0;
     let mut usage = Value::Null;
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(RequestError::from_reqwest)?;
+        let chunk = chunk.map_err(|error| RequestError::from_reqwest(&error))?;
         for frame in frames.push(&chunk) {
             let Some(data) = parse_data_frame(&frame) else {
                 continue;
@@ -268,7 +268,7 @@ fn error_record(
     case: &str,
     started_at: String,
     wall_s: Duration,
-    error: RequestError,
+    error: &RequestError,
 ) -> BenchRecord {
     let status = if matches!(error, RequestError::Timeout) {
         BenchStatus::Timeout
@@ -339,7 +339,7 @@ enum RequestError {
 }
 
 impl RequestError {
-    fn from_reqwest(error: reqwest::Error) -> Self {
+    fn from_reqwest(error: &reqwest::Error) -> Self {
         if error.is_timeout() {
             Self::Timeout
         } else {
@@ -401,9 +401,7 @@ mod tests {
         assert_eq!(request["stream_options"]["include_usage"], true);
         assert!(request["messages"][0]["content"].as_str().unwrap().len() > 1_000);
         let body = (state.body)(state.requests.fetch_add(1, Ordering::SeqCst));
-        let stream = futures_util::stream::iter(
-            body.into_iter().map(|chunk| Ok::<_, std::io::Error>(chunk)),
-        );
+        let stream = futures_util::stream::iter(body.into_iter().map(Ok::<_, std::io::Error>));
         (StatusCode::OK, axum::body::Body::from_stream(stream))
     }
 

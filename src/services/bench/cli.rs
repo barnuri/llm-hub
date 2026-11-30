@@ -66,7 +66,7 @@ fn parse(args: &[String]) -> Result<RunOptions, String> {
         out_dir,
         limits: Limits::clamp(Limits {
             request_timeout: timeout,
-            harness_timeout: defaults.harness_timeout.min(timeout),
+            harness_timeout: defaults.harness_timeout,
             concurrency: defaults.concurrency,
         }),
         resume,
@@ -215,6 +215,6 @@ mod tests {
         .unwrap();
 
         assert_eq!(options.limits.request_timeout, Duration::from_mins(5));
-        assert_eq!(options.limits.harness_timeout, Duration::from_mins(5));
+        assert_eq!(options.limits.harness_timeout, Duration::from_mins(15));
     }
 }

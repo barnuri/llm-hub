@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::keep_list::parse_keep_list;
 use super::limits::Limits;
@@ -30,15 +29,18 @@ pub(super) struct RunOptions {
 
 pub(super) async fn run(options: RunOptions) -> Result<(), String> {
     fs::create_dir_all(&options.out_dir)
-        .map_err(|error| output_error("create output directory", error))?;
+        .map_err(|error| output_error("create output directory", &error))?;
     fs::create_dir_all(options.out_dir.join(LOCKS_DIR))
-        .map_err(|error| output_error("create lock directory", error))?;
+        .map_err(|error| output_error("create lock directory", &error))?;
 
     let endpoint = HubEndpoint::from_lookup(|name| std::env::var(name).ok());
-    let client = HubClient::new(endpoint.clone()).map_err(|error| error.to_string())?;
+    let client = HubClient::new(endpoint.clone()).map_err(|error| error.clone())?;
     client.check_reachable().await?;
     let catalog = client.models().await;
-    let available: BTreeSet<&str> = catalog.iter().map(|model| model.id()).collect();
+    let available: BTreeSet<&str> = catalog
+        .iter()
+        .map(crate::schemas::launch::hub_model::HubModel::id)
+        .collect();
     let mut models = parse_keep_list(&options.keep_list).map_err(|error| error.to_string())?;
     if let Some(model) = options.model.as_deref() {
         models.retain(|candidate| candidate == model);
@@ -138,7 +140,7 @@ fn load_records(path: &Path, resume: bool) -> Result<Vec<BenchRecord>, String> {
         return Ok(Vec::new());
     }
     let body =
-        fs::read_to_string(path).map_err(|error| output_error("read prior results", error))?;
+        fs::read_to_string(path).map_err(|error| output_error("read prior results", &error))?;
     serde_json::from_str(&body).map_err(|error| format!("prior results are invalid: {error}"))
 }
 
@@ -171,9 +173,8 @@ fn resume_suite_complete(
 
 const fn expected_record_count(suite: BenchSuite, harness_count: usize) -> usize {
     match suite {
-        BenchSuite::Speed => 4,
         BenchSuite::Checks => 2,
-        BenchSuite::Generic => 4,
+        BenchSuite::Speed | BenchSuite::Generic => 4,
         BenchSuite::Harness => harness_count,
     }
 }
@@ -196,7 +197,7 @@ fn suite_error(model: &str, suite: BenchSuite, detail: String) -> BenchRecord {
     }
 }
 
-fn output_error(action: &str, error: std::io::Error) -> String {
+fn output_error(action: &str, error: &std::io::Error) -> String {
     format!("could not {action}: {error}")
 }
 
@@ -216,11 +217,11 @@ impl RowLock {
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
                     format!("benchmark lock already exists for {model}")
                 } else {
-                    output_error("create model lock", error)
+                    output_error("create model lock", &error)
                 }
             })?;
         writeln!(file, "{}", std::process::id())
-            .map_err(|error| output_error("write model lock", error))?;
+            .map_err(|error| output_error("write model lock", &error))?;
         Ok(Self { path })
     }
 }

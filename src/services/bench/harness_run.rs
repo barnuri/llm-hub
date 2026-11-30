@@ -237,10 +237,20 @@ fn build_spec(
         }
     };
     let (program, args, env) = launch.command_parts();
+    let mut env = env.to_vec();
+    if !env
+        .iter()
+        .any(|(name, _)| name == HubEndpoint::api_key_var())
+    {
+        env.push((
+            HubEndpoint::api_key_var().to_owned(),
+            endpoint.api_key().to_owned(),
+        ));
+    }
     Ok(HarnessSpec {
         program: program.to_string_lossy().into_owned(),
         args: args.to_vec(),
-        env: env.to_vec(),
+        env,
     })
 }
 
@@ -392,14 +402,13 @@ fn classify_result(
 }
 
 fn grade_csv_task(root: &Path) -> BenchStatus {
-    let output = match std::process::Command::new("cargo")
+    let Ok(output) = std::process::Command::new("cargo")
         .args(["run", "--quiet"])
         .current_dir(root)
         .env("CARGO_HOME", root.join("cargo-home"))
         .output()
-    {
-        Ok(output) => output,
-        Err(_) => return BenchStatus::Fail,
+    else {
+        return BenchStatus::Fail;
     };
     if output.status.success() && output.stdout == b"24\n" {
         BenchStatus::Pass

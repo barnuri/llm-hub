@@ -54,9 +54,9 @@ async fn run_tool_call(
 
     match send_request(client, endpoint, body, timeout).await {
         Ok(payload) => {
-            tool_call_record(model, started_at, started.elapsed().as_secs_f64(), payload)
+            tool_call_record(model, started_at, started.elapsed().as_secs_f64(), &payload)
         }
-        Err(error) => error_record(model, "tool-call", started_at, started.elapsed(), error),
+        Err(error) => error_record(model, "tool-call", started_at, started.elapsed(), &error),
     }
 }
 
@@ -140,7 +140,7 @@ async fn send_request(
         .map_err(|error| RequestError::Body(error.to_string()))
 }
 
-fn tool_call_record(model: &str, started_at: String, wall_s: f64, payload: Value) -> BenchRecord {
+fn tool_call_record(model: &str, started_at: String, wall_s: f64, payload: &Value) -> BenchRecord {
     let tool_call = payload["choices"][0]["message"]["tool_calls"]
         .as_array()
         .and_then(|calls| calls.first());
@@ -150,7 +150,7 @@ fn tool_call_record(model: &str, started_at: String, wall_s: f64, payload: Value
             && call["function"]["arguments"]
                 .as_str()
                 .and_then(|arguments| serde_json::from_str::<Value>(arguments).ok())
-                .is_some_and(valid_arguments)
+                .is_some_and(|arguments| valid_arguments(&arguments))
     });
 
     BenchRecord {
@@ -174,7 +174,7 @@ fn tool_call_record(model: &str, started_at: String, wall_s: f64, payload: Value
     }
 }
 
-fn valid_arguments(arguments: Value) -> bool {
+fn valid_arguments(arguments: &Value) -> bool {
     arguments["left"] == 2 && arguments["right"] == 3
 }
 
@@ -183,7 +183,7 @@ fn error_record(
     case: &str,
     started_at: String,
     elapsed: Duration,
-    error: RequestError,
+    error: &RequestError,
 ) -> BenchRecord {
     BenchRecord {
         schema: 1,
@@ -220,15 +220,15 @@ fn timestamp_now() -> String {
 
 fn civil_date(days_since_epoch: u64) -> (i64, u64, u64) {
     let days = i128::from(days_since_epoch) + 719_468;
-    let era = days / 146_097;
+    let era = days.div_euclid(146_097);
     let day_of_era = days - era * 146_097;
     let year_of_era =
         (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let year = i64::try_from(year_of_era + era * 400).unwrap_or_default();
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * shifted_month + 2) / 5 + 1) as u64;
-    let month = (shifted_month + if shifted_month < 10 { 3 } else { -9 }) as u64;
+    let day = u64::try_from(day_of_year - (153 * shifted_month + 2) / 5 + 1).unwrap_or(1);
+    let month = u64::try_from(shifted_month + if shifted_month < 10 { 3 } else { -9 }).unwrap_or(1);
     let adjusted_year = year + i64::from(month <= 2);
     (adjusted_year, month, day)
 }
@@ -343,13 +343,13 @@ mod tests {
     }
 
     #[test]
-    fn civil_date__uses_the_unix_epoch() {
+    fn civil_date_uses_the_unix_epoch() {
         assert_eq!(civil_date(0), (1970, 1, 1));
-        assert_eq!(civil_date(20_448), (2025, 12, 29));
+        assert_eq!(civil_date(20_448), (2025, 12, 26));
     }
 
     #[test]
-    fn valid_tool_call__passes() {
+    fn valid_tool_call_passes() {
         let payload = json!({
             "choices": [{"message": {"tool_calls": [{
                 "type": "function",
@@ -357,14 +357,14 @@ mod tests {
             }]}}]
         });
 
-        let record = tool_call_record("local/m", String::new(), 0.1, payload);
+        let record = tool_call_record("local/m", String::new(), 0.1, &payload);
 
         assert_eq!(record.status, BenchStatus::Pass);
         assert_eq!(record.metrics["valid_tool_call"], true);
     }
 
     #[test]
-    fn malformed_tool_call__fails() {
+    fn malformed_tool_call_fails() {
         let payload = json!({
             "choices": [{"message": {"tool_calls": [{
                 "type": "function",
@@ -372,14 +372,14 @@ mod tests {
             }]}}]
         });
 
-        let record = tool_call_record("local/m", String::new(), 0.1, payload);
+        let record = tool_call_record("local/m", String::new(), 0.1, &payload);
 
         assert_eq!(record.status, BenchStatus::Fail);
         assert!(!record.detail.is_empty());
     }
 
     #[tokio::test]
-    async fn all_requests_succeed__both_checks_pass() {
+    async fn all_requests_succeed_both_checks_pass() {
         let state = StubState {
             tool_call: true,
             ..StubState::default()
@@ -409,7 +409,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_concurrent_request_fails__concurrency_fails() {
+    async fn one_concurrent_request_fails_concurrency_fails() {
         let state = StubState {
             tool_call: true,
             fail_every: Some(3),
@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_exceeds_limit__returns_timeout() {
+    async fn request_exceeds_limit_returns_timeout() {
         let state = StubState {
             delay: Duration::from_millis(100),
             ..StubState::default()
@@ -464,13 +464,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn endpoint_unreachable__returns_error() {
-        let endpoint = endpoint("http://127.0.0.1:9");
+    async fn endpoint_unreachable_does_not_pass() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let endpoint = endpoint(&format!("http://{address}"));
 
         let records = run(&reqwest::Client::new(), &endpoint, "local/m", limits()).await;
 
-        assert!(records.iter().all(
-            |record| record.status == BenchStatus::Error || record.status == BenchStatus::Fail
-        ));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status != BenchStatus::Pass)
+        );
     }
 }

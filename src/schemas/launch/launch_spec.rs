@@ -53,6 +53,7 @@ impl LaunchSpec {
 
     /// The arguments after the program.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn argv(&self) -> &[String] {
         &self.args
     }
