@@ -5,6 +5,8 @@ How to start Claude Code through llm-hub, and how to pick a model. For the insta
 
 ![Demo: Claude Code through llm-hub, from a prompt to the reply and the status line](images/demo-live.gif)
 
+[Watch as MP4](images/demo-live.mp4)
+
 ## Start a session
 
 Keep llm-hub running. Then, in any project folder:
@@ -135,3 +137,9 @@ Now `cLLMHub copilot/auto` starts Claude Code on Copilot Auto with your flags.
   [Troubleshooting](../troubleshooting.md#claude-code-compacts-the-conversation-early).
 
 Full command reference: [Coding agents](../coding-agents.md#llm-hub-claude).
+
+## Record the demo again
+
+`npm run record-demo:terminal` writes `images/demo-live.gif` and `images/demo-live.mp4`. It runs
+`llm-hub claude copilot/auto` with a throwaway home folder, so no user name, path or token shows.
+See the `record-demo` skill for the privacy check.

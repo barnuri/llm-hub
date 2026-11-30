@@ -6,6 +6,8 @@ of OpenAI-compatible APIs into one `/v1/models` and routes each request by its p
 
 ![demo](docs/demo.gif)
 
+[Watch as MP4](docs/demo.mp4) (smaller and sharper than the GIF).
+
 ## Quick start
 
 1. Get the binary. Pick one way:

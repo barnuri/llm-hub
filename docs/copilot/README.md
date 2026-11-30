@@ -19,6 +19,8 @@ You set it up once. After that, you start Claude Code with one command.
 
 ![Demo: Claude Code through llm-hub, from a prompt to the reply and the status line](images/demo-live.gif)
 
+[Watch as MP4](images/demo-live.mp4)
+
 ## What you need
 
 1. A GitHub Copilot subscription.

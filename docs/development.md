@@ -6,7 +6,10 @@
 | `cargo run` | Run in the foreground with `./.env` (default port 8410). |
 | `npm run build:ui` | Type-check and build `ui-src/` into `ui/`. The binary embeds `ui/`. |
 | `cargo build --release` | Build `target/release/llm-hub`. |
-| `npm run record-demo` | Record `docs/demo.gif` again (needs playwright and ffmpeg). |
+| `npm run record-demo` | Record the UI tour: `docs/demo.gif` and `docs/demo.mp4` (needs playwright and ffmpeg). |
+| `npm run record-demo:terminal` | Record the terminal demo: `docs/copilot/images/demo-live.gif` and `.mp4` (needs vhs, ffmpeg, jq and `claude`). |
+
+The `record-demo` skill (`.claude/skills/record-demo/`) holds the steps and the privacy checklist.
 
 ## Reinstall after a change
 
