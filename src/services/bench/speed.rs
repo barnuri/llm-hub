@@ -28,6 +28,7 @@ pub async fn run(model: &str, endpoint: &HubEndpoint, limits: Limits) -> Vec<Ben
             prompt_tokens,
             run_nonce,
             limits.request_timeout,
+            limits.retry_backoff,
         )
         .await
         {
@@ -55,9 +56,16 @@ pub async fn run(model: &str, endpoint: &HubEndpoint, limits: Limits) -> Vec<Ben
 
     let started = Instant::now();
     let started_at = timestamp();
-    let cache = request(model, endpoint, 10_000, run_nonce, limits.request_timeout)
-        .await
-        .map(|repeat| cache_metrics(ten_k.as_ref(), &repeat));
+    let cache = request(
+        model,
+        endpoint,
+        10_000,
+        run_nonce,
+        limits.request_timeout,
+        limits.retry_backoff,
+    )
+    .await
+    .map(|repeat| cache_metrics(ten_k.as_ref(), &repeat));
     records.push(match cache {
         Ok(metrics) => record(
             model,
@@ -90,6 +98,7 @@ async fn request(
     prompt_tokens: usize,
     request_nonce: u128,
     timeout: Duration,
+    retry_backoff: Duration,
 ) -> Result<Sample, RequestFailure> {
     let body = json!({
         "model": model,
@@ -98,60 +107,63 @@ async fn request(
         "stream_options": {"include_usage": true},
         "max_tokens": OUTPUT_TOKENS,
     });
-    retry::send(|| async {
-        let started = Instant::now();
-        let response = crate::services::http_client::builder()
-            .build()
-            .map_err(|error| RequestFailure::Body(error.to_string()))?
-            .post(format!("{}/chat/completions", endpoint.v1_url()))
-            .bearer_auth(endpoint.api_key())
-            .timeout(timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| RequestFailure::from_reqwest(&error))?
-            .error_for_status()
-            .map_err(|error| RequestFailure::from_reqwest(&error))?;
+    retry::send(
+        || async {
+            let started = Instant::now();
+            let response = crate::services::http_client::builder()
+                .build()
+                .map_err(|error| RequestFailure::Body(error.to_string()))?
+                .post(format!("{}/chat/completions", endpoint.v1_url()))
+                .bearer_auth(endpoint.api_key())
+                .timeout(timeout)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|error| RequestFailure::from_reqwest(&error))?
+                .error_for_status()
+                .map_err(|error| RequestFailure::from_reqwest(&error))?;
 
-        let mut frames = SseFrames::new();
-        let mut stream = response.bytes_stream();
-        let mut first_token = None;
-        let mut output_events = 0;
-        let mut usage = Value::Null;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| RequestFailure::from_reqwest(&error))?;
-            for frame in frames.push(&chunk) {
-                let Some(data) = parse_data_frame(&frame) else {
-                    continue;
-                };
-                if data == "[DONE]" {
-                    continue;
-                }
-                let event: Value = serde_json::from_str(&data)
-                    .map_err(|error| RequestFailure::Body(error.to_string()))?;
-                if event["choices"][0]["delta"]["content"].is_string() {
-                    first_token.get_or_insert_with(|| started.elapsed());
-                    output_events += 1;
-                }
-                if !event["usage"].is_null() {
-                    usage = event["usage"].clone();
+            let mut frames = SseFrames::new();
+            let mut stream = response.bytes_stream();
+            let mut first_token = None;
+            let mut output_events = 0;
+            let mut usage = Value::Null;
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|error| RequestFailure::from_reqwest(&error))?;
+                for frame in frames.push(&chunk) {
+                    let Some(data) = parse_data_frame(&frame) else {
+                        continue;
+                    };
+                    if data == "[DONE]" {
+                        continue;
+                    }
+                    let event: Value = serde_json::from_str(&data)
+                        .map_err(|error| RequestFailure::Body(error.to_string()))?;
+                    if event["choices"][0]["delta"]["content"].is_string() {
+                        first_token.get_or_insert_with(|| started.elapsed());
+                        output_events += 1;
+                    }
+                    if !event["usage"].is_null() {
+                        usage = event["usage"].clone();
+                    }
                 }
             }
-        }
 
-        let elapsed = started.elapsed();
-        let first_token = first_token.unwrap_or(elapsed);
-        Ok(Sample {
-            first_token,
-            elapsed,
-            prompt_tokens: count(&usage, "prompt_tokens"),
-            completion_tokens: count(&usage, "completion_tokens"),
-            cached_tokens: usage
-                .pointer("/prompt_tokens_details/cached_tokens")
-                .and_then(Value::as_u64),
-            output_events,
-        })
-    })
+            let elapsed = started.elapsed();
+            let first_token = first_token.unwrap_or(elapsed);
+            Ok(Sample {
+                first_token,
+                elapsed,
+                prompt_tokens: count(&usage, "prompt_tokens"),
+                completion_tokens: count(&usage, "completion_tokens"),
+                cached_tokens: usage
+                    .pointer("/prompt_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64),
+                output_events,
+            })
+        },
+        retry_backoff,
+    )
     .await
 }
 
@@ -552,9 +564,10 @@ mod tests {
 
     #[tokio::test]
     async fn request_timeout_becomes_a_timeout_record() {
-        let url = stub_with_delay(|_| vec![], Duration::from_secs(2)).await;
+        let url = stub_with_delay(|_| vec![], Duration::from_millis(300)).await;
         let limits = Limits {
-            request_timeout: Duration::from_millis(50),
+            request_timeout: Duration::from_millis(20),
+            retry_backoff: Duration::ZERO,
             ..Limits::default()
         };
 

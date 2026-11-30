@@ -18,7 +18,14 @@ pub async fn run(
     limits: Limits,
 ) -> Vec<BenchRecord> {
     vec![
-        run_tool_call(client, endpoint, model, limits.request_timeout).await,
+        run_tool_call(
+            client,
+            endpoint,
+            model,
+            limits.request_timeout,
+            limits.retry_backoff,
+        )
+        .await,
         run_concurrency(client, endpoint, model, limits).await,
     ]
 }
@@ -28,6 +35,7 @@ async fn run_tool_call(
     endpoint: &HubEndpoint,
     model: &str,
     timeout: Duration,
+    retry_backoff: Duration,
 ) -> BenchRecord {
     let started_at = timestamp_now();
     let started = Instant::now();
@@ -53,7 +61,7 @@ async fn run_tool_call(
         "tool_choice": {"type": "function", "function": {"name": TOOL_NAME}}
     });
 
-    match send_request(client, endpoint, body, timeout).await {
+    match send_request(client, endpoint, body, timeout, retry_backoff).await {
         Ok(payload) => {
             tool_call_record(model, started_at, started.elapsed().as_secs_f64(), &payload)
         }
@@ -82,6 +90,7 @@ async fn run_concurrency(
                 "max_tokens": 4
             }),
             limits.request_timeout,
+            limits.retry_backoff,
         )
     });
     let outcomes = join_all(requests).await;
@@ -122,25 +131,29 @@ async fn send_request(
     endpoint: &HubEndpoint,
     body: Value,
     timeout: Duration,
+    retry_backoff: Duration,
 ) -> Result<Value, RequestFailure> {
-    retry::send(|| async {
-        let request = client
-            .post(format!("{}/v1/chat/completions", endpoint.url()))
-            .bearer_auth(endpoint.api_key())
-            .json(&body)
-            .send();
-        let response = tokio::time::timeout(timeout, request)
-            .await
-            .map_err(|_| RequestFailure::Timeout)?
-            .map_err(|error| RequestFailure::from_reqwest(&error))?
-            .error_for_status()
-            .map_err(|error| RequestFailure::from_reqwest(&error))?;
+    retry::send(
+        || async {
+            let request = client
+                .post(format!("{}/v1/chat/completions", endpoint.url()))
+                .bearer_auth(endpoint.api_key())
+                .json(&body)
+                .send();
+            let response = tokio::time::timeout(timeout, request)
+                .await
+                .map_err(|_| RequestFailure::Timeout)?
+                .map_err(|error| RequestFailure::from_reqwest(&error))?
+                .error_for_status()
+                .map_err(|error| RequestFailure::from_reqwest(&error))?;
 
-        response
-            .json()
-            .await
-            .map_err(|error| RequestFailure::Body(error.to_string()))
-    })
+            response
+                .json()
+                .await
+                .map_err(|error| RequestFailure::Body(error.to_string()))
+        },
+        retry_backoff,
+    )
     .await
 }
 
@@ -331,6 +344,7 @@ mod tests {
             request_timeout: Duration::from_secs(1),
             harness_timeout: Duration::from_secs(1),
             concurrency: 4,
+            retry_backoff: Duration::ZERO,
         }
     }
 
@@ -435,6 +449,7 @@ mod tests {
             request_timeout: Duration::from_millis(5),
             harness_timeout: Duration::from_secs(1),
             concurrency: 1,
+            retry_backoff: Duration::ZERO,
         };
 
         let records = run(

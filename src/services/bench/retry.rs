@@ -4,9 +4,11 @@ use std::time::Duration;
 use reqwest::StatusCode;
 
 pub(super) const MAX_RETRIES: usize = 2;
-pub(super) const INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 
-pub(super) async fn send<T, F, Fut>(mut operation: F) -> Result<T, RequestFailure>
+pub(super) async fn send<T, F, Fut>(
+    mut operation: F,
+    initial_backoff: Duration,
+) -> Result<T, RequestFailure>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, RequestFailure>>,
@@ -19,7 +21,7 @@ where
                 let multiplier = 1_u32
                     .checked_shl(u32::try_from(attempt).unwrap_or(u32::MAX))
                     .unwrap_or(u32::MAX);
-                tokio::time::sleep(INITIAL_BACKOFF.saturating_mul(multiplier)).await;
+                tokio::time::sleep(initial_backoff.saturating_mul(multiplier)).await;
                 attempt += 1;
             }
             Err(error) => return Err(error),
@@ -74,6 +76,7 @@ impl std::fmt::Display for RequestFailure {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
 
     use super::{RequestFailure, send};
     use reqwest::StatusCode;
@@ -83,10 +86,13 @@ mod tests {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&attempts);
 
-        let result = send(|| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            async { Err::<(), _>(RequestFailure::Http(StatusCode::BAD_GATEWAY, "502".into())) }
-        })
+        let result = send(
+            || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async { Err::<(), _>(RequestFailure::Http(StatusCode::BAD_GATEWAY, "502".into())) }
+            },
+            Duration::ZERO,
+        )
         .await;
 
         assert!(result.is_err());
@@ -98,19 +104,22 @@ mod tests {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&attempts);
 
-        let result = send(|| {
-            let attempt = counter.fetch_add(1, Ordering::SeqCst);
-            async move {
-                if attempt == 0 {
-                    Err(RequestFailure::Http(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "503".into(),
-                    ))
-                } else {
-                    Ok(42)
+        let result = send(
+            || {
+                let attempt = counter.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if attempt == 0 {
+                        Err(RequestFailure::Http(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "503".into(),
+                        ))
+                    } else {
+                        Ok(42)
+                    }
                 }
-            }
-        })
+            },
+            Duration::ZERO,
+        )
         .await;
 
         assert_eq!(result.unwrap(), 42);
@@ -122,10 +131,13 @@ mod tests {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&attempts);
 
-        let result = send(|| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            async { Err::<(), _>(RequestFailure::Http(StatusCode::BAD_REQUEST, "400".into())) }
-        })
+        let result = send(
+            || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                async { Err::<(), _>(RequestFailure::Http(StatusCode::BAD_REQUEST, "400".into())) }
+            },
+            Duration::ZERO,
+        )
         .await;
 
         assert!(result.is_err());

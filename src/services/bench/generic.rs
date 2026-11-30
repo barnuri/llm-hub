@@ -75,19 +75,22 @@ async fn run_task(
         "stream": false,
         "temperature": 0
     });
-    let outcome = match retry::send(|| async {
-        let response = http
-            .post(format!("{}/chat/completions", endpoint.v1_url()))
-            .bearer_auth(endpoint.api_key())
-            .timeout(limits.request_timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| RequestFailure::from_reqwest(&error))?
-            .error_for_status()
-            .map_err(|error| RequestFailure::from_reqwest(&error))?;
-        Ok(response)
-    })
+    let outcome = match retry::send(
+        || async {
+            let response = http
+                .post(format!("{}/chat/completions", endpoint.v1_url()))
+                .bearer_auth(endpoint.api_key())
+                .timeout(limits.request_timeout)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|error| RequestFailure::from_reqwest(&error))?
+                .error_for_status()
+                .map_err(|error| RequestFailure::from_reqwest(&error))?;
+            Ok(response)
+        },
+        limits.retry_backoff,
+    )
     .await
     {
         Ok(response) => score_response(response, task.scorer, &task.expected).await,
@@ -325,9 +328,16 @@ mod tests {
             .mount(&server)
             .await;
 
-        let records = run("local/m", &endpoint(&server.uri()), Limits::default())
-            .await
-            .unwrap();
+        let records = run(
+            "local/m",
+            &endpoint(&server.uri()),
+            Limits {
+                retry_backoff: Duration::ZERO,
+                ..Limits::default()
+            },
+        )
+        .await
+        .unwrap();
 
         assert!(
             records
@@ -407,6 +417,7 @@ mod tests {
             .await;
         let limits = Limits {
             request_timeout: Duration::from_millis(1),
+            retry_backoff: Duration::ZERO,
             ..Limits::default()
         };
 

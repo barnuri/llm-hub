@@ -68,6 +68,7 @@ fn parse(args: &[String]) -> Result<RunOptions, String> {
             request_timeout: timeout,
             harness_timeout: defaults.harness_timeout,
             concurrency: defaults.concurrency,
+            retry_backoff: defaults.retry_backoff,
         }),
         resume,
     })

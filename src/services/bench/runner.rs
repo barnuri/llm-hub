@@ -70,6 +70,7 @@ pub(super) async fn run(options: RunOptions) -> Result<(), String> {
             &endpoint,
             &model,
             options.limits.request_timeout.max(WARMUP_TIMEOUT),
+            options.limits.retry_backoff,
         )
         .await?;
         for suite in &options.suites {
@@ -124,6 +125,7 @@ async fn warm_up(
     endpoint: &HubEndpoint,
     model: &str,
     timeout: std::time::Duration,
+    retry_backoff: std::time::Duration,
 ) -> Result<(), String> {
     let body = serde_json::json!({
         "model": model,
@@ -131,18 +133,21 @@ async fn warm_up(
         "max_tokens": 1,
         "stream": false
     });
-    retry::send(|| async {
-        http.post(format!("{}/v1/chat/completions", endpoint.url()))
-            .bearer_auth(endpoint.api_key())
-            .timeout(timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|error| RequestFailure::from_reqwest(&error))?
-            .error_for_status()
-            .map_err(|error| RequestFailure::from_reqwest(&error))?;
-        Ok(())
-    })
+    retry::send(
+        || async {
+            http.post(format!("{}/v1/chat/completions", endpoint.url()))
+                .bearer_auth(endpoint.api_key())
+                .timeout(timeout)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|error| RequestFailure::from_reqwest(&error))?
+                .error_for_status()
+                .map_err(|error| RequestFailure::from_reqwest(&error))?;
+            Ok(())
+        },
+        retry_backoff,
+    )
     .await
     .map_err(|error| format!("warm-up failed for {model}: {error}"))
 }
