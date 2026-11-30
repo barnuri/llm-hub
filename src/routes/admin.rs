@@ -156,7 +156,7 @@ pub async fn set_local_model_engine(
     if engine == registry_rows::Engine::Mistralrs {
         let model_path = registry_rows::resolve_model_file(row, &local.models_dir, &local.hf_cache)
             .map_err(AppError::BadRequest)?;
-        crate::services::local_serving::check_gate(local, &model, &model_path)
+        crate::services::local_serving::gate_file::check_gate(local, &model, &model_path)
             .map_err(AppError::BadRequest)?;
     }
     registry_rows::set_engine(&local.registry, &model, engine).map_err(AppError::Internal)?;
