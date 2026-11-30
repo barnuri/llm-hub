@@ -31,6 +31,7 @@ pub enum BusinessEndpointNeed {
 }
 
 const BUSINESS_API_HOST: &str = "api.business.githubcopilot.com";
+/// Prefix of the business SKUs: `copilot_for_business_seat` and `copilot_for_business_seat_quota`.
 const BUSINESS_SKU: &str = "copilot_for_business_seat";
 
 impl CopilotUserResponse {
@@ -56,7 +57,7 @@ impl CopilotUserResponse {
         let sku = self
             .access_type_sku
             .as_deref()
-            .is_some_and(|s| s.eq_ignore_ascii_case(BUSINESS_SKU));
+            .is_some_and(|s| s.to_ascii_lowercase().starts_with(BUSINESS_SKU));
         match (plan || sku, host) {
             (false, _) => BusinessEndpointNeed::NotNeeded,
             (true, None) => BusinessEndpointNeed::Business,
@@ -124,6 +125,8 @@ mod tests {
             r#"{"copilot_plan":"business"}"#,
             r#"{"copilot_plan":"Enterprise"}"#,
             r#"{"access_type_sku":"copilot_for_business_seat"}"#,
+            r#"{"access_type_sku":"copilot_for_business_seat_quota"}"#,
+            r#"{"access_type_sku":"Copilot_For_Business_Seat_Quota"}"#,
         ] {
             assert_eq!(
                 parse(body).business_endpoint_need(),
