@@ -1,0 +1,4 @@
+[package]
+name = "csv-total"
+version = "0.1.0"
+edition = "2024"

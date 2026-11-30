@@ -1,0 +1,9 @@
+{
+  "id": "csv-arithmetic",
+  "prompt": "The CSV below contains item,quantity,unit_price. Compute the grand total and return only a JSON object with keys \"total\" and \"currency\". Use decimal arithmetic. The currency is USD.\n\nitem,quantity,unit_price\nnotebook,3,4.25\npen,5,1.40\neraser,2,0.75",
+  "scorer": "json_exact",
+  "expected": {
+    "total": 21.25,
+    "currency": "USD"
+  }
+}
