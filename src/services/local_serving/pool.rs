@@ -437,12 +437,7 @@ impl LocalPool {
 
     /// Reserves memory for a gate run without stopping another model. The caller must keep the
     /// returned guard alive for the full gate run.
-    pub fn gate_slot(
-        &self,
-        profile: &str,
-        id: &str,
-        estimate_gb: f64,
-    ) -> Result<GateSlot, String> {
+    pub fn gate_slot(&self, profile: &str, id: &str, estimate_gb: f64) -> Result<GateSlot, String> {
         let local = self
             .profiles
             .load()
