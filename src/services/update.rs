@@ -334,45 +334,19 @@ impl<C: RepoCommands> Updater<C> {
                 .await;
         }
 
-        let release = match self.fetch_latest().await {
-            Ok(Some(release)) => release,
-            Ok(None) => {
-                tracing::debug!("no mistral.rs release found yet; waiting");
-                return CheckReport::new(
-                    None,
-                    UpdateResultKind::Skipped,
-                    "no eligible release found".into(),
-                );
-            }
-            Err(error) => {
-                tracing::debug!("update check failed: {error}");
-                return CheckReport::new(
-                    None,
-                    UpdateResultKind::Failed,
-                    format!("update check failed: {error}"),
-                );
-            }
+        let Some(release) = (match self.eligible_release().await {
+            Ok(release) => release,
+            Err(report) => return report,
+        }) else {
+            return CheckReport::new(
+                None,
+                UpdateResultKind::Skipped,
+                "no eligible release found".into(),
+            );
         };
         let latest = release_version_tag(&release.tag_name, self.release_stream);
-        if latest == release_version() {
-            return CheckReport::new(
-                Some(latest),
-                UpdateResultKind::UpToDate,
-                format!("running v{VERSION}, the latest version"),
-            );
-        }
-        if self.release_stream == ReleaseStream::Mistralrs
-            && !release
-                .assets
-                .iter()
-                .any(|asset| asset.name == expected_asset_name())
-        {
-            tracing::debug!("no mistral.rs release asset found for this platform; waiting");
-            return CheckReport::new(
-                Some(latest),
-                UpdateResultKind::Skipped,
-                "latest release has no asset for this platform".into(),
-            );
+        if let Some(report) = self.release_status(&release, &latest) {
+            return report;
         }
         let change_info = self.fetch_changes(&release.tag_name).await;
         if !auto_update_enabled {
@@ -381,6 +355,16 @@ impl<C: RepoCommands> Updater<C> {
             );
             return available_report(&latest, change_info);
         }
+        self.finish_release_update(latest, change_info, restart_notify)
+            .await
+    }
+
+    async fn finish_release_update(
+        &self,
+        latest: String,
+        change_info: ChangeInfo,
+        restart_notify: &tokio::sync::Notify,
+    ) -> CheckReport {
         match self.self_update().await {
             Err(error) => {
                 tracing::warn!("auto-update to v{latest} failed: {error}");
@@ -437,6 +421,49 @@ impl<C: RepoCommands> Updater<C> {
                 report
             }
         }
+    }
+
+    async fn eligible_release(&self) -> Result<Option<Release>, CheckReport> {
+        match self.fetch_latest().await {
+            Ok(release) => {
+                if release.is_none() {
+                    tracing::debug!("no mistral.rs release found yet; waiting");
+                }
+                Ok(release)
+            }
+            Err(error) => {
+                tracing::debug!("update check failed: {error}");
+                Err(CheckReport::new(
+                    None,
+                    UpdateResultKind::Failed,
+                    format!("update check failed: {error}"),
+                ))
+            }
+        }
+    }
+
+    fn release_status(&self, release: &Release, latest: &str) -> Option<CheckReport> {
+        if latest == release_version() {
+            return Some(CheckReport::new(
+                Some(latest.to_owned()),
+                UpdateResultKind::UpToDate,
+                format!("running v{VERSION}, the latest version"),
+            ));
+        }
+        if self.release_stream == ReleaseStream::Mistralrs
+            && !release
+                .assets
+                .iter()
+                .any(|asset| asset.name == expected_asset_name())
+        {
+            tracing::debug!("no mistral.rs release asset found for this platform; waiting");
+            return Some(CheckReport::new(
+                Some(latest.to_owned()),
+                UpdateResultKind::Skipped,
+                "latest release has no asset for this platform".into(),
+            ));
+        }
+        None
     }
 
     /// Source installs are stale when upstream has new commits, not when a new

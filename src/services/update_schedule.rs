@@ -232,7 +232,7 @@ impl Civil {
             hour: (seconds_today / SECONDS_PER_HOUR) as u16,
             day,
             month,
-            weekday: ((days + 4) % 7) as u16,
+            weekday: u16::try_from((days + 4).rem_euclid(7)).unwrap_or(0),
         }
     }
 }
