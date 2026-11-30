@@ -444,7 +444,7 @@ async fn request_stage(
     timeout: Duration,
     log_path: &Path,
 ) -> Result<StageSuccess, StageFailure> {
-    let crashed = || stage_child_crashed(child);
+    let mut crashed = || stage_child_crashed(child);
     let crash_failure = || {
         StageFailure::Crashed(classified_load_exit(
             &read_log_tail(log_path),
