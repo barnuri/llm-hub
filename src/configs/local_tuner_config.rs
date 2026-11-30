@@ -205,6 +205,20 @@ mod tests {
     fn tuner_auto_approve_defaults_to_the_safe_rule_list() {
         let config = parse(&[], None, None).unwrap();
         assert_eq!(config.auto_approve, ["cache_reuse_unsupported"]);
+        for rule in [
+            "gate_verdict",
+            "gate_bad_flag",
+            "gate_rerun",
+            "engine_switch",
+        ] {
+            assert!(!config.auto_approve.iter().any(|allowed| allowed == rule));
+        }
+    }
+
+    #[test]
+    fn tuner_auto_approve_accepts_gate_rerun() {
+        let config = parse(&[("TUNER_AUTO_APPROVE", "gate_rerun")], None, None).unwrap();
+        assert_eq!(config.auto_approve, ["gate_rerun"]);
     }
 
     #[test]

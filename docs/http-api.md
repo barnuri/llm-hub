@@ -28,6 +28,8 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | DELETE | `/api/profiles/{name}` | Delete a profile from `.env`. | key |
 | POST | `/api/profiles/{name}/test` | Test a profile's upstream. | key |
 | POST | `/api/fallbacks` | Set the default fallback chain. See [Fallbacks](fallbacks-and-transforms.md#fallbacks). | key |
+| POST | `/api/local/models/{profile}/{model}/gate` | Run one local model gate in the background. Body: optional `engine` (`llama` or `mistralrs`; defaults to the registry engine). Returns 202, or 409 while that model is running or gated. | key |
+| GET | `/api/local/gate` | Latest gate records from the tuner map, keyed by `profile/model/engine`. | key |
 | GET | `/api/claude-code/settings` | `claude --settings` JSON with a picker entry for every hub model. | key |
 | GET | `/api/copilot/usage` | Copilot quota. See [Usage API](github-copilot.md#usage-api). | key |
 | GET | `/api/copilot/usage/history` | Stored quota readings and the daily burn. Query: `range` (`7d` default, `30d`). Needs the sqlite store. See [Usage API](github-copilot.md#usage-api). | key |

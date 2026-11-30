@@ -380,10 +380,19 @@ async fn no_room_when_every_candidate_serves_a_request_answers_503() {
         })
         .collect();
     let both_started = eventually(Duration::from_secs(10), || {
-        fx.spawn_count("slow-a") == 1 && fx.spawn_count("slow-b") == 1
+        fx.spawn_count("slow-a") == 1
+            && fx.spawn_count("slow-b") == 1
+            && std::fs::read_to_string(fx.dir.path().join("bodies.txt"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+                >= 2
     })
     .await;
     assert!(both_started, "{:?}", fx.spawns());
+    let bodies = std::fs::read_to_string(fx.dir.path().join("bodies.txt")).unwrap_or_default();
+    assert_eq!(bodies.lines().count(), 2);
+    tokio::time::sleep(Duration::from_millis(50)).await;
 
     let status = fx.chat("c").await;
 

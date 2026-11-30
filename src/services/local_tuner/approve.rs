@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use crate::dependencies::state::AppState;
 use crate::schemas::notification::{FlagDiff, Notification, NotificationKind, NotificationStatus};
+use crate::services::local_serving::registry_rows::Engine;
 use crate::services::local_tuner::{command, registry};
 use crate::services::store::now_ms;
 
@@ -56,6 +57,10 @@ impl std::error::Error for ApproveError {}
 ///
 /// # Errors
 /// An [`ApproveError`] when the notification cannot be approved; its status then stays unchanged.
+#[allow(
+    clippy::too_many_lines,
+    reason = "approval owns the complete state transition"
+)]
 pub async fn approve(state: &AppState, id: &str) -> Result<Notification, ApproveError> {
     let notifier = state.notifier();
     let notification = notifier.get(id).ok_or(ApproveError::NotFound)?;
@@ -75,9 +80,18 @@ pub async fn approve(state: &AppState, id: &str) -> Result<Notification, Approve
         .ok_or(ApproveError::UnknownProfile)?
         .tuner
         .clone();
-    let path = tuner.registry.ok_or(ApproveError::NoRegistry)?;
-    let diff = notification.diff.clone().ok_or(ApproveError::NoDiff)?;
     let model = notification.model.clone().ok_or(ApproveError::NoModel)?;
+    let gate_rerun = notification.rule.as_deref() == Some("gate_rerun");
+    let path = if gate_rerun {
+        None
+    } else {
+        Some(tuner.registry.clone().ok_or(ApproveError::NoRegistry)?)
+    };
+    let diff = if gate_rerun {
+        None
+    } else {
+        Some(notification.diff.clone().ok_or(ApproveError::NoDiff)?)
+    };
     let guard = state
         .local_tuner()
         .apply_lock(&profile)
@@ -99,15 +113,25 @@ pub async fn approve(state: &AppState, id: &str) -> Result<Notification, Approve
         let profile_name = profile.clone();
         async move {
             let _guard = guard;
-            let (status, result) = apply(
-                path,
-                model.clone(),
-                diff,
-                tuner.apply_command,
-                tuner.apply_timeout,
-            )
-            .await;
+            let (status, result) = if gate_rerun {
+                run_gate(&state, &profile_name, &model).await
+            } else if let (Some(path), Some(diff)) = (path, diff) {
+                apply(
+                    path,
+                    model.clone(),
+                    diff,
+                    tuner.apply_command,
+                    tuner.apply_timeout,
+                )
+                .await
+            } else {
+                (
+                    NotificationStatus::Failed,
+                    "proposal is missing its registry change".to_owned(),
+                )
+            };
             if status == NotificationStatus::Applied
+                && !gate_rerun
                 && state
                     .config()
                     .profile(&profile_name)
@@ -176,6 +200,36 @@ async fn apply(
             }
         },
     }
+}
+
+async fn run_gate(state: &AppState, profile: &str, model: &str) -> (NotificationStatus, String) {
+    let Some(config) = state
+        .config()
+        .profile(profile)
+        .and_then(|profile| profile.local.clone())
+    else {
+        return (
+            NotificationStatus::Failed,
+            "profile is not a native local profile".to_owned(),
+        );
+    };
+    let rows = state.local_pool().rows(profile).unwrap_or_default();
+    let engine = rows
+        .iter()
+        .find(|row| row.id == model)
+        .map_or(Engine::Llama, |row| row.engine);
+    let record = crate::services::local_tuner::gate::run::run(
+        state.local_pool(),
+        profile,
+        model,
+        engine,
+        &config,
+    )
+    .await;
+    (
+        NotificationStatus::Applied,
+        format!("gate {model} on {}: {}", engine.as_str(), record.verdict),
+    )
 }
 
 /// Dismisses the pending notification `id`.
@@ -445,6 +499,23 @@ mod tests {
         assert_eq!(
             approve(&state, "p1").await.unwrap().status,
             NotificationStatus::Applied
+        );
+    }
+
+    #[tokio::test]
+    async fn gate_rerun_approval_accepts_no_diff() {
+        let state = state(&[]);
+        let mut proposal = notification(NotificationKind::Proposal);
+        proposal.rule = Some("gate_rerun".into());
+        proposal.diff = None;
+        notify(&state, proposal);
+
+        let done = approve(&state, "p1").await.unwrap();
+
+        assert_eq!(done.status, NotificationStatus::Failed);
+        assert_eq!(
+            done.result.as_deref(),
+            Some("profile is not a native local profile")
         );
     }
 

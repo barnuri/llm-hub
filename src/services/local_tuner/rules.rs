@@ -12,6 +12,7 @@ use super::prefill::PrefillFit;
 use crate::schemas::notification::{
     FlagDiff, Notification, NotificationKind, NotificationSeverity, NotificationStatus,
 };
+use crate::services::local_serving::gate_file::GateRecord;
 
 /// The `source` of every notification these rules raise.
 pub const SOURCE: &str = "local_tuner";
@@ -23,9 +24,13 @@ const RULE_TOOL_SCHEMA_HEAVY: &str = "tool_schema_heavy";
 const RULE_HARNESS_ADVICE: &str = "harness_advice";
 const RULE_DOES_NOT_FIT: &str = "does_not_fit";
 const RULE_STREAM_STALL: &str = "stream_stall";
+const RULE_GATE_VERDICT: &str = "gate_verdict";
+const RULE_GATE_BAD_FLAG: &str = "gate_bad_flag";
+const RULE_GATE_RERUN: &str = "gate_rerun";
+const RULE_ENGINE_SWITCH: &str = "engine_switch";
 
 /// Every rule id accepted by tuner auto-approval configuration.
-pub const RULE_IDS: [&str; 7] = [
+pub const RULE_IDS: [&str; 11] = [
     RULE_KV_CACHE_Q8,
     RULE_CACHE_REUSE,
     RULE_CTX_TOO_LARGE,
@@ -33,6 +38,10 @@ pub const RULE_IDS: [&str; 7] = [
     RULE_HARNESS_ADVICE,
     RULE_DOES_NOT_FIT,
     RULE_STREAM_STALL,
+    RULE_GATE_VERDICT,
+    RULE_GATE_BAD_FLAG,
+    RULE_GATE_RERUN,
+    RULE_ENGINE_SWITCH,
 ];
 
 const CACHE_TYPE_K: [&str; 2] = ["--cache-type-k", "-ctk"];
@@ -85,6 +94,12 @@ pub struct RuleInput {
     pub faster_models: Vec<(String, PrefillFit)>,
     /// The native process reported a stalled response stream.
     pub stream_stalled: bool,
+    /// Latest gate record for each engine.
+    pub gate_records: HashMap<String, GateRecord>,
+    /// Current fingerprint for each engine; `None` when it cannot be computed yet.
+    pub gate_fingerprints: HashMap<String, String>,
+    /// Engine configured in registry column 9.
+    pub configured_engine: String,
 }
 
 /// Runs every rule and returns pending notifications with ids `tuner:<rule>:<profile>/<model>`.
@@ -97,6 +112,10 @@ pub fn evaluate(input: &RuleInput, now_ms: u64) -> Vec<Notification> {
         ctx_too_large(input),
         tool_schema_heavy(input),
         stream_stall(input),
+        gate_bad_flag(input),
+        gate_rerun(input),
+        gate_verdict(input),
+        engine_switch(input),
     ]
     .into_iter()
     .flatten()
@@ -115,6 +134,163 @@ pub fn evaluate(input: &RuleInput, now_ms: u64) -> Vec<Notification> {
         notification.updated_ms = now_ms;
     }
     out
+}
+
+fn gate_verdict(input: &RuleInput) -> Option<Notification> {
+    let engine = &input.configured_engine;
+    let record = input.gate_records.get(engine)?;
+    if record.outcome.as_deref() != Some("final")
+        || !matches!(
+            record.verdict.as_str(),
+            "no_fit" | "too_slow" | "unsupported" | "missing"
+        )
+    {
+        return None;
+    }
+    if record
+        .fingerprint
+        .as_ref()
+        .is_none_or(|value| input.gate_fingerprints.get(engine) != Some(value))
+    {
+        return None;
+    }
+    let body = format!(
+        "Gate verdict {} for {} on engine {}. Drop this engine for this model.",
+        record.verdict, input.model, engine
+    );
+    Some(advisory(
+        input,
+        RULE_GATE_VERDICT,
+        None,
+        NotificationSeverity::Warning,
+        "Gate rejected the configured engine",
+        body,
+    ))
+}
+
+fn gate_bad_flag(input: &RuleInput) -> Option<Notification> {
+    let engine = &input.configured_engine;
+    let record = input.gate_records.get(engine)?;
+    if record.verdict != "bad_config" || record.reason.as_deref() != Some("bad_flags") {
+        return None;
+    }
+    let flag = record.fix_hint.as_deref().and_then(parse_bad_flag)?;
+    if !input.flags.contains_key(flag) {
+        return None;
+    }
+    Some(proposal(
+        input,
+        RULE_GATE_BAD_FLAG,
+        "Remove rejected engine flag",
+        format!(
+            "The gate rejected flag {flag} for {} on engine {engine}.",
+            input.model
+        ),
+        FlagDiff {
+            remove: vec![flag.to_owned()],
+            ..FlagDiff::default()
+        },
+    ))
+}
+
+fn parse_bad_flag(hint: &str) -> Option<&str> {
+    hint.split_whitespace()
+        .skip_while(|word| *word != "remove")
+        .nth(1)
+}
+
+fn gate_rerun(input: &RuleInput) -> Option<Notification> {
+    let configured = input.configured_engine.as_str();
+    let changed_bad_config = input.gate_records.iter().any(|(engine, record)| {
+        record.verdict == "bad_config"
+            && record.fingerprint.as_ref().is_some_and(|old| {
+                input
+                    .gate_fingerprints
+                    .get(engine)
+                    .is_some_and(|now| old != now)
+            })
+    });
+    let mistralrs_unpassed = configured == "mistralrs"
+        && input
+            .gate_records
+            .get("mistralrs")
+            .is_none_or(|record| record.verdict != "pass");
+    if !changed_bad_config && !mistralrs_unpassed {
+        return None;
+    }
+    Some(proposal_without_diff(
+        input,
+        RULE_GATE_RERUN,
+        "Rerun the local model gate",
+        format!(
+            "The gate should rerun for {} before this configuration is trusted.",
+            input.model
+        ),
+    ))
+}
+
+fn engine_switch(input: &RuleInput) -> Option<Notification> {
+    let current = input
+        .gate_records
+        .iter()
+        .filter(|(engine, record)| {
+            record.fingerprint.as_ref().is_some_and(|fingerprint| {
+                input.gate_fingerprints.get(*engine) == Some(fingerprint)
+            })
+        })
+        .map(|(engine, record)| (engine.clone(), record.clone()))
+        .collect();
+    let recommendation = recommendation(&current)?;
+    if recommendation == input.configured_engine {
+        return None;
+    }
+    Some(advisory(
+        input,
+        RULE_ENGINE_SWITCH,
+        None,
+        NotificationSeverity::Info,
+        "Gate recommends another engine",
+        format!(
+            "Both engines pass for {}, and {recommendation} is recommended. Use PUT /api/local/models/{}/{}/engine to switch from {}.",
+            input.model, input.profile, input.model, input.configured_engine
+        ),
+    ))
+}
+
+fn recommendation(records: &HashMap<String, GateRecord>) -> Option<String> {
+    let passes: Vec<_> = records
+        .iter()
+        .filter(|(_, record)| record.verdict == "pass")
+        .collect();
+    if passes.len() != 2 {
+        return None;
+    }
+    let metric = |record: &GateRecord, name: &str| {
+        record
+            .metrics
+            .as_ref()
+            .and_then(|metrics| metrics.get(name))
+            .and_then(serde_json::Value::as_f64)
+    };
+    let llama = records.get("llama")?;
+    let mistralrs = records.get("mistralrs")?;
+    let llama_ttft = metric(llama, "ttft_20k_s")?;
+    let mistral_ttft = metric(mistralrs, "ttft_20k_s")?;
+    if mistral_ttft * 1.1 < llama_ttft {
+        return Some("mistralrs".to_owned());
+    }
+    if llama_ttft * 1.1 < mistral_ttft {
+        return Some("llama".to_owned());
+    }
+    let llama_tps = metric(llama, "decode_tps_1k")?;
+    let mistral_tps = metric(mistralrs, "decode_tps_1k")?;
+    if mistral_tps > llama_tps * 1.1 {
+        return Some("mistralrs".to_owned());
+    }
+    if llama_tps > mistral_tps * 1.1 {
+        return Some("llama".to_owned());
+    }
+    Some("mistralrs".to_owned())
 }
 
 fn stream_stall(input: &RuleInput) -> Option<Notification> {
@@ -381,6 +557,12 @@ fn notification_id(input: &RuleInput, rule: &str, client: Option<&str>) -> Strin
     }
 }
 
+fn proposal_without_diff(input: &RuleInput, rule: &str, title: &str, body: String) -> Notification {
+    let mut notification = base(input, rule, None, NotificationKind::Proposal, title, body);
+    notification.severity = NotificationSeverity::Warning;
+    notification
+}
+
 fn proposal(
     input: &RuleInput,
     rule: &str,
@@ -528,6 +710,96 @@ mod tests {
     #[test]
     fn tuned_model_raises_nothing() {
         assert!(evaluate(&quiet(), NOW).is_empty());
+    }
+
+    fn gate_record(verdict: &str, engine: &str, fingerprint: &str) -> GateRecord {
+        GateRecord {
+            model: "big-model".into(),
+            verdict: verdict.into(),
+            path: None,
+            size: None,
+            mtime: None,
+            engine: Some(engine.into()),
+            outcome: Some("final".into()),
+            stage: Some("g3".into()),
+            reason: None,
+            fix_hint: None,
+            fingerprint: Some(fingerprint.into()),
+            gate_version: Some(1),
+            implementation: Some("llm-hub".into()),
+            metrics: None,
+            started_ms: Some(1),
+        }
+    }
+
+    #[test]
+    fn gate_verdict_only_reacts_to_the_current_fingerprint() {
+        let mut input = quiet();
+        input.configured_engine = "llama".into();
+        input
+            .gate_records
+            .insert("llama".into(), gate_record("no_fit", "llama", "old"));
+        input.gate_fingerprints.insert("llama".into(), "new".into());
+        assert!(by_rule(&evaluate(&input, NOW), RULE_GATE_VERDICT).is_empty());
+        input.gate_fingerprints.insert("llama".into(), "old".into());
+        assert_eq!(by_rule(&evaluate(&input, NOW), RULE_GATE_VERDICT).len(), 1);
+    }
+
+    #[test]
+    fn gate_bad_flag_removes_the_captured_flag() {
+        let mut input = quiet();
+        input.configured_engine = "llama".into();
+        let mut record = gate_record("bad_config", "llama", "same");
+        record.reason = Some("bad_flags".into());
+        record.fix_hint = Some("remove --bad from extra flags".into());
+        input.gate_records.insert("llama".into(), record);
+        input.flags.insert("--bad".into(), None);
+        let found = evaluate(&input, NOW);
+        let rule = only(&found, RULE_GATE_BAD_FLAG);
+        assert_eq!(rule.diff.as_ref().unwrap().remove, ["--bad"]);
+    }
+
+    #[test]
+    fn gate_rerun_has_no_diff_and_handles_changed_bad_config() {
+        let mut input = quiet();
+        input.configured_engine = "llama".into();
+        input
+            .gate_records
+            .insert("llama".into(), gate_record("bad_config", "llama", "old"));
+        input.gate_fingerprints.insert("llama".into(), "new".into());
+        let found = evaluate(&input, NOW);
+        let rule = only(&found, RULE_GATE_RERUN);
+        assert_eq!(rule.kind, NotificationKind::Proposal);
+        assert!(rule.diff.is_none());
+    }
+
+    #[test]
+    fn gate_rerun_requires_a_mistralrs_pass() {
+        let mut input = quiet();
+        input.configured_engine = "mistralrs".into();
+        assert_eq!(by_rule(&evaluate(&input, NOW), RULE_GATE_RERUN).len(), 1);
+        input
+            .gate_records
+            .insert("mistralrs".into(), gate_record("pass", "mistralrs", "same"));
+        assert!(by_rule(&evaluate(&input, NOW), RULE_GATE_RERUN).is_empty());
+    }
+
+    #[test]
+    fn engine_switch_uses_gate_metrics_and_mistralrs_tie_break() {
+        let mut input = quiet();
+        input.configured_engine = "llama".into();
+        let mut llama = gate_record("pass", "llama", "a");
+        llama.metrics = Some(serde_json::json!({"ttft_20k_s": 10.0, "decode_tps_1k": 5.0}));
+        let mut mistralrs = gate_record("pass", "mistralrs", "b");
+        mistralrs.metrics = Some(serde_json::json!({"ttft_20k_s": 10.0, "decode_tps_1k": 5.0}));
+        input.gate_records.insert("llama".into(), llama);
+        input.gate_records.insert("mistralrs".into(), mistralrs);
+        input.gate_fingerprints.insert("llama".into(), "a".into());
+        input
+            .gate_fingerprints
+            .insert("mistralrs".into(), "b".into());
+        let found = evaluate(&input, NOW);
+        assert!(only(&found, RULE_ENGINE_SWITCH).body.contains("mistralrs"));
     }
 
     #[test]

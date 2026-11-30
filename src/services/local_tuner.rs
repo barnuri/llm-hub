@@ -3,6 +3,7 @@
 
 pub mod approve;
 pub mod command;
+pub mod gate;
 pub mod llama_swap;
 pub mod native;
 pub mod prefill;
@@ -18,6 +19,7 @@ use arc_swap::ArcSwap;
 use dashmap::DashMap;
 
 use self::prefill::PrefillFit;
+use crate::services::local_serving::gate_file::GateRecord;
 use crate::services::store::now_ms;
 
 /// How long a served prompt counts as still cached in the model's single slot.
@@ -37,6 +39,8 @@ struct WarmPrefix {
 pub struct LocalTuner {
     /// Qualified model (`<profile>/<model>`) -> its fitted prefill curve, swapped whole by the probe.
     fits: ArcSwap<HashMap<String, PrefillFit>>,
+    /// Profile/model/engine -> the latest gate record read by the probe.
+    gate_records: ArcSwap<HashMap<String, GateRecord>>,
     /// Profile -> the lock an approval holds while it edits that profile's registry.
     apply_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Qualified model -> the prompt it last served, so a follow-up turn counts only its new suffix.
@@ -47,6 +51,7 @@ impl fmt::Debug for LocalTuner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalTuner")
             .field("fits", &self.fits.load().len())
+            .field("gate_records", &self.gate_records.load().len())
             .field("warm", &self.warm.len())
             .finish_non_exhaustive()
     }
@@ -56,6 +61,17 @@ impl LocalTuner {
     /// Replaces every fit with `fits`, keyed by qualified model.
     pub fn set_fits(&self, fits: HashMap<String, PrefillFit>) {
         self.fits.store(Arc::new(fits));
+    }
+
+    /// Replaces the latest gate records, keyed by `profile/model/engine`.
+    pub fn set_gate_records(&self, records: HashMap<String, GateRecord>) {
+        self.gate_records.store(Arc::new(records));
+    }
+
+    /// Returns the current gate records, keyed by `profile/model/engine`.
+    #[must_use]
+    pub fn gate_records(&self) -> Arc<HashMap<String, GateRecord>> {
+        self.gate_records.load_full()
     }
 
     /// The expected uncached prefill time for `qualified` and `prompt_tokens`, when the fit is confident.

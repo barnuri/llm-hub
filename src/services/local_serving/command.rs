@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::check_gate;
+use super::gate_file::check_gate;
 use super::mistralrs_flags::{self, MistralrsOptions};
 use super::registry_rows::{Engine, RegistryRow};
 use super::worker::MISTRALRS_NOT_BUILT;
