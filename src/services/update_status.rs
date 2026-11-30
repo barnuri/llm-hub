@@ -104,14 +104,20 @@ impl UpdateStatus {
 
     /// Returns a snapshot of the persisted status fields.
     pub fn snapshot(&self) -> UpdateStatusSnapshot {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Records a completed check and persists it on a best-effort basis.
     pub fn record(&self, latest_version: Option<String>, kind: UpdateResultKind, message: String) {
         let at_ms = now_ms();
         let saved = {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.latest_version = latest_version;
             state.last_check_ms = Some(at_ms);
             state.last_result = Some(UpdateResult {
