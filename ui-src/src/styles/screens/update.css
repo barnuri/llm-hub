@@ -1,0 +1,91 @@
+.update-screen {
+  display: grid;
+  gap: 24px;
+}
+
+.update-skeleton {
+  min-height: 360px;
+}
+
+.update-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 32px;
+  margin: 0;
+}
+
+.update-grid div {
+  display: grid;
+  gap: 4px;
+}
+
+.update-grid dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.update-grid dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+.update-result {
+  margin-top: 24px;
+}
+
+.update-result.failed {
+  color: var(--danger);
+}
+
+.update-screen .disclosure {
+  margin-top: 24px;
+}
+
+.update-changes {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.update-changes li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.update-changes li > span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.update-actions {
+  margin-top: 24px;
+}
+
+.update-schedule-field {
+  max-width: 560px;
+  margin-top: 24px;
+}
+
+.update-custom-schedule {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.update-custom-schedule label {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 720px) {
+  .update-grid,
+  .update-changes li {
+    grid-template-columns: 1fr;
+  }
+}

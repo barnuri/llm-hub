@@ -128,6 +128,14 @@ pub fn set_auto_update(path: &Path, enabled: bool) -> Result<(), String> {
     write_atomic(path, &lines)
 }
 
+/// Persists `LLM_HUB_UPDATE_SCHEDULE` after validating it.
+pub fn set_update_schedule(path: &Path, schedule: &str) -> Result<(), String> {
+    crate::services::update_schedule::UpdateSchedule::parse(schedule)?;
+    let mut lines = read_lines(path)?;
+    set_var(&mut lines, "UPDATE_SCHEDULE", schedule.trim());
+    write_atomic(path, &lines)
+}
+
 /// Persists `LLM_HUB_KEEP_WARM` and `LLM_HUB_KEEP_WARM_IDLE_CAP_MINUTES`.
 pub fn set_keep_warm(path: &Path, enabled: bool, idle_cap_minutes: u64) -> Result<(), String> {
     let mut lines = read_lines(path)?;
@@ -308,6 +316,31 @@ mod tests {
 
         let content = std::fs::read_to_string(&path).unwrap();
         assert_eq!(content, "# keep\nLLM_HUB_AUTO_UPDATE=false\n");
+    }
+
+    #[test]
+    fn set_update_schedule_writes_the_value_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        std::fs::write(&path, "# keep\nLLM_HUB_UPDATE_SCHEDULE=24h\n").unwrap();
+
+        set_update_schedule(&path, "0 3 * * 1-5").unwrap();
+
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# keep\nLLM_HUB_UPDATE_SCHEDULE=0 3 * * 1-5\n"
+        );
+    }
+
+    #[test]
+    fn set_update_schedule_rejects_invalid_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+
+        let error = set_update_schedule(&path, "2h").unwrap_err();
+
+        assert!(error.contains("valid 5-field cron"));
+        assert!(!path.exists());
     }
 
     #[test]

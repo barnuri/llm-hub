@@ -94,13 +94,22 @@ docker run --rm -p 8410:8410 --env-file .env -e LLM_HUB_BIND=0.0.0.0 llm-hub
 
 ## Updates
 
-Auto-update is on by default. The hub checks GitHub releases on startup and once a day, downloads
-the binary for your OS and architecture, and swaps it in one step. Set
-`LLM_HUB_AUTO_UPDATE=false` to only log a notice when a newer version exists.
+Auto-update is on by default. The hub checks GitHub releases on startup and on the schedule set by
+`LLM_HUB_UPDATE_SCHEDULE` (default `24h`). Accepted presets are `1h`, `6h`, `12h`, and `24h`.
+Custom five-field cron expressions run in UTC. Set `LLM_HUB_AUTO_UPDATE=false` to keep scheduled
+checks report-only; the UI **Check for updates** button also never installs.
+
+An available release caches up to 100 comparison commits. If GitHub cannot provide the comparison,
+the check still succeeds and links to the full diff on GitHub with an empty change list.
 
 ```sh
 llm-hub update   # update once
 ```
+
+Installed services use a zero-downtime handover after the replacement binary is ready. Unmanaged
+installs use a binary swap and require a restart. The update status records which path was used.
+The protected `POST /api/update/install` endpoint installs an available release on demand and
+returns 403 when config writes are disabled.
 
 ### Release streams
 

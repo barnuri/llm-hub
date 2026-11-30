@@ -24,6 +24,7 @@ import { NotificationsScreen } from "./screens/NotificationsScreen";
 import { SessionsScreen } from "./screens/SessionsScreen";
 import { AutoScreen } from "./screens/AutoScreen";
 import { SmartAutoScreen } from "./screens/SmartAutoScreen";
+import { UpdateScreen } from "./screens/UpdateScreen";
 import { type OverviewPeriod, UsageScreen } from "./screens/UsageScreen";
 
 interface Page {
@@ -40,6 +41,7 @@ const SETTINGS_PAGES: readonly Page[] = [
   { id: "keys", label: "API keys" },
   { id: "setup", label: "Setup" },
   { id: "extensions", label: "Extensions" },
+  { id: "update", label: "Update" },
 ];
 
 const INSIGHTS_PAGES: readonly Page[] = [
@@ -366,6 +368,7 @@ export function App() {
             ) : null}
             {tab === "keys" ? <KeysScreen onToast={toast} authEnabled={meta?.auth_enabled} /> : null}
             {tab === "extensions" ? <ExtensionsScreen onToast={toast} /> : null}
+            {tab === "update" ? <UpdateScreen onToast={toast} /> : null}
             {tab === "setup" ? (
               <SetupScreen models={models} authEnabled={meta?.auth_enabled ?? false} onCopy={copy} />
             ) : null}

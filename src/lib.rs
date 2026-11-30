@@ -735,6 +735,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(routes::update::check))
         .routes(routes!(routes::update::install))
         .routes(routes!(routes::update::set_auto))
+        .routes(routes!(routes::update::set_schedule))
         .routes(routes!(routes::extensions::list))
         .routes(routes!(routes::extensions::set_extension))
         .routes(routes!(routes::extensions::set_rule))

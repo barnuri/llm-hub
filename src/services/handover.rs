@@ -53,10 +53,19 @@ enum Outcome {
 /// Fails when the new process does not start or does not pass `/healthz`. The old process keeps
 /// serving in that case.
 pub async fn handover() -> Result<(), String> {
+    handover_with_install(crate::services::service_manager::install).await
+}
+
+/// Hands over only when a healthy service already exists. Update installs must never register a
+/// service when the installed supervisor disappears between selection and handover.
+pub async fn handover_if_running() -> Result<(), String> {
+    handover_with_install(|| Err("service disappeared before update handover".into())).await
+}
+
+async fn handover_with_install(install: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let resolved = crate::utils::exe::current_exe_resolved().map_err(|e| e.to_string())?;
     let exe = crate::utils::exe::stable_service_exe(&resolved);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let install = crate::services::service_manager::install;
     let outcome = handover_to(&service_target(), &exe, &cwd, install, service_pid).await?;
     println!("{}", report(&outcome));
     Ok(())

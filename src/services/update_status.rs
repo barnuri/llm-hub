@@ -38,6 +38,33 @@ pub struct UpdateStatusSnapshot {
     pub last_check_ms: Option<u64>,
     /// Result of the most recent check or install.
     pub last_result: Option<UpdateResult>,
+    /// Commits between the current and latest release tags.
+    #[serde(default)]
+    pub changes: Vec<UpdateChange>,
+    /// Number of commits omitted after the display cap.
+    #[serde(default)]
+    pub changes_truncated: usize,
+    /// Browser URL for the full release comparison.
+    #[serde(default)]
+    pub compare_url: String,
+    /// Path used by the most recent applied update.
+    #[serde(default)]
+    pub last_install_path: Option<InstallPath>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InstallPath {
+    Handover,
+    Swap,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateChange {
+    pub subject: String,
+    pub sha: String,
+    pub author: Option<String>,
+    pub url: String,
 }
 
 /// Shared status for scheduled and on-demand update checks.
@@ -111,7 +138,20 @@ impl UpdateStatus {
     }
 
     /// Records a completed check and persists it on a best-effort basis.
-    pub fn record(&self, latest_version: Option<String>, kind: UpdateResultKind, message: String) {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Each argument is one persisted update-status field"
+    )]
+    pub fn record(
+        &self,
+        latest_version: Option<String>,
+        kind: UpdateResultKind,
+        message: String,
+        changes: Vec<UpdateChange>,
+        changes_truncated: usize,
+        compare_url: String,
+        last_install_path: Option<InstallPath>,
+    ) {
         let at_ms = now_ms();
         let saved = {
             let mut state = self
@@ -125,6 +165,12 @@ impl UpdateStatus {
                 message,
                 at_ms,
             });
+            state.changes = changes;
+            state.changes_truncated = changes_truncated;
+            state.compare_url = compare_url;
+            if last_install_path.is_some() {
+                state.last_install_path = last_install_path;
+            }
             state.clone()
         };
         self.persist(&saved);
@@ -157,6 +203,10 @@ mod tests {
             Some("9.0.0".into()),
             UpdateResultKind::Available,
             "new release available".into(),
+            Vec::new(),
+            0,
+            String::new(),
+            None,
         );
 
         let snapshot = status.snapshot();
@@ -177,6 +227,15 @@ mod tests {
             Some("9.0.0".into()),
             UpdateResultKind::Applied,
             "updated".into(),
+            vec![UpdateChange {
+                subject: "Add scheduled checks".into(),
+                sha: "1234567".into(),
+                author: Some("octocat".into()),
+                url: "https://example.test/commit/1234567".into(),
+            }],
+            2,
+            "https://example.test/compare/v8...v9".into(),
+            Some(InstallPath::Swap),
         );
         drop(status);
         drop(store);
@@ -188,6 +247,11 @@ mod tests {
             loaded.last_result.as_ref().map(|r| r.kind),
             Some(UpdateResultKind::Applied)
         );
+        assert_eq!(loaded.changes.len(), 1);
+        assert_eq!(loaded.changes[0].subject, "Add scheduled checks");
+        assert_eq!(loaded.changes_truncated, 2);
+        assert_eq!(loaded.compare_url, "https://example.test/compare/v8...v9");
+        assert_eq!(loaded.last_install_path, Some(InstallPath::Swap));
     }
 
     #[test]
