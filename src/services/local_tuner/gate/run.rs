@@ -444,6 +444,27 @@ async fn request_stage(
     timeout: Duration,
     log_path: &Path,
 ) -> Result<StageSuccess, StageFailure> {
+    request_stage_with_crash_check(
+        client,
+        base_url,
+        prompt_tokens,
+        max_tokens,
+        timeout,
+        log_path,
+        || child.try_wait().is_ok_and(|status| status.is_some()),
+    )
+    .await
+}
+
+async fn request_stage_with_crash_check(
+    client: &reqwest::Client,
+    base_url: &str,
+    prompt_tokens: usize,
+    max_tokens: usize,
+    timeout: Duration,
+    log_path: &Path,
+    mut crashed: impl FnMut() -> bool,
+) -> Result<StageSuccess, StageFailure> {
     let prompt = format!(
         "gate {} size {prompt_tokens}. {}",
         nonce(),
@@ -467,7 +488,7 @@ async fn request_stage(
     .await
     .map_err(|_| StageFailure::Timeout)?
     .map_err(|err| {
-        if child.try_wait().is_ok_and(|status| status.is_some()) {
+        if crashed() {
             StageFailure::Crashed(classified_load_exit(
                 &read_log_tail(log_path),
                 "during a request",
@@ -497,7 +518,7 @@ async fn request_stage(
             return Err(StageFailure::Timeout);
         };
         let chunk = chunk.map_err(|err| {
-            if child.try_wait().is_ok_and(|status| status.is_some()) {
+            if crashed() {
                 StageFailure::Crashed(classified_load_exit(
                     &read_log_tail(log_path),
                     "during a request",
@@ -507,7 +528,7 @@ async fn request_stage(
             }
         })?;
         let Some(chunk) = chunk else {
-            if child.try_wait().is_ok_and(|status| status.is_some()) {
+            if crashed() {
                 return Err(StageFailure::Crashed(classified_load_exit(
                     &read_log_tail(log_path),
                     "during a request",
@@ -1027,19 +1048,6 @@ mod tests {
         child
     }
 
-    fn live_child() -> Child {
-        #[cfg(unix)]
-        return tokio::process::Command::new("sh")
-            .args(["-c", "sleep 30"])
-            .spawn()
-            .unwrap();
-        #[cfg(windows)]
-        return tokio::process::Command::new("cmd")
-            .args(["/C", "ping -n 31 127.0.0.1 > nul"])
-            .spawn()
-            .unwrap();
-    }
-
     fn row() -> RegistryRow {
         RegistryRow {
             id: "m".to_owned(),
@@ -1392,15 +1400,14 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = live_child();
-        let success = request_stage(
-            &mut child,
+        let success = request_stage_with_crash_check(
             &reqwest::Client::new(),
             &server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
+            || false,
         )
         .await
         .unwrap();
@@ -1408,7 +1415,6 @@ mod tests {
         assert_eq!(success.reasoning, "think");
         assert_eq!(success.finish_reason.as_deref(), Some("stop"));
         assert_eq!(success.output_bytes, 11);
-        child.kill().await.unwrap();
 
         let rejected_server = MockServer::start().await;
         Mock::given(method("POST"))
@@ -1416,18 +1422,16 @@ mod tests {
             .respond_with(ResponseTemplate::new(400))
             .mount(&rejected_server)
             .await;
-        let mut child = live_child();
-        let rejected = request_stage(
-            &mut child,
+        let rejected = request_stage_with_crash_check(
             &reqwest::Client::new(),
             &rejected_server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
+            || false,
         )
         .await;
-        child.kill().await.unwrap();
         assert!(matches!(
             rejected,
             Err(StageFailure::Rejected(StatusCode::BAD_REQUEST))
@@ -1446,18 +1450,16 @@ mod tests {
             )
             .mount(&server)
             .await;
-        let mut child = live_child();
-        let result = request_stage(
-            &mut child,
+        let result = request_stage_with_crash_check(
             &reqwest::Client::new(),
             &server.uri(),
             1,
             8,
             Duration::from_secs(2),
             Path::new("missing.log"),
+            || false,
         )
         .await;
-        child.kill().await.unwrap();
         assert!(matches!(result, Err(StageFailure::Empty)));
     }
 
