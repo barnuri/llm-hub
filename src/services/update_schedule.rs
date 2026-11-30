@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: u64 = 60 * SECONDS_PER_MINUTE;
 const SECONDS_PER_DAY: u64 = 24 * SECONDS_PER_HOUR;
-const DAYS_PER_400_YEARS: u64 = 146_097;
+const DAYS_PER_400_YEARS: i64 = 146_097;
 pub const DEFAULT_SCHEDULE: &str = "24h";
 
 /// Valid update schedule values, including presets and five-field cron expressions.
@@ -225,8 +225,8 @@ impl Civil {
     fn from_unix(seconds: u64) -> Self {
         let days = seconds / SECONDS_PER_DAY;
         let seconds_today = seconds % SECONDS_PER_DAY;
-        let (year, month, day) = civil_date(i64::try_from(days).expect("Unix days fit in i64"));
-        let _ = year;
+        let days = i64::try_from(days).unwrap_or(i64::MAX);
+        let (_, month, day) = civil_date(days);
         Self {
             minute: ((seconds_today % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE) as u16,
             hour: (seconds_today / SECONDS_PER_HOUR) as u16,
@@ -240,7 +240,7 @@ impl Civil {
 fn civil_date(days: i64) -> (i64, u16, u16) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * i64::try_from(DAYS_PER_400_YEARS).expect("cycle days fit in i64");
+    let day_of_era = z - era * DAYS_PER_400_YEARS;
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
@@ -251,8 +251,8 @@ fn civil_date(days: i64) -> (i64, u16, u16) {
     year += i64::from(month <= 2);
     (
         year,
-        u16::try_from(month).expect("civil month fits in u16"),
-        u16::try_from(day).expect("civil day fits in u16"),
+        u16::try_from(month.clamp(1, 12)).unwrap_or(1),
+        u16::try_from(day.clamp(1, 31)).unwrap_or(1),
     )
 }
 

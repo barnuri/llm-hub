@@ -379,20 +379,19 @@ impl<C: RepoCommands> Updater<C> {
             tracing::info!(
                 "new version available: v{latest} (running v{VERSION}) — run `llm-hub update`"
             );
-            return available_report(latest, change_info);
+            return available_report(&latest, change_info);
         }
         match self.self_update().await {
             Err(error) => {
                 tracing::warn!("auto-update to v{latest} failed: {error}");
-                let mut report = CheckReport::new(
-                    Some(latest.clone()),
-                    UpdateResultKind::Failed,
-                    format!("update to v{latest} failed: {error}"),
-                );
-                report.changes = change_info.changes;
-                report.changes_truncated = change_info.changes_truncated;
-                report.compare_url = change_info.compare_url;
-                report
+                with_changes(
+                    CheckReport::new(
+                        Some(latest.clone()),
+                        UpdateResultKind::Failed,
+                        format!("update to v{latest} failed: {error}"),
+                    ),
+                    change_info,
+                )
             }
             Ok(UpdateOutcome::AlreadyUpToDate) => {
                 tracing::debug!(
@@ -431,10 +430,8 @@ impl<C: RepoCommands> Updater<C> {
                         Some(InstallPath::Handover),
                     ),
                 };
-                let mut report = CheckReport::new(Some(latest.clone()), kind, message);
-                report.changes = change_info.changes;
-                report.changes_truncated = change_info.changes_truncated;
-                report.compare_url = change_info.compare_url;
+                let mut report =
+                    with_changes(CheckReport::new(Some(latest), kind, message), change_info);
                 report.last_install_path = install_path;
                 let _ = restart_notify;
                 report
@@ -678,12 +675,18 @@ struct ChangeInfo {
     compare_url: String,
 }
 
-fn available_report(latest: String, change_info: ChangeInfo) -> CheckReport {
-    let mut report = CheckReport::new(
-        Some(latest.clone()),
-        UpdateResultKind::Available,
-        format!("v{latest} is available"),
-    );
+fn available_report(latest: &str, change_info: ChangeInfo) -> CheckReport {
+    with_changes(
+        CheckReport::new(
+            Some(latest.to_owned()),
+            UpdateResultKind::Available,
+            format!("v{latest} is available"),
+        ),
+        change_info,
+    )
+}
+
+fn with_changes(mut report: CheckReport, change_info: ChangeInfo) -> CheckReport {
     report.changes = change_info.changes;
     report.changes_truncated = change_info.changes_truncated;
     report.compare_url = change_info.compare_url;
