@@ -1,0 +1,6 @@
+{
+  "id": "code-fix",
+  "prompt": "Fix this Rust function so it returns the sum of all even integers in the input. Return only the corrected function, with no prose and no Markdown fence.\n\nfn sum_even(values: &[i64]) -> i64 {\n    values.iter().filter(|value| *value % 2 == 1).sum()\n}",
+  "scorer": "exact_output",
+  "expected": "fn sum_even(values: &[i64]) -> i64 {\n    values.iter().filter(|value| *value % 2 == 0).sum()\n}"
+}
