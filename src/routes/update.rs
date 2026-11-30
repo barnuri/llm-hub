@@ -26,7 +26,7 @@ fn status_value(state: &AppState) -> Value {
     let up_to_date = saved
         .latest_version
         .as_deref()
-        .map(|latest| latest == VERSION.split_once('+').map_or(VERSION, |(base, _)| base));
+        .map(|latest| latest == update::release_version());
     json!({
         "current_version": VERSION,
         "latest_version": saved.latest_version,

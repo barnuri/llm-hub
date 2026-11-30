@@ -672,7 +672,7 @@ fn restore_set_aside(aside: Option<&Path>, original: &Path) {
 
 /// The release this build is based on: `0.1.30+3.g842543c` is a local build on
 /// top of release `0.1.30`, so the update check compares `0.1.30`.
-fn release_version() -> &'static str {
+pub(crate) fn release_version() -> &'static str {
     VERSION.split_once('+').map_or(VERSION, |(base, _)| base)
 }
 
