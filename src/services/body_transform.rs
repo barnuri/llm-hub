@@ -73,6 +73,20 @@ impl BodyTransform {
         }
     }
 
+    /// The upstream body failed. A pass-through SSE stream drops its partial frame and returns
+    /// `true`, so the caller ends it with an error event. The other transforms return `false`,
+    /// because `finish` already closes them well-formed.
+    pub fn abort(&mut self) -> bool {
+        match self {
+            Self::Sse(rewrite) => {
+                rewrite.raw = true;
+                drop(rewrite.frames.take_pending());
+                true
+            }
+            Self::AnthropicStream(_) | Self::Buffered(_) => false,
+        }
+    }
+
     /// Token counts the transform saw while reading the body, for stats.
     /// `None` means "fall back to scraping the tail", which is what the
     /// untransformed path does.

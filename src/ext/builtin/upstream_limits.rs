@@ -1,10 +1,14 @@
 use super::AttemptNote;
 use crate::ext::{Extension, ResponseCtx, ResponseFlow};
-use crate::services::rate_limit::{BodyHint, CooldownHint, CooldownScope, body_hint};
+use crate::services::rate_limit::{
+    BodyHint, CooldownHint, CooldownScope, MODEL_UNAVAILABLE_COOLDOWN, body_hint,
+};
 
 /// Reads what a 400, 402, 403 or 429 body says about the limit it hit. An out-of-credits reply
 /// cools the whole profile and tries the next fallback. A reset time in a 429 body cools the
-/// model until then. The attempt loop applies the [`CooldownHint`] it leaves in the request state.
+/// model until then. A 400 saying the provider has no endpoint for the model cools the model
+/// and tries the next fallback. The attempt loop applies the [`CooldownHint`] it leaves in the
+/// request state.
 pub(crate) struct UpstreamLimits;
 
 impl UpstreamLimits {
@@ -48,6 +52,16 @@ impl Extension for UpstreamLimits {
                     reason: format!("rate limited: the body says retry in {} s", wait.as_secs()),
                 });
                 ResponseFlow::Continue
+            }
+            BodyHint::ModelUnavailable(message) => {
+                let reason = format!("model unavailable upstream: {message}");
+                ctx.state_mut().insert(AttemptNote(reason.clone()));
+                ctx.state_mut().insert(CooldownHint {
+                    scope: CooldownScope::Model,
+                    wait: Some(MODEL_UNAVAILABLE_COOLDOWN),
+                    reason,
+                });
+                ResponseFlow::RetryNext
             }
         }
     }
@@ -107,6 +121,35 @@ mod tests {
             (hint.scope, hint.wait),
             (CooldownScope::Model, Some(Duration::from_secs(20)))
         );
+    }
+
+    #[test]
+    fn no_endpoint_for_the_model_cools_it_and_moves_on() {
+        let body =
+            json!({"error": {"message": "no model endpoints available given user constraints"}});
+        let (wants, flow, state) = run(400, Some(body));
+
+        assert!(wants);
+        assert_eq!(flow, ResponseFlow::RetryNext);
+        let hint = state.get::<CooldownHint>().unwrap();
+        assert_eq!(
+            (hint.scope, hint.wait),
+            (CooldownScope::Model, Some(MODEL_UNAVAILABLE_COOLDOWN))
+        );
+        assert!(
+            hint.reason
+                .starts_with("model unavailable upstream: no model endpoints")
+        );
+        assert!(state.get::<AttemptNote>().is_some());
+    }
+
+    #[test]
+    fn the_no_endpoint_message_on_a_429_is_not_read_as_unavailable() {
+        let body = json!({"error": {"message": "no model endpoints available"}});
+        let (_, flow, state) = run(429, Some(body));
+
+        assert_eq!(flow, ResponseFlow::Continue);
+        assert!(state.get::<CooldownHint>().is_none());
     }
 
     #[test]

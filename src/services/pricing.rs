@@ -165,7 +165,8 @@ impl PricingBook {
         cache_read: u64,
         cache_write: u64,
     ) -> CostParts {
-        let (uncached_in, _) = split_cached_input(tokens_in, cache_read, cache_write);
+        let (uncached_in, _) =
+            split_cached_input_for(model_key, tokens_in, cache_read, cache_write);
         self.estimate_parts_with_split(model_key, uncached_in, tokens_out, cache_read, cache_write)
     }
 
@@ -274,7 +275,8 @@ pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
 #[must_use]
 pub fn outcome_cost_parts(book: &PricingBook, outcome: &RequestOutcome) -> CostParts {
     let uncached_in = outcome.uncached_input_tokens.unwrap_or_else(|| {
-        split_cached_input(
+        split_cached_input_for(
+            &outcome.model_key,
             outcome.tokens_in,
             outcome.cache_read_tokens,
             outcome.cache_write_tokens,
@@ -434,16 +436,7 @@ fn estimate_default_tier_with_split(
 /// Attach estimated `cost_usd` to each usage log row. Local / unknown models stay `$0`.
 pub fn apply_usage_costs(report: &mut UsageReport, book: &PricingBook) {
     for row in &mut report.recent {
-        let uncached_in = row.cache_uncached_input_tokens.unwrap_or({
-            if row.uncached_input_tokens > 0
-                || row.cache_read_tokens > 0
-                || row.cache_write_tokens > 0
-            {
-                row.uncached_input_tokens
-            } else {
-                row.tokens_in
-            }
-        });
+        let uncached_in = row_uncached_input(row);
         row.cost_usd = book
             .estimate_parts_with_split(
                 &row.model,
@@ -495,6 +488,60 @@ pub fn split_inclusive_input(tokens_in: u64, cache_read: u64, cache_write: u64) 
         tokens_in.saturating_sub(cache_read.saturating_add(cache_write)),
         cache_read,
     )
+}
+
+/// Splits usage with no stored split. A cache write alone cannot tell the two usage shapes
+/// apart, so a non-Claude model whose input covers its cache reads and writes is split as
+/// inclusive (`OpenAI` and GPT models served with prompt caching).
+#[must_use]
+pub fn split_cached_input_for(
+    model_key: &str,
+    tokens_in: u64,
+    cache_read: u64,
+    cache_write: u64,
+) -> (u64, u64) {
+    if reports_inclusive_input(model_key, tokens_in, cache_read, cache_write) {
+        split_inclusive_input(tokens_in, cache_read, cache_write)
+    } else {
+        split_cached_input(tokens_in, cache_read, cache_write)
+    }
+}
+
+/// Whether a row with a cache write counts its cached tokens inside `tokens_in`.
+fn reports_inclusive_input(
+    model_key: &str,
+    tokens_in: u64,
+    cache_read: u64,
+    cache_write: u64,
+) -> bool {
+    cache_write > 0
+        && cache_read.saturating_add(cache_write) <= tokens_in
+        && !model_key.to_ascii_lowercase().contains("claude")
+}
+
+/// The uncached input for a usage row. A stored split that equals the whole input of an
+/// inclusive row double-counts its cache, as rows written before the split existed do, so it
+/// is computed again.
+fn row_uncached_input(row: &crate::schemas::usage_row::UsageRow) -> u64 {
+    let inclusive = reports_inclusive_input(
+        &row.model,
+        row.tokens_in,
+        row.cache_read_tokens,
+        row.cache_write_tokens,
+    );
+    match row.cache_uncached_input_tokens {
+        Some(stored) if !(inclusive && stored == row.tokens_in) => stored,
+        _ if inclusive => {
+            split_inclusive_input(row.tokens_in, row.cache_read_tokens, row.cache_write_tokens).0
+        }
+        _ if row.uncached_input_tokens > 0
+            || row.cache_read_tokens > 0
+            || row.cache_write_tokens > 0 =>
+        {
+            row.uncached_input_tokens
+        }
+        _ => row.tokens_in,
+    }
 }
 
 fn split_model_key(model_key: &str) -> (Option<&str>, Option<&str>) {
@@ -1082,6 +1129,48 @@ mod tests {
             client: None,
             worker: None,
         }
+    }
+
+    #[test]
+    fn a_gpt_row_with_a_cache_write_is_split_as_inclusive() {
+        assert_eq!(
+            split_cached_input_for("copilot/gpt-demo", 131_947, 131_400, 544),
+            (3, 131_400)
+        );
+        assert_eq!(
+            split_cached_input_for("copilot/claude-demo", 131_947, 131_400, 544),
+            (131_947, 131_400)
+        );
+        assert_eq!(
+            split_cached_input_for("copilot/gpt-demo", 20, 80, 5),
+            (20, 80),
+            "a cache larger than the input stays exclusive"
+        );
+    }
+
+    #[test]
+    fn a_stored_split_that_double_counts_a_gpt_cache_is_computed_again() {
+        let mut row = sample_usage_row("copilot/gpt-demo", 131_947, 0);
+        row.cache_read_tokens = 131_400;
+        row.cache_write_tokens = 544;
+        row.cache_uncached_input_tokens = Some(131_947);
+        assert_eq!(row_uncached_input(&row), 3);
+
+        row.cache_uncached_input_tokens = None;
+        assert_eq!(row_uncached_input(&row), 3);
+
+        row.cache_uncached_input_tokens = Some(7);
+        assert_eq!(row_uncached_input(&row), 7);
+
+        row.model = "copilot/claude-demo".into();
+        row.cache_uncached_input_tokens = Some(131_947);
+        assert_eq!(row_uncached_input(&row), 131_947);
+        row.cache_uncached_input_tokens = None;
+        row.uncached_input_tokens = 0;
+        assert_eq!(row_uncached_input(&row), 0);
+        row.cache_read_tokens = 0;
+        row.cache_write_tokens = 0;
+        assert_eq!(row_uncached_input(&row), 131_947);
     }
 
     #[test]

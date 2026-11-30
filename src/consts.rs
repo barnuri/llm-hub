@@ -14,6 +14,10 @@ pub const MAX_MULTIPART_BYTES: usize = 25 * 1024 * 1024;
 pub const POOL_MAX_IDLE_PER_HOST: usize = 100;
 pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// TCP keepalive on upstream connections, so a dead pooled connection is found before reuse.
+pub const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+/// The wait before an upstream request that failed before it reached the server is sent again.
+pub const SEND_RETRY_DELAY: Duration = Duration::from_millis(250);
 pub const LIVE_FEED_CAPACITY: usize = 256;
 pub const LIVE_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 pub const LIVE_KEEP_ALIVE_TEXT: &str = "keep-alive";
@@ -72,6 +76,10 @@ pub const DEFAULT_SSE_KEEPALIVE_MS: u64 = 15_000;
 /// How long a Smart Auto streamed attempt on a remote profile may wait for its first byte
 /// before the hub marks the model and tries the next one.
 pub const DEFAULT_FIRST_BYTE_TIMEOUT_MS: u64 = 20_000;
+/// Prompt size from which the Smart Auto first-byte limit grows.
+pub const FIRST_BYTE_SCALE_FROM_TOKENS: u64 = 50_000;
+/// Prompt tokens per extra second of the Smart Auto first-byte limit.
+pub const FIRST_BYTE_TOKENS_PER_SECOND: u64 = 10_000;
 /// How long the hub skips a profile whose upstream says it is out of credits.
 pub const DEFAULT_QUOTA_COOLDOWN_SECS: u64 = 86_400;
 /// The keepalive itself. A line starting with `:` is a comment in the SSE

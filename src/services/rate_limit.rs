@@ -60,6 +60,12 @@ const QUOTA_PHRASES: [&str; 6] = [
     "payment required",
 ];
 
+/// A 400 with this message means the provider has no endpoint serving the model right now.
+const UNAVAILABLE_PHRASES: [&str; 1] = ["no model endpoints available"];
+
+/// How long a model the provider has no endpoint for stays out of the fallback chain.
+pub const MODEL_UNAVAILABLE_COOLDOWN: Duration = Duration::from_mins(1);
+
 /// Which models a cooldown covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CooldownScope {
@@ -85,6 +91,8 @@ pub enum BodyHint {
     OutOfCredits(String),
     /// The limit resets after this wait.
     RetryAfter(Duration),
+    /// The provider has no endpoint that serves the model now. Holds the upstream message.
+    ModelUnavailable(String),
 }
 
 /// How long until the rate limit of a reply resets, from its headers, and the header that said
@@ -162,6 +170,13 @@ pub fn body_hint(status: u16, body: &Value) -> Option<BodyHint> {
         return Some(BodyHint::RetryAfter(wait));
     }
     let lower = message.to_ascii_lowercase();
+    if status == 400
+        && UNAVAILABLE_PHRASES
+            .iter()
+            .any(|phrase| lower.contains(phrase))
+    {
+        return Some(BodyHint::ModelUnavailable(short(message, code)));
+    }
     QUOTA_PHRASES
         .iter()
         .any(|phrase| lower.contains(phrase))

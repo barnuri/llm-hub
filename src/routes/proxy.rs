@@ -13,10 +13,11 @@ use serde_json::Value;
 use crate::configs::{HubConfig, ProfileConfig};
 use crate::consts::{
     ANTHROPIC_UPSTREAM_PATH, AUTO_REASON_HEADER_MAX_CHARS, CONTEXT_TOKENS_1M, CONTEXT_TOKENS_200K,
-    ERROR_REASON_MAX_CHARS, ERROR_STATUS_MIN, HEADER_ATTEMPTS, HEADER_AUTO_PICK,
-    HEADER_AUTO_REASON, HEADER_SERVED_MODEL, HEADER_TRANSFORMS, KEEP_WARM_CLIENT,
-    MAX_MULTIPART_BYTES, MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT,
-    PROMPT_REFUSAL_MARGIN_PERCENT, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
+    ERROR_REASON_MAX_CHARS, ERROR_STATUS_MIN, FIRST_BYTE_SCALE_FROM_TOKENS,
+    FIRST_BYTE_TOKENS_PER_SECOND, HEADER_ATTEMPTS, HEADER_AUTO_PICK, HEADER_AUTO_REASON,
+    HEADER_SERVED_MODEL, HEADER_TRANSFORMS, KEEP_WARM_CLIENT, MAX_MULTIPART_BYTES,
+    MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT, PROMPT_REFUSAL_MARGIN_PERCENT,
+    SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
 };
 use crate::dependencies::state::AppState;
 use crate::ext::builtin::AttemptNote;
@@ -91,6 +92,7 @@ use crate::services::responses_chat::{self, ChatStream};
 use crate::services::responses_item_ids::ResponsesItemIds;
 use crate::services::review_graph::ReviewGraph;
 use crate::services::review_orchestrator::ReviewOrchestrator;
+use crate::services::send_error;
 use crate::services::smart_auto_effort::SmartAutoEffort;
 use crate::services::smart_auto_live::SmartAutoLive;
 use crate::services::smart_auto_pool::SmartAutoPool;
@@ -464,7 +466,14 @@ pub(crate) async fn attempt_loop(
             (attempt_timeout.is_none() && smart.is_some() && client_streams)
                 .then_some(())
                 .filter(|()| reviewing.is_none())
-                .and_then(|()| first_byte_limit(&state.config(), &model_id.profile))
+                .and_then(|()| {
+                    let prompt_tokens = estimated_prompt_tokens(
+                        bodies.auto_input().0,
+                        bodies.auto_input().1,
+                        bodies.original.len(),
+                    );
+                    first_byte_limit(&state.config(), &model_id.profile, prompt_tokens)
+                })
         };
         let sender = AttemptSender::for_attempt(
             state,
@@ -2933,8 +2942,9 @@ async fn retry_without_rejected_fields(
 
 /// The first-byte limit for a streamed Smart Auto attempt on `profile`: the configured limit, or
 /// the profile's own shorter timeout. `None` for a local server (managed or on this machine),
-/// which may be loading a model, and for an unknown profile. A Copilot profile is remote.
-fn first_byte_limit(config: &HubConfig, profile: &str) -> Option<Duration> {
+/// which may be loading a model, and for an unknown profile. A Copilot profile is remote. A long
+/// prompt takes longer to read, so the limit grows with `prompt_tokens`, see [`prompt_scaled`].
+fn first_byte_limit(config: &HubConfig, profile: &str, prompt_tokens: u64) -> Option<Duration> {
     let found = config.profile(profile)?;
     let limit = match found.first_byte_timeout_ms {
         Some(0) => return None,
@@ -2942,11 +2952,20 @@ fn first_byte_limit(config: &HubConfig, profile: &str) -> Option<Duration> {
         None if found.copilot.is_none() && found.is_local() => return None,
         None => config.first_byte_timeout?,
     };
+    let limit = prompt_scaled(limit, prompt_tokens);
     Some(
         found
             .timeout_ms
             .map_or(limit, |own| limit.min(Duration::from_millis(own))),
     )
+}
+
+/// `limit` plus one second per 10,000 prompt tokens over 50,000, at most twice `limit`.
+fn prompt_scaled(limit: Duration, prompt_tokens: u64) -> Duration {
+    let extra = Duration::from_secs(
+        prompt_tokens.saturating_sub(FIRST_BYTE_SCALE_FROM_TOKENS) / FIRST_BYTE_TOKENS_PER_SECOND,
+    );
+    (limit + extra).min(limit * 2)
 }
 
 /// Whether an idle stream sent to `upstream_path` on `profile` may be kept warm: keep-warm is on
@@ -3613,20 +3632,37 @@ impl UpstreamRequest<'_> {
         )
         .await?;
         let base = self.api_base.unwrap_or(&base);
-        let mut request = self
-            .client
-            .request(self.method.clone(), format!("{base}{}", self.upstream_path))
-            .headers(to_reqwest_headers(&forwarded));
-        for (name, value) in &self.profile.extra_headers {
-            request = request.header(name, value);
-        }
-        if !body.is_empty() {
-            request = request.body(body);
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| format!("connect error: {e}"))?;
+        let url = format!("{base}{}", self.upstream_path);
+        let headers = to_reqwest_headers(&forwarded);
+        let build = |body: Bytes| {
+            let mut request = self
+                .client
+                .request(self.method.clone(), &url)
+                .headers(headers.clone());
+            for (name, value) in &self.profile.extra_headers {
+                request = request.header(name, value);
+            }
+            if !body.is_empty() {
+                request = request.body(body);
+            }
+            request
+        };
+        let response = match build(body.clone()).send().await {
+            Ok(response) => response,
+            Err(first) if send_error::is_retryable(&first) => {
+                tracing::warn!(
+                    profile = %self.profile.name,
+                    error = %send_error::describe(&first),
+                    "upstream send failed before the request reached the server, sending it again"
+                );
+                tokio::time::sleep(SEND_RETRY_DELAY).await;
+                build(body)
+                    .send()
+                    .await
+                    .map_err(|e| format!("connect error: {}", send_error::describe(&e)))?
+            }
+            Err(e) => return Err(format!("connect error: {}", send_error::describe(&e))),
+        };
         Ok((response, copilot_bearer))
     }
 }
@@ -3983,6 +4019,7 @@ fn build_response(
                 }),
             upstream_end: UpstreamEnd::Open,
             bytes_sent: 0,
+            trailing_newlines: 2,
             answer: capture_answer.as_ref().map(|_| Vec::new()),
         },
         pump,
@@ -4108,8 +4145,23 @@ where
     let (item, mut state) = pump_step(state).await?;
     if let Ok(bytes) = &item {
         state.bytes_sent += bytes.len() as u64;
+        state.trailing_newlines = trailing_newlines(state.trailing_newlines, bytes);
     }
     Some((item, state))
+}
+
+/// The newline count at the end of a stream after `bytes` follows a stream that ended with
+/// `before` newlines. Carriage returns do not reset the count, so `\r\n\r\n` counts as two.
+fn trailing_newlines(before: u8, bytes: &[u8]) -> u8 {
+    let mut count = 0u8;
+    for &byte in bytes.iter().rev() {
+        match byte {
+            b'\n' => count = count.saturating_add(1),
+            b'\r' => {}
+            _ => return count,
+        }
+    }
+    before.saturating_add(count)
 }
 
 /// One step of the response body stream: forward or rewrite the next upstream
@@ -4144,6 +4196,8 @@ where
                     let event = stall_event("local model stream stalled");
                     return Some((Ok(event), state));
                 }
+                // A comment inside an open event corrupts it, so the ping waits for the event to end.
+                NextChunk::Idle if state.trailing_newlines < 2 => continue,
                 NextChunk::Idle => {
                     let ping = Bytes::from_static(SSE_KEEPALIVE_FRAME.as_bytes());
                     return Some((Ok(ping), state));
@@ -4186,6 +4240,19 @@ where
                     tracing::warn!("upstream stream error, closing translated stream: {e}");
                     state.upstream_end = UpstreamEnd::Error;
                     state.ended = true;
+                    if state.transform.as_mut().is_some_and(BodyTransform::abort) {
+                        // Close a half-sent event first, so the error event parses on its own.
+                        let close = if state.trailing_newlines < 2 {
+                            "\n\n"
+                        } else {
+                            ""
+                        };
+                        let event = stall_event(&format!("upstream stream error: {e}"));
+                        let mut out = Vec::with_capacity(close.len() + event.len());
+                        out.extend_from_slice(close.as_bytes());
+                        out.extend_from_slice(&event);
+                        return Some((Ok(Bytes::from(out)), state));
+                    }
                 }
                 NextChunk::End => {
                     state.upstream_end = UpstreamEnd::Complete;
@@ -4284,6 +4351,9 @@ struct StreamState<S> {
     upstream_end: UpstreamEnd,
     /// Bytes handed to the client so far, keepalive comments included.
     bytes_sent: u64,
+    /// Newlines at the end of the bytes sent so far, `\r` ignored. Below 2 means an SSE event is
+    /// still open, so a keepalive comment would land inside it.
+    trailing_newlines: u8,
     /// The upstream bytes kept for the answer text, up to `CAPTURE_TEXT_BYTES`. `None` when the attempt is not in Smart Auto history.
     answer: Option<Vec<u8>>,
 }
@@ -5076,6 +5146,7 @@ mod tests {
             watchdog_model: None,
             upstream_end: UpstreamEnd::Open,
             bytes_sent: 0,
+            trailing_newlines: 2,
             answer: None,
         }
     }
@@ -5208,6 +5279,81 @@ mod tests {
         // separate them.
         let first = chunks.iter().position(|c| c == "data: one\n\n").unwrap();
         assert_eq!(chunks[first + 1], "data: two\n\n", "{chunks:?}");
+    }
+
+    #[tokio::test]
+    async fn no_ping_lands_inside_an_event_split_across_upstream_chunks() {
+        let upstream = slow_stream(vec![
+            (0, "data: {\"choices\":[{\"delta\":{\"content\":\"A30 \\\"c"),
+            (SILENCE_MS, "\"}}]}\n\n"),
+            (SILENCE_MS, "data: [DONE]\r\n\r\n"),
+        ]);
+        let chunks = drain(state_for(upstream, Some(KEEPALIVE), None)).await;
+
+        let first = chunks
+            .iter()
+            .position(|c| c.starts_with("data: {"))
+            .unwrap();
+        assert_eq!(chunks[first + 1], "\"}}]}\n\n", "{chunks:?}");
+        let done = chunks
+            .iter()
+            .position(|c| c.starts_with("data: [DONE]"))
+            .unwrap();
+        assert!(ping_count(&chunks[first + 1..done]) >= 1, "{chunks:?}");
+    }
+
+    #[tokio::test]
+    async fn a_pass_through_stream_that_fails_mid_event_ends_with_an_error_event() {
+        let refused = reqwest::Client::new()
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .unwrap_err();
+        let upstream = stream::iter(vec![
+            Ok(Bytes::from_static(b": hi\n\ndata: {\"cho")),
+            Err(refused),
+        ])
+        .boxed();
+        let mut state = state_for(upstream, None, None);
+        state.transform = Some(BodyTransform::sse(true, NameMap::default()));
+
+        let text = drain(state).await.concat();
+
+        assert!(text.starts_with(": hi\n\n"), "{text}");
+        assert!(!text.contains("cho"), "{text}");
+        let event = text.trim_start_matches(": hi\n\n");
+        assert!(event.starts_with("data: {\"error\""), "{text}");
+        assert!(event.contains("upstream stream error"), "{text}");
+        assert!(event.ends_with("\n\n"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_error_after_a_disengaged_rewrite_closes_the_open_event_first() {
+        let refused = reqwest::Client::new()
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .unwrap_err();
+        let upstream =
+            stream::iter(vec![Ok(Bytes::from_static(b"data: {\"cho")), Err(refused)]).boxed();
+        let mut state = state_for(upstream, None, None);
+        state.transform = Some(BodyTransform::sse(false, NameMap::default()));
+
+        let text = drain(state).await.concat();
+
+        assert!(
+            text.starts_with("data: {\"cho\n\ndata: {\"error\""),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn trailing_newlines_carry_across_chunks_and_skip_carriage_returns() {
+        assert_eq!(trailing_newlines(0, b"data: x\r\n\r\n"), 2);
+        assert_eq!(trailing_newlines(1, b"\n"), 2);
+        assert_eq!(trailing_newlines(2, b"data: x"), 0);
+        assert_eq!(trailing_newlines(2, b""), 2);
+        assert_eq!(trailing_newlines(u8::MAX, b"\n"), u8::MAX);
     }
 
     #[tokio::test]
@@ -5825,24 +5971,44 @@ mod tests {
         fn the_first_byte_limit_skips_local_servers_and_yields_to_a_shorter_profile_timeout() {
             let config = config_with(&[("LLM_HUB_OPTOUT_TIMEOUT_MS", "5000")]);
             let default = config.first_byte_timeout.unwrap();
-            assert_eq!(first_byte_limit(&config, "remote"), Some(default));
+            assert_eq!(first_byte_limit(&config, "remote", 0), Some(default));
             assert_eq!(
-                first_byte_limit(&config, "optout"),
+                first_byte_limit(&config, "optout", 0),
                 Some(Duration::from_secs(5))
             );
-            assert_eq!(first_byte_limit(&config, "home"), None);
+            assert_eq!(first_byte_limit(&config, "home", 0), None);
             let explicit = config_with(&[
                 ("LLM_HUB_HOME_FIRST_BYTE_TIMEOUT_MS", "3000"),
                 ("LLM_HUB_REMOTE_FIRST_BYTE_TIMEOUT_MS", "0"),
             ]);
             assert_eq!(
-                first_byte_limit(&explicit, "home"),
+                first_byte_limit(&explicit, "home", 0),
                 Some(Duration::from_secs(3))
             );
-            assert_eq!(first_byte_limit(&explicit, "remote"), None);
-            assert_eq!(first_byte_limit(&config, "missing"), None);
+            assert_eq!(first_byte_limit(&explicit, "remote", 0), None);
+            assert_eq!(first_byte_limit(&config, "missing", 0), None);
             let off = config_with(&[("LLM_HUB_FIRST_BYTE_TIMEOUT_MS", "0")]);
-            assert_eq!(first_byte_limit(&off, "remote"), None);
+            assert_eq!(first_byte_limit(&off, "remote", 0), None);
+        }
+
+        #[test]
+        fn a_long_prompt_raises_the_first_byte_limit_up_to_twice_the_limit() {
+            let limit = Duration::from_secs(20);
+            assert_eq!(prompt_scaled(limit, 0), limit);
+            assert_eq!(prompt_scaled(limit, 50_000), limit);
+            assert_eq!(prompt_scaled(limit, 165_000), Duration::from_secs(31));
+            assert_eq!(prompt_scaled(limit, 900_000), Duration::from_secs(40));
+            let config = config_with(&[("LLM_HUB_OPTOUT_TIMEOUT_MS", "25000")]);
+            let default = config.first_byte_timeout.unwrap();
+            assert_eq!(
+                first_byte_limit(&config, "remote", 150_000),
+                Some(default + Duration::from_secs(10))
+            );
+            assert_eq!(
+                first_byte_limit(&config, "optout", 900_000),
+                Some(Duration::from_secs(25)),
+                "the profile timeout still caps the limit"
+            );
         }
 
         #[test]
@@ -9861,6 +10027,68 @@ mod tests {
                 .await
                 .unwrap()
                 .0
+        }
+
+        #[tokio::test]
+        async fn a_send_whose_connection_closes_before_the_reply_is_sent_again() {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let fx = Fixture::new(&[], &[]);
+            let state = fx.state();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let api_base = format!("http://{}/v1", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move {
+                let mut buffer = vec![0u8; 64 * 1024];
+                let (mut closed, _) = listener.accept().await.unwrap();
+                let _ = closed.read(&mut buffer).await;
+                drop(closed);
+                let (mut served, _) = listener.accept().await.unwrap();
+                let _ = served.read(&mut buffer).await;
+                served
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok",
+                    )
+                    .await
+                    .unwrap();
+                served.shutdown().await.unwrap();
+            });
+
+            let response =
+                send_through(&state, fx.profile(REMOTE), &api_base, json!({"model": "m"})).await;
+
+            assert_eq!(response.status(), StatusCode::OK);
+            assert_eq!(response.text().await.unwrap(), "ok");
+            server.await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_refused_send_reports_the_whole_error_chain() {
+            let fx = Fixture::new(&[], &[]);
+            let state = fx.state();
+            let client = state.client(REMOTE).unwrap();
+            let headers = HeaderMap::new();
+            let upstream = UpstreamRequest {
+                state: &state,
+                client: &client,
+                profile: fx.profile(REMOTE),
+                api_base: Some("http://127.0.0.1:1/v1"),
+                method: &Method::POST,
+                upstream_path: CHAT_PATH,
+                headers: &headers,
+                force_identity_encoding: true,
+                timeout: Some(Duration::from_secs(10)),
+                session_token: None,
+            };
+
+            let error = upstream.send(Bytes::from_static(b"{}")).await.unwrap_err();
+
+            assert!(
+                error.starts_with("connect error: error sending request for url"),
+                "{error}"
+            );
+            assert!(
+                error.contains("(http://127.0.0.1:1/v1/chat/completions): "),
+                "{error}"
+            );
         }
 
         #[tokio::test]

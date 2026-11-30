@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::consts::{STATS_MAX_MODEL_KEYS, STATS_OVERFLOW_KEY};
 use crate::schemas::keep_warm_summary::KeepWarmSummary;
 use crate::services::harness::is_keep_warm;
-use crate::services::pricing::split_cached_input;
+use crate::services::pricing::{split_cached_input, split_cached_input_for};
 
 #[derive(Default)]
 pub struct EntryStats {
@@ -452,7 +452,8 @@ fn overview_from_entry(stats: &EntryStats) -> OverviewSnapshot {
 #[must_use]
 pub fn uncached_input_for(outcome: &RequestOutcome) -> u64 {
     outcome.uncached_input_tokens.unwrap_or_else(|| {
-        split_cached_input(
+        split_cached_input_for(
+            &outcome.model_key,
             outcome.tokens_in,
             outcome.cache_read_tokens,
             outcome.cache_write_tokens,

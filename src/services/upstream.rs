@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use crate::configs::HubConfig;
-use crate::consts::{CONNECT_TIMEOUT, POOL_IDLE_TIMEOUT, POOL_MAX_IDLE_PER_HOST};
+use crate::consts::{CONNECT_TIMEOUT, POOL_IDLE_TIMEOUT, POOL_MAX_IDLE_PER_HOST, TCP_KEEPALIVE};
 
 /// One pooled client handle per profile. Pool sizing is the main latency lever:
 /// default reqwest keeps only 2 idle connections per host, which forces a
@@ -31,6 +31,7 @@ fn build_clients_with(
         .pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST)
         .pool_idle_timeout(POOL_IDLE_TIMEOUT)
         .connect_timeout(CONNECT_TIMEOUT)
+        .tcp_keepalive(TCP_KEEPALIVE)
         .build()
         .map_err(|e| {
             format!(

@@ -73,6 +73,7 @@ pub mod review_graph;
 pub mod review_orchestrator;
 pub mod review_prompts;
 pub mod selection_log;
+pub mod send_error;
 pub mod service_manager;
 pub mod session_insights;
 pub mod setup;
