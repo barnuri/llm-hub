@@ -235,9 +235,7 @@ impl Drop for RowLock {
 mod tests {
     use std::fs;
 
-    use super::{
-        RowLock, completed_keys, load_records, record_key, resume_suite_complete,
-    };
+    use super::{RowLock, completed_keys, load_records, record_key, resume_suite_complete};
     use crate::services::bench::{BenchRecord, BenchStatus, BenchSuite};
 
     #[test]
@@ -301,12 +299,7 @@ mod tests {
         record_for("local/m", BenchSuite::Checks, status, case)
     }
 
-    fn record_for(
-        model: &str,
-        suite: BenchSuite,
-        status: BenchStatus,
-        case: &str,
-    ) -> BenchRecord {
+    fn record_for(model: &str, suite: BenchSuite, status: BenchStatus, case: &str) -> BenchRecord {
         BenchRecord {
             schema: 1,
             model: model.into(),

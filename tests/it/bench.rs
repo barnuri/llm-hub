@@ -23,7 +23,9 @@ async fn stub_hub(models: serde_json::Value) -> (String, tokio::task::JoinHandle
 
 fn command(base: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_llm-hub"));
-    command.env("LLM_HUB_URL", base).env("LLM_HUB_API_KEY", "test-key");
+    command
+        .env("LLM_HUB_URL", base)
+        .env("LLM_HUB_API_KEY", "test-key");
     command
 }
 
@@ -52,7 +54,11 @@ async fn cli_writes_reports_for_an_available_local_model() {
         .await
         .unwrap();
 
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let results: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(out_dir.join("results.json")).unwrap())
             .unwrap();
@@ -84,8 +90,7 @@ async fn cli_refuses_models_missing_from_the_local_catalog() {
 
     assert!(!output.status.success());
     assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("model is not a local hub row: local/m")
+        String::from_utf8_lossy(&output.stderr).contains("model is not a local hub row: local/m")
     );
     task.abort();
 }

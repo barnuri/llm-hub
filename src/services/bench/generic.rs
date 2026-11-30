@@ -105,7 +105,10 @@ async fn score_response(
     expected: &Value,
 ) -> (BenchStatus, String) {
     if let Err(error) = response.error_for_status_ref() {
-        return (BenchStatus::Error, format!("hub returned an error: {error}"));
+        return (
+            BenchStatus::Error,
+            format!("hub returned an error: {error}"),
+        );
     }
     let body: Value = match response.json().await {
         Ok(body) => body,
@@ -127,18 +130,27 @@ async fn score_response(
     };
 
     if score(scorer, expected, content) {
-        (BenchStatus::Pass, String::from("output matched expected result"))
+        (
+            BenchStatus::Pass,
+            String::from("output matched expected result"),
+        )
     } else {
-        (BenchStatus::Fail, String::from("output did not match expected result"))
+        (
+            BenchStatus::Fail,
+            String::from("output did not match expected result"),
+        )
     }
 }
 
 fn score(scorer: Scorer, expected: &Value, content: &str) -> bool {
     let normalized = normalize_content(content);
     match scorer {
-        Scorer::JsonExact => serde_json::from_str::<Value>(&normalized)
-            .is_ok_and(|actual| actual == *expected),
-        Scorer::ExactOutput => expected.as_str().is_some_and(|expected| normalized == expected),
+        Scorer::JsonExact => {
+            serde_json::from_str::<Value>(&normalized).is_ok_and(|actual| actual == *expected)
+        }
+        Scorer::ExactOutput => expected
+            .as_str()
+            .is_some_and(|expected| normalized == expected),
     }
 }
 
@@ -332,9 +344,11 @@ mod tests {
                 .iter()
                 .all(|record| record.status == BenchStatus::Error)
         );
-        assert!(records
-            .iter()
-            .all(|record| record.detail.contains("missing choices")));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.detail.contains("missing choices"))
+        );
     }
 
     #[tokio::test]
@@ -349,7 +363,9 @@ mod tests {
             ..Limits::default()
         };
 
-        let records = run("local/m", &endpoint(&server.uri()), limits).await.unwrap();
+        let records = run("local/m", &endpoint(&server.uri()), limits)
+            .await
+            .unwrap();
 
         assert!(
             records

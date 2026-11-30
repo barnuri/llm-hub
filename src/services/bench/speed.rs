@@ -76,13 +76,7 @@ pub async fn run(model: &str, endpoint: &HubEndpoint, limits: Limits) -> Vec<Ben
             started.elapsed(),
             String::new(),
         ),
-        Err(error) => error_record(
-            model,
-            "cache-10k",
-            started_at,
-            started.elapsed(),
-            error,
-        ),
+        Err(error) => error_record(model, "cache-10k", started_at, started.elapsed(), error),
     });
 
     records
@@ -139,8 +133,8 @@ async fn request(
             if data == "[DONE]" {
                 continue;
             }
-            let event: Value =
-                serde_json::from_str(&data).map_err(|error| RequestError::Error(error.to_string()))?;
+            let event: Value = serde_json::from_str(&data)
+                .map_err(|error| RequestError::Error(error.to_string()))?;
             if event["choices"][0]["delta"]["content"].is_string() {
                 first_token.get_or_insert_with(|| started.elapsed());
                 output_events += 1;
@@ -317,9 +311,8 @@ fn civil_date(days_since_epoch: i64) -> (i64, u32, u32) {
         adjusted - 146_096
     } / 146_097;
     let day_of_era = adjusted - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524
-        - day_of_era / 146_096)
-        / 365;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let month_prime = (5 * day_of_year + 2) / 153;
@@ -332,7 +325,11 @@ fn civil_date(days_since_epoch: i64) -> (i64, u32, u32) {
     if month <= 2 {
         year += 1;
     }
-    (year, u32::try_from(month).unwrap_or(1), u32::try_from(day).unwrap_or(1))
+    (
+        year,
+        u32::try_from(month).unwrap_or(1),
+        u32::try_from(day).unwrap_or(1),
+    )
 }
 
 #[derive(Debug)]
@@ -405,10 +402,9 @@ mod tests {
         assert!(request["messages"][0]["content"].as_str().unwrap().len() > 1_000);
         let body = (state.body)(state.requests.fetch_add(1, Ordering::SeqCst));
         let stream = futures_util::stream::iter(
-            body.into_iter()
-                .map(|chunk| Ok::<_, std::io::Error>(chunk)),
+            body.into_iter().map(|chunk| Ok::<_, std::io::Error>(chunk)),
         );
-        (StatusCode::OK, axum::response::Body::from_stream(stream))
+        (StatusCode::OK, axum::body::Body::from_stream(stream))
     }
 
     fn endpoint(url: &str) -> HubEndpoint {
@@ -451,7 +447,11 @@ mod tests {
         let records = run("local/m", &endpoint(&url), Limits::default()).await;
 
         assert_eq!(records.len(), 4);
-        assert!(records.iter().all(|record| record.status == BenchStatus::Pass));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status == BenchStatus::Pass)
+        );
         assert_eq!(records[0].case, "prompt-1000");
         assert_eq!(records[1].case, "prompt-10000");
         assert_eq!(records[2].case, "prompt-20000");
@@ -516,9 +516,7 @@ mod tests {
             "/v1/chat/completions",
             post(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
@@ -529,7 +527,11 @@ mod tests {
         )
         .await;
 
-        assert!(records.iter().all(|record| record.status == BenchStatus::Error));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status == BenchStatus::Error)
+        );
         assert!(records.iter().all(|record| !record.detail.is_empty()));
     }
 
@@ -539,7 +541,11 @@ mod tests {
 
         let records = run("local/m", &endpoint(&url), Limits::default()).await;
 
-        assert!(records.iter().all(|record| record.status == BenchStatus::Error));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status == BenchStatus::Error)
+        );
     }
 
     #[tokio::test]
@@ -552,6 +558,10 @@ mod tests {
 
         let records = run("local/m", &endpoint(&url), limits).await;
 
-        assert!(records.iter().all(|record| record.status == BenchStatus::Timeout));
+        assert!(
+            records
+                .iter()
+                .all(|record| record.status == BenchStatus::Timeout)
+        );
     }
 }

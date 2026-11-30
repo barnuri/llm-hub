@@ -98,9 +98,7 @@ fn parse_suites(value: &str) -> Result<Vec<BenchSuite>, String> {
 fn parse_harnesses(value: &str) -> Result<Vec<Harness>, String> {
     value
         .split(',')
-        .map(|name| {
-            Harness::from_command(name).ok_or_else(|| format!("unknown harness: {name}"))
-        })
+        .map(|name| Harness::from_command(name).ok_or_else(|| format!("unknown harness: {name}")))
         .collect()
 }
 
@@ -200,7 +198,10 @@ mod tests {
             parse(&["--keep-list".into()]).unwrap_err(),
             "--keep-list requires a value"
         );
-        assert_eq!(parse_timeout("0").unwrap_err(), "timeout must be greater than zero");
+        assert_eq!(
+            parse_timeout("0").unwrap_err(),
+            "timeout must be greater than zero"
+        );
     }
 
     #[test]
