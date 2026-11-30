@@ -343,7 +343,7 @@ async fn read_gate_records(profiles: &[&ProfileConfig]) -> HashMap<String, GateR
 /// Fits each qualified model on its successful rows that measured a first byte.
 fn fit_models<'a>(rows: impl Iterator<Item = &'a RequestOutcome>) -> HashMap<String, PrefillFit> {
     let mut samples: HashMap<&str, Vec<PrefillSample>> = HashMap::new();
-    for row in rows.filter(|r| is_success(r.status)) {
+    for row in rows.filter(|r| is_success(r.status) && r.cache_read_tokens == 0) {
         let Some(ttft_ms) = row.ttft_ms else {
             continue;
         };
@@ -1174,6 +1174,27 @@ mod tests {
             cached,
         ];
         assert!(fit_models(rows.iter()).is_empty());
+    }
+
+    #[test]
+    fn cache_hit_rows_do_not_change_the_fit() {
+        let rows = [
+            row("gemma", 4_000, Some(1_000), 200),
+            row("gemma", 8_000, Some(4_000), 200),
+        ];
+        let expected = fit_models(rows.iter()).get("local/gemma").copied().unwrap();
+        let mut cached = row("gemma", 8_000, Some(1), 200);
+        cached.cache_read_tokens = 4_000;
+        let with_cache_hit = [
+            row("gemma", 4_000, Some(1_000), 200),
+            row("gemma", 8_000, Some(4_000), 200),
+            cached,
+        ];
+
+        assert_eq!(
+            fit_models(with_cache_hit.iter()).get("local/gemma"),
+            Some(&expected)
+        );
     }
 
     #[tokio::test]
