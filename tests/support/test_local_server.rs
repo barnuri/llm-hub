@@ -119,7 +119,8 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
 
     if method == "GET" {
         if path == "/health" || path == "/healthz" {
-            let ready = !env_flag("TEST_LOCAL_GATE_NEVER_READY");
+            let ready = !env_flag("TEST_LOCAL_GATE_NEVER_READY")
+                && !model.is_some_and(|model| model.contains("unready"));
             write_response(
                 &mut stream,
                 if ready {

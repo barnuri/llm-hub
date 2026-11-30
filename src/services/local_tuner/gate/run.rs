@@ -345,12 +345,16 @@ async fn wait_gate_ready(
 }
 
 fn classified_load_exit(stderr: &str, status: String) -> LoadFailure {
+    classified_load_exit_for_ram(stderr, status, ram_mb())
+}
+
+fn classified_load_exit_for_ram(stderr: &str, status: String, total_ram_mb: u64) -> LoadFailure {
     if let Some(found) = classify_stderr(stderr) {
         return match found.class {
             StderrClass::NoFit
                 if found
                     .avail_mb
-                    .is_some_and(|value| is_contention(value, ram_mb())) =>
+                    .is_some_and(|value| is_contention(value, total_ram_mb)) =>
             {
                 (
                     GateOutcome::Deferred,
@@ -1019,7 +1023,7 @@ mod tests {
             ),
         ] {
             let (run_outcome, run_verdict, run_reason, _) =
-                classified_load_exit(stderr, "exit 1".to_owned());
+                classified_load_exit_for_ram(stderr, "exit 1".to_owned(), 16_384);
             assert_eq!(
                 run_outcome,
                 if outcome == "deferred" {
