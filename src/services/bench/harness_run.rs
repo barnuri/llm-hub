@@ -196,7 +196,8 @@ fn build_spec(
         Harness::Codex => LaunchArgs::parse(vec![
             model.to_owned(),
             "exec".to_owned(),
-            "--full-auto".to_owned(),
+            "--sandbox".to_owned(),
+            "workspace-write".to_owned(),
             prompt.to_owned(),
         ]),
         Harness::Opencode => {
@@ -515,13 +516,17 @@ mod tests {
             );
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
             let non_interactive = match harness {
-                Harness::Claude => "--dangerously-skip-permissions",
-                Harness::Codex => "--full-auto",
-                Harness::Opencode => "run",
-                Harness::CopilotCli => "--yolo",
-                Harness::Pi => "--print",
+                Harness::Claude => vec!["--dangerously-skip-permissions"],
+                Harness::Codex => vec!["--sandbox", "workspace-write"],
+                Harness::Opencode => vec!["run"],
+                Harness::CopilotCli => vec!["--yolo"],
+                Harness::Pi => vec!["--print"],
             };
-            assert!(spec.args.iter().any(|arg| arg == non_interactive));
+            assert!(
+                spec.args
+                    .windows(non_interactive.len())
+                    .any(|args| args == non_interactive)
+            );
             assert!(spec.env.iter().any(|(name, value)| {
                 name == HubEndpoint::api_key_var() && value == endpoint.api_key()
             }));
