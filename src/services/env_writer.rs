@@ -6,7 +6,7 @@ use crate::utils::atomic_write::write_atomically;
 const PREFIX: &str = "LLM_HUB_";
 /// Profile keys only an operator may set (they run a program or pick the
 /// upstream credential); upsert keeps them as written and never writes them itself.
-const OPERATOR_ONLY_KEYS: [&str; 25] = [
+const OPERATOR_ONLY_KEYS: [&str; 26] = [
     "COMMAND",
     "KIND",
     "REGISTRY",
@@ -31,6 +31,7 @@ const OPERATOR_ONLY_KEYS: [&str; 25] = [
     "TUNER_REGISTRY",
     "TUNER_APPLY_COMMAND",
     "TUNER_APPLY_TIMEOUT_MS",
+    "TUNER_AUTO_APPROVE",
     "BUDGET_MONTHLY_USD",
 ];
 /// Global keys that a profile with the same prefix would otherwise claim.

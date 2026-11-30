@@ -2,6 +2,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::managed_command::ManagedCommand;
+use crate::consts::TUNER_AUTO_APPROVE_DEFAULT_RULES;
+use crate::services::local_tuner::rules::RULE_IDS;
 
 /// Local model tuner settings of one profile. They come only from the operator's `.env`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +16,8 @@ pub struct LocalTunerConfig {
     pub apply_command: Option<Vec<String>>,
     /// `LLM_HUB_<P>_TUNER_APPLY_TIMEOUT_MS`: the hub kills the apply command after this time.
     pub apply_timeout: Duration,
+    /// `LLM_HUB_<P>_TUNER_AUTO_APPROVE`: rule ids that the tuner may apply without a click.
+    pub auto_approve: Vec<String>,
 }
 
 impl Default for LocalTunerConfig {
@@ -23,6 +27,9 @@ impl Default for LocalTunerConfig {
             registry: None,
             apply_command: None,
             apply_timeout: Self::DEFAULT_APPLY_TIMEOUT,
+            auto_approve: TUNER_AUTO_APPROVE_DEFAULT_RULES
+                .map(str::to_string)
+                .to_vec(),
         }
     }
 }
@@ -72,7 +79,29 @@ impl LocalTunerConfig {
                 .map(|raw| PathBuf::from(ManagedCommand::expand_home(raw, home))),
             apply_command,
             apply_timeout,
+            auto_approve: Self::auto_approve(upper, present("TUNER_AUTO_APPROVE"))?,
         })
+    }
+
+    fn auto_approve(upper: &str, raw: Option<String>) -> Result<Vec<String>, String> {
+        let Some(raw) = raw else {
+            return Ok(Self::default().auto_approve);
+        };
+        if raw.eq_ignore_ascii_case("off") {
+            return Ok(Vec::new());
+        }
+        let rules: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|rule| !rule.is_empty())
+            .map(str::to_string)
+            .collect();
+        if let Some(rule) = rules.iter().find(|rule| !RULE_IDS.contains(&rule.as_str())) {
+            return Err(format!(
+                "LLM_HUB_{upper}_TUNER_AUTO_APPROVE contains unknown rule id: {rule}"
+            ));
+        }
+        Ok(rules)
     }
 
     fn prefill_guard(
@@ -143,6 +172,10 @@ mod tests {
                 ("TUNER_REGISTRY", "~/models/registry.txt"),
                 ("TUNER_APPLY_COMMAND", r#"~/bin/sync --restart "two words""#),
                 ("TUNER_APPLY_TIMEOUT_MS", "5000"),
+                (
+                    "TUNER_AUTO_APPROVE",
+                    "cache_reuse_unsupported,ctx_too_large",
+                ),
             ],
             None,
             None,
@@ -162,6 +195,49 @@ mod tests {
             ])
         );
         assert_eq!(config.apply_timeout, Duration::from_secs(5));
+        assert_eq!(
+            config.auto_approve,
+            ["cache_reuse_unsupported", "ctx_too_large"]
+        );
+    }
+
+    #[test]
+    fn tuner_auto_approve_defaults_to_the_safe_rule_list() {
+        let config = parse(&[], None, None).unwrap();
+        assert_eq!(config.auto_approve, ["cache_reuse_unsupported"]);
+    }
+
+    #[test]
+    fn tuner_auto_approve_off_disables_every_rule() {
+        let config = parse(&[("TUNER_AUTO_APPROVE", "off")], None, None).unwrap();
+        assert!(config.auto_approve.is_empty());
+    }
+
+    #[test]
+    fn tuner_auto_approve_replaces_the_default_with_a_custom_list() {
+        let config = parse(
+            &[(
+                "TUNER_AUTO_APPROVE",
+                "stream_stall, cache_reuse_unsupported",
+            )],
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            config.auto_approve,
+            ["stream_stall", "cache_reuse_unsupported"]
+        );
+    }
+
+    #[test]
+    fn tuner_auto_approve_rejects_an_unknown_rule_id() {
+        let error = parse(&[("TUNER_AUTO_APPROVE", "not_a_rule")], None, None).unwrap_err();
+        assert!(
+            error.contains("LLM_HUB_LOCAL_TUNER_AUTO_APPROVE"),
+            "{error}"
+        );
+        assert!(error.contains("not_a_rule"), "{error}");
     }
 
     #[test]

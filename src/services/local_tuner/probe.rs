@@ -14,7 +14,9 @@ use super::rules::{self, ClientStats, RuleInput};
 use crate::configs::ProfileConfig;
 use crate::consts::KEEP_WARM_CLIENT;
 use crate::dependencies::state::AppState;
-use crate::schemas::notification::Notification;
+use crate::schemas::notification::{
+    FlagDiff, Notification, NotificationKind, NotificationSeverity, NotificationStatus,
+};
 use crate::services::stats::RequestOutcome;
 use crate::services::store::{StatsFilter, now_ms};
 
@@ -111,10 +113,114 @@ pub async fn run_once(state: &AppState, now_ms: u64) -> Vec<Notification> {
                 // Without the server's command line, a flag proposal would guess at the flags.
                 found.retain(|n| n.diff.as_ref().is_none_or(|d| d.add.is_empty()));
             }
-            raised.extend(found.into_iter().filter_map(|n| state.notifier().notify(n)));
+            for notification in found {
+                let id_before = state
+                    .notifier()
+                    .get(&notification.id)
+                    .map(|item| item.status);
+                let Some(stored) = state.notifier().notify(notification) else {
+                    continue;
+                };
+                raised.push(stored.clone());
+                if id_before.is_none() && auto_approve_eligible(state, profile, &stored) {
+                    auto_approve(state, stored).await;
+                }
+            }
         }
     }
     raised
+}
+
+fn auto_approve_eligible(
+    state: &AppState,
+    profile: &ProfileConfig,
+    notification: &Notification,
+) -> bool {
+    notification.kind == NotificationKind::Proposal
+        && notification.status == NotificationStatus::Pending
+        && notification.rule.as_ref().is_some_and(|rule| {
+            profile
+                .tuner
+                .auto_approve
+                .iter()
+                .any(|allowed| allowed == rule)
+        })
+        && notification
+            .diff
+            .as_ref()
+            .is_some_and(diff_touches_only_registry_changes)
+        && state.notifier().get(&notification.id).is_some_and(|item| {
+            item.status == NotificationStatus::Pending && item.kind == NotificationKind::Proposal
+        })
+}
+
+fn diff_touches_only_registry_changes(diff: &FlagDiff) -> bool {
+    !diff.add.is_empty() || !diff.remove.is_empty() || diff.ctx.is_some()
+}
+
+async fn auto_approve(state: &AppState, proposal: Notification) {
+    let Some(rule) = proposal.rule.clone() else {
+        return;
+    };
+    let Some(model) = proposal.model.clone() else {
+        return;
+    };
+    let Some(diff) = proposal.diff.clone() else {
+        return;
+    };
+    let result = super::approve::approve(state, &proposal.id).await;
+    let result_text = match &result {
+        Ok(applied) => applied
+            .result
+            .clone()
+            .unwrap_or_else(|| format!("status {:?}", applied.status)),
+        Err(error) => error.to_string(),
+    };
+    let succeeded = result
+        .as_ref()
+        .is_ok_and(|applied| applied.status == NotificationStatus::Applied);
+    let mut audit = Notification {
+        id: format!("tuner:auto-approved:{}", proposal.id),
+        kind: NotificationKind::Custom,
+        source: rules::SOURCE.to_owned(),
+        severity: if succeeded {
+            NotificationSeverity::Info
+        } else {
+            NotificationSeverity::Warning
+        },
+        title: if succeeded {
+            "Tuner proposal applied automatically".to_owned()
+        } else {
+            "Automatic tuner proposal failed".to_owned()
+        },
+        body: format!(
+            "The tuner attempted rule {rule} automatically for model {model}. Flag diff: {}. Result: {result_text}",
+            format_diff(&diff)
+        ),
+        profile: proposal.profile,
+        model: Some(model),
+        rule: Some(rule),
+        diff: Some(diff),
+        actions: Vec::new(),
+        status: NotificationStatus::Pending,
+        created_ms: now_ms(),
+        updated_ms: now_ms(),
+        result: Some(result_text),
+        muted: false,
+    };
+    audit.actions = Notification::default_actions(audit.kind);
+    let _ = state.notifier().notify(audit);
+}
+
+fn format_diff(diff: &FlagDiff) -> String {
+    let mut parts = Vec::new();
+    if !diff.remove.is_empty() {
+        parts.push(format!("remove {}", diff.remove.join(" ")));
+    }
+    if !diff.add.is_empty() {
+        parts.push(format!("add {}", diff.add.join(" ")));
+    }
+    parts.join("; ")
 }
 
 /// Request rows and tool shares of one profile.
@@ -595,6 +701,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cache_reuse_proposal_auto_applies_once_and_notifies() {
+        let server = llama_swap(
+            serde_json::json!({"running": [{"model": "gemma", "state": "ready", "cmd": "llama-server --model /m/gemma.gguf --cache-reuse 256 -ctk q8_0 -ctv q8_0"}]}),
+            "cache_reuse is not supported by this context",
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let registry = dir.path().join("models.txt");
+        std::fs::write(
+            &registry,
+            "gemma|a|b|5|32768|Q4|--jinja --cache-reuse 256\n",
+        )
+        .unwrap();
+        let base = format!("{}/v1", server.uri());
+        let state = state(
+            &[
+                ("LLM_HUB_PROFILES", "local"),
+                ("LLM_HUB_LOCAL_BASE_URL", &base),
+                ("LLM_HUB_LOCAL_TUNER", "true"),
+                ("LLM_HUB_LOCAL_TUNER_REGISTRY", registry.to_str().unwrap()),
+            ],
+            None,
+        );
+
+        run_once(&state, now_ms()).await;
+        let first = std::fs::read_to_string(&registry).unwrap();
+        assert!(
+            first.contains("--cache-reuse 256 --cache-reuse 0"),
+            "{first}"
+        );
+        assert_eq!(
+            state
+                .notifier()
+                .get("tuner:cache_reuse_unsupported:local/gemma")
+                .unwrap()
+                .status,
+            NotificationStatus::Applied
+        );
+        let audit = state
+            .notifier()
+            .list()
+            .into_iter()
+            .find(|item| item.id.starts_with("tuner:auto-approved:"))
+            .unwrap();
+        assert!(
+            audit.body.contains("cache_reuse_unsupported"),
+            "{}",
+            audit.body
+        );
+        assert!(audit.body.contains("gemma"), "{}", audit.body);
+        assert!(audit.body.contains("add --cache-reuse 0"), "{}", audit.body);
+
+        run_once(&state, now_ms() + 1).await;
+        let second = std::fs::read_to_string(&registry).unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[tokio::test]
     async fn registry_ctx_wins_over_the_server() {
         let server = llama_swap(
             serde_json::json!({"running": [{"model": "gemma", "state": "ready", "cmd": Q8_CMD}]}),
@@ -718,6 +882,60 @@ mod tests {
         );
 
         assert!(run_once(&state, now_ms()).await.is_empty());
+    }
+
+    #[test]
+    fn auto_approval_rejects_advisories_off_list_rules_and_non_flag_changes() {
+        let profile = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".to_owned(), "local".to_owned()),
+            (
+                "LLM_HUB_LOCAL_BASE_URL".to_owned(),
+                "http://127.0.0.1:9".to_owned(),
+            ),
+        ]))
+        .unwrap()
+        .profile("local")
+        .unwrap()
+        .clone();
+        let state = state(&[], None);
+        let proposal = |kind, rule, diff| Notification {
+            id: "tuner:test".into(),
+            kind,
+            source: rules::SOURCE.into(),
+            severity: NotificationSeverity::Warning,
+            title: "test".into(),
+            body: "test".into(),
+            profile: Some("local".into()),
+            model: Some("gemma".into()),
+            rule: Some(rule.into()),
+            diff: Some(diff),
+            actions: Notification::default_actions(kind),
+            status: NotificationStatus::Pending,
+            created_ms: 1,
+            updated_ms: 1,
+            result: None,
+            muted: false,
+        };
+        let flag_diff = FlagDiff {
+            add: vec!["--cache-reuse".into(), "0".into()],
+            ..FlagDiff::default()
+        };
+        for notification in [
+            proposal(
+                NotificationKind::Advisory,
+                "cache_reuse_unsupported",
+                flag_diff.clone(),
+            ),
+            proposal(NotificationKind::Proposal, "kv_cache_q8", flag_diff.clone()),
+            proposal(
+                NotificationKind::Proposal,
+                "cache_reuse_unsupported",
+                FlagDiff::default(),
+            ),
+        ] {
+            state.notifier().notify(notification.clone());
+            assert!(!auto_approve_eligible(&state, &profile, &notification));
+        }
     }
 
     #[test]

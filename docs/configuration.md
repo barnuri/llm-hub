@@ -102,6 +102,7 @@ Profiles page keeps them.
 | `LLM_HUB_<NAME>_TUNER_REGISTRY` | none | The pipe-delimited model registry that Approve edits. `~/` is expanded. Without it, Approve answers 409. |
 | `LLM_HUB_<NAME>_TUNER_APPLY_COMMAND` | none | Command that runs after an approved registry edit, for example a script that regenerates the llama-swap config and restarts it. Quotes and `~/` work. It runs without a shell. |
 | `LLM_HUB_<NAME>_TUNER_APPLY_TIMEOUT_MS` | `120000` | The hub kills the apply command after this time and marks the proposal `failed`. Must be above 0. |
+| `LLM_HUB_<NAME>_TUNER_AUTO_APPROVE` | `cache_reuse_unsupported` | Comma-separated rule ids that may apply automatically. The default list contains only `cache_reuse_unsupported`. `off` disables automatic approval. A custom list replaces the default, and an unknown id fails the config load. The tuner never auto-approves advisories. Diffs may touch only registry columns 5 and 7. The default list excludes rules that change context, memory or quality. |
 
 ## Notifications
 

@@ -24,6 +24,17 @@ const RULE_HARNESS_ADVICE: &str = "harness_advice";
 const RULE_DOES_NOT_FIT: &str = "does_not_fit";
 const RULE_STREAM_STALL: &str = "stream_stall";
 
+/// Every rule id accepted by tuner auto-approval configuration.
+pub const RULE_IDS: [&str; 7] = [
+    RULE_KV_CACHE_Q8,
+    RULE_CACHE_REUSE,
+    RULE_CTX_TOO_LARGE,
+    RULE_TOOL_SCHEMA_HEAVY,
+    RULE_HARNESS_ADVICE,
+    RULE_DOES_NOT_FIT,
+    RULE_STREAM_STALL,
+];
+
 const CACHE_TYPE_K: [&str; 2] = ["--cache-type-k", "-ctk"];
 const CACHE_TYPE_V: [&str; 2] = ["--cache-type-v", "-ctv"];
 const CACHE_REUSE: [&str; 1] = ["--cache-reuse"];

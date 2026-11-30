@@ -3,8 +3,8 @@
 A local model can look healthy and still fail inside a coding agent. An agent sends a large prompt
 on every turn, and a local server may need many minutes to prefill it. The client gives up first,
 and the user sees no answer. The local tuner measures how fast each local model prefills, warns
-before a request cannot finish, and proposes server flag changes. It never applies a change
-without your approval.
+before a request cannot finish, and proposes server flag changes. By default, it automatically applies only the
+`cache_reuse_unsupported` proposal. Every other proposal needs your approval.
 
 The tuner has three parts:
 
@@ -157,6 +157,20 @@ they use `LLM_HUB_<NAME>_FIRST_BYTE_TIMEOUT_MS` when it is above 0, else
 | `tool_schema_heavy` | advisory (info) | Tool definitions make up more than 50% of the prompt bytes of the model's successful requests in the last 7 days. The hub records prompt shapes in the SQLite store only, so with `LLM_HUB_STORE=json` this rule never fires. | Advice: use fewer MCP tools, or the client's bare mode. |
 | `harness_advice` | advisory (info) | For one client with at least 5 requests and a measured median prompt (failed calls that report no prompt tokens are left out of the median): a confident fit says the client's median prompt needs longer than the budget, or at least 30% of the client's requests to the model failed. A request counts as failed when it answered 5xx, 408 or 499, or succeeded without a first byte and without output tokens. Requests without a client signature do not count. | Advice: send a smaller prompt, use a client that sends this model smaller prompts, or switch to another local model whose confident fit meets the budget. One notification per client and model. |
 | `does_not_fit` | advisory (warning) | A confident fit says a 20,000-token prompt (a bare agent prompt) needs longer than the budget. | Verdict: use the model for short chat only, or remove it. When it fires, the rule skips `harness_advice` for that model. |
+
+`LLM_HUB_<NAME>_TUNER_AUTO_APPROVE` controls automatic approval. When it is unset, the allowlist
+contains only `cache_reuse_unsupported`. Set it to `off` to disable automatic approval. Otherwise,
+set a comma-separated list of rule ids to replace the default allowlist. An unknown rule id stops
+the hub config load with an error that names the id.
+
+Only proposals can auto-approve. The proposal must be pending and not already applied, and its rule
+must be on the allowlist. Its diff must touch only registry columns 5 and 7, the same columns that
+manual Approve can change. The tuner runs the same registry edit and apply command once for that
+proposal id. It does not auto-approve advisories. The default list does not contain a rule that
+changes context, memory or quality.
+
+Every automatic approval writes a separate notification. It identifies the action as automatic and
+includes the rule id, model and flag diff. Review that notification to inspect or revert the change.
 
 A proposal or advisory keeps one id per rule, profile and model (and client, for
 `harness_advice`): `tuner:<rule>:<profile>/<model>[:<client>]`. A later probe pass refreshes the
