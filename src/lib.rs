@@ -186,7 +186,6 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
     let store = open_store(&config).map_err(|e| format!("store error: {e}"))?;
 
     let bind = format!("{}:{}", config.bind, config.port);
-    let auto_update = config.auto_update;
     let state =
         AppState::new_in(config, store, runtime).map_err(|e| format!("startup error: {e}"))?;
 
@@ -212,7 +211,7 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
     let managed = std::sync::Arc::clone(state.managed());
     let local_pool = std::sync::Arc::clone(state.local_pool());
     let restart_notify = state.restart_notify();
-    services::update::spawn_auto_update(auto_update, std::sync::Arc::clone(&restart_notify));
+    services::update::spawn_auto_update(state.clone());
     services::config_reload::spawn_env_watcher(
         state.clone(),
         std::sync::Arc::clone(&restart_notify),
@@ -745,6 +744,11 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::set_keep_warm))
         .routes(routes!(admin::set_media_fallback))
         .routes(routes!(admin::restart_server))
+        .routes(routes!(routes::update::status))
+        .routes(routes!(routes::update::check))
+        .routes(routes!(routes::update::install))
+        .routes(routes!(routes::update::set_auto))
+        .routes(routes!(routes::update::set_schedule))
         .routes(routes!(routes::extensions::list))
         .routes(routes!(routes::extensions::set_extension))
         .routes(routes!(routes::extensions::set_rule))
@@ -1185,6 +1189,26 @@ mod tests {
 
         assert_eq!(with_key.status().as_u16(), 400);
         assert_eq!(without_key.status().as_u16(), 401);
+    }
+
+    #[tokio::test]
+    async fn update_routes_are_protected() {
+        let base = serve_hub_with_auth().await;
+        let client = crate::services::http_client::client();
+        for path in [
+            "/api/update",
+            "/api/update/check",
+            "/api/update/install",
+            "/api/update/auto",
+        ] {
+            let request = if path == "/api/update" {
+                client.get(format!("{base}{path}"))
+            } else {
+                client.post(format!("{base}{path}"))
+            };
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status().as_u16(), 401, "{path}");
+        }
     }
 
     #[tokio::test]

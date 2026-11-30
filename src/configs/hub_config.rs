@@ -55,6 +55,8 @@ pub struct HubConfig {
     pub store_kind: String,
     pub store_path: Option<String>,
     pub auto_update: bool,
+    /// Validated `LLM_HUB_UPDATE_SCHEDULE` text.
+    pub update_schedule: String,
     /// Reject individual Copilot endpoints and require business for native sessions.
     pub copilot_business_only: bool,
     /// Inject `role:"assistant"` into the first streamed delta when the
@@ -286,6 +288,13 @@ impl HubConfig {
             store_kind: get("STORE").unwrap_or_else(|| "sqlite".to_string()),
             store_path: get("STORE_PATH").filter(|v| !v.is_empty()),
             auto_update: get("AUTO_UPDATE").is_none_or(|v| !is_falsy(&v)),
+            update_schedule: {
+                let schedule = get("UPDATE_SCHEDULE")
+                    .unwrap_or_else(|| crate::services::update_schedule::DEFAULT_SCHEDULE.into());
+                crate::services::update_schedule::UpdateSchedule::parse(&schedule)
+                    .map_err(|error| format!("LLM_HUB_UPDATE_SCHEDULE {error}"))?;
+                schedule
+            },
             copilot_business_only,
             stream_role_inject: get("STREAM_ROLE").is_none_or(|v| !is_falsy(&v)),
             copilot_guard_models: get("COPILOT_GUARD_MODELS").map_or_else(
@@ -986,6 +995,21 @@ mod tests {
     fn auto_update_defaults_on() {
         let cfg = HubConfig::from_map(&base_vars()).unwrap();
         assert!(cfg.auto_update);
+    }
+
+    #[test]
+    fn update_schedule_defaults_to_daily_and_validates_config() {
+        assert_eq!(
+            HubConfig::from_map(&base_vars()).unwrap().update_schedule,
+            "24h"
+        );
+        let mut vars = base_vars();
+        vars.insert("LLM_HUB_UPDATE_SCHEDULE".into(), "bad".into());
+        assert!(
+            HubConfig::from_map(&vars)
+                .unwrap_err()
+                .contains("invalid update schedule")
+        );
     }
 
     #[test]

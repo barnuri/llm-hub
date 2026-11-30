@@ -3346,6 +3346,223 @@
         }
       }
     },
+    "/api/update": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get update status",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "description": "Current update status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/auto": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Set automatic updates",
+        "operationId": "set_auto",
+        "requestBody": {
+          "description": "Auto-update switch",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAutoInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Update status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/check": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Check for an update",
+        "operationId": "check",
+        "responses": {
+          "200": {
+            "description": "Update status after the check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/install": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Install an available update",
+        "operationId": "install",
+        "responses": {
+          "200": {
+            "description": "Update status after the install attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/update/schedule": {
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Set update schedule",
+        "operationId": "set_schedule",
+        "requestBody": {
+          "description": "Preset or 5-field cron schedule",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScheduleInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Update status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid schedule.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/usage": {
       "get": {
         "tags": [
@@ -4964,6 +5181,30 @@
           "engine": {
             "type": "string",
             "description": "The engine name: `llama` or `mistralrs`."
+          }
+        }
+      },
+      "UpdateAutoInput": {
+        "type": "object",
+        "description": "Request to enable or disable automatic updates.",
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateScheduleInput": {
+        "type": "object",
+        "description": "Request to change the automatic update check schedule.",
+        "required": [
+          "schedule"
+        ],
+        "properties": {
+          "schedule": {
+            "type": "string"
           }
         }
       }

@@ -79,6 +79,42 @@ export interface KeepWarmFigures {
   readonly persisted: boolean;
 }
 
+export type UpdateInstallPath = "handover" | "swap";
+
+export interface UpdateChange {
+  readonly subject: string;
+  readonly sha: string;
+  readonly author: string | null;
+  readonly url: string;
+}
+
+export interface UpdateResult {
+  readonly kind: "applied" | "up_to_date" | "available" | "failed" | "skipped";
+  readonly message: string;
+  readonly at_ms: number;
+}
+
+export interface UpdateStatus {
+  readonly current_version: string;
+  readonly latest_version: string | null;
+  readonly up_to_date: boolean | null;
+  readonly auto_update: boolean;
+  readonly auto_update_overridden_by_env: boolean;
+  readonly schedule: string;
+  readonly schedule_overridden_by_env: boolean;
+  readonly schedule_presets: readonly string[];
+  readonly next_check_at: number | null;
+  readonly readonly: boolean;
+  readonly source_install: boolean;
+  readonly checking: boolean;
+  readonly last_check_ms: number | null;
+  readonly last_result: UpdateResult | null;
+  readonly last_install_path: UpdateInstallPath | null;
+  readonly changes: readonly UpdateChange[];
+  readonly changes_truncated: number;
+  readonly compare_url: string;
+}
+
 export interface HubMeta {
   readonly profiles: readonly ProfileRow[];
   /** Default fallback chain of model ids, tried in order on failure. */

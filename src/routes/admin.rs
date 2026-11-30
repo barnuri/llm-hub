@@ -995,7 +995,7 @@ fn generate_key() -> String {
     format!("sk-hub-{}", to_hex(&bytes))
 }
 
-fn reload_config(state: &AppState) -> Result<(), AppError> {
+pub(crate) fn reload_config(state: &AppState) -> Result<(), AppError> {
     crate::services::config_reload::reload(state)
         .map(|_| ())
         .map_err(AppError::Internal)

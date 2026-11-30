@@ -13,7 +13,8 @@ Boolean flags accept `1`, `true`, `yes`, `on` and `0`, `false`, `no`, `off`.
 | `LLM_HUB_PORT` | `8410` | Listen port. The service sets `8888`. |
 | `LLM_HUB_MASTER_KEY` | unset | Key required on `/v1/*` and `/api/*`. Unset with no hub keys means no auth. See [Hub authentication](http-api.md#hub-authentication). |
 | `LLM_HUB_CONFIG_READONLY` | `false` | Block UI and API writes to `.env`. |
-| `LLM_HUB_AUTO_UPDATE` | `true` | Install updates on startup and once a day. `false` only logs a notice. See [Updates](service-and-updates.md#updates). |
+| `LLM_HUB_AUTO_UPDATE` | `true` | Install updates after startup and on the configured schedule. `false` keeps checks report-only. The **Settings → Update** switch writes this variable to `.env`. See [Updates](service-and-updates.md#updates). |
+| `LLM_HUB_UPDATE_SCHEDULE` | `24h` | `1h`, `6h`, `12h`, or `24h`, or a five-field UTC cron expression such as `15 3 * * 1-5`. The **Settings → Update** page writes this variable to `.env`. |
 | `LLM_HUB_PROFILES` | found from `*_BASE_URL` | Comma-separated profile names. Sets order and subset, and keeps dashed names. |
 
 ## Routing and streaming

@@ -43,6 +43,7 @@ use crate::services::smart_auto_live::SmartAutoLive;
 use crate::services::smart_auto_rules::SmartAutoRulesStore;
 use crate::services::stats::{RequestOutcome, StatsRegistry};
 use crate::services::store::{Store, now_ms, store_dir};
+use crate::services::update_status::UpdateStatus;
 use crate::services::upstream::build_clients;
 
 pub struct CachedModels {
@@ -79,6 +80,10 @@ struct Inner {
     first_refresh: tokio::sync::OnceCell<()>,
     /// Fired to trigger graceful shutdown (auto-update, env watcher, /api/restart).
     restart_notify: Arc<tokio::sync::Notify>,
+    /// Durable status for scheduled and on-demand update checks.
+    update_status: Arc<UpdateStatus>,
+    /// Wakes the scheduler after the update schedule is changed through the API.
+    update_schedule_notify: Arc<tokio::sync::Notify>,
     managed: Arc<ProcessManager>,
     /// The model processes of the `KIND=local` profiles.
     local_pool: Arc<LocalPool>,
@@ -192,6 +197,7 @@ impl AppState {
             }
         }
         let selection_log = SelectionLog::open(store.clone());
+        let update_status = Arc::new(UpdateStatus::load(store.as_ref()));
         let notifier = Notifier::new(&config.notify, store.as_ref().map(Arc::clone));
         let smart_auto_rules = SmartAutoRulesStore::open(
             &store_dir(config.store_path.as_deref()),
@@ -224,6 +230,8 @@ impl AppState {
             copilot_catalogs: DashMap::new(),
             first_refresh: tokio::sync::OnceCell::new(),
             restart_notify: Arc::new(tokio::sync::Notify::new()),
+            update_status,
+            update_schedule_notify: Arc::new(tokio::sync::Notify::new()),
             managed: Arc::new(ProcessManager::new(runtime.logs_dir(), timings)),
             local_pool,
             copilot_sessions: CopilotSessionCache::new(Arc::clone(&credentials), Arc::clone(&gh)),
@@ -771,6 +779,16 @@ impl AppState {
 
     pub fn restart_notify(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.0.restart_notify)
+    }
+
+    /// The status shared by scheduled and on-demand update checks.
+    pub fn update_status(&self) -> &Arc<UpdateStatus> {
+        &self.0.update_status
+    }
+
+    /// Wakes the updater after a schedule change.
+    pub fn update_schedule_notify(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.0.update_schedule_notify)
     }
 
     /// Sets the health flag of `profile`. A flip to unhealthy, or back to healthy, notifies with `reason`.

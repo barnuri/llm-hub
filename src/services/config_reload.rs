@@ -137,6 +137,7 @@ mod tests {
             store_kind: "sqlite".into(),
             store_path: None,
             auto_update: false,
+            update_schedule: crate::services::update_schedule::DEFAULT_SCHEDULE.into(),
             copilot_business_only: false,
             stream_role_inject: true,
             copilot_guard_models: vec![],
