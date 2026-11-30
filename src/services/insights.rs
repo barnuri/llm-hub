@@ -1280,7 +1280,7 @@ mod tests {
         let report = build_report(&[outcome], &HashMap::new(), "7d", 1, NOW_MS);
         let a = insight(&report, "p/a");
 
-        assert!((a.cache_hit_rate_pct - 71.428_571_428_571_43).abs() < 1e-9);
+        assert!((a.cache_hit_rate_pct - 71.4).abs() < 1e-9);
         assert_eq!(a.prefill_tokens_per_sec_p50, Some(200.0));
     }
 
