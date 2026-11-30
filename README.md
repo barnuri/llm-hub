@@ -97,6 +97,7 @@ command when `bunx` is on PATH, and another asserts every `operationId` is uniqu
 - [GitHub Copilot](docs/github-copilot.md): native Copilot auth, model limits and the usage API.
 - [Copilot Auto](docs/copilot-auto.md): how `copilot/auto` picks a model, and what hydra is.
 - [Coding agents](docs/coding-agents.md): the five harness commands, their environment and a shell wrapper.
+- [IDE setup](docs/ide/README.md): VS Code, JetBrains IDEs, Zed, Cursor and compatible extensions.
 - [HTTP API](docs/http-api.md): routes, control headers and hub authentication. The generated spec is in [API docs](#api-docs).
 - [Anthropic Messages](docs/anthropic-messages.md): the translated `/v1/messages` route and its limits.
 - [Fallbacks and transforms](docs/fallbacks-and-transforms.md): fallback chains and request changes.

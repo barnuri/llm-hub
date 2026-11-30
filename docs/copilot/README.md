@@ -105,6 +105,7 @@ llm-hub shows the price per 1 million tokens for each model. Open the **Models**
 ## Next
 
 - [Integration](integration.md): how llm-hub connects to Copilot.
+- [IDE setup](../ide/README.md): use Copilot models from popular IDEs and extensions.
 - [Claude Code guide](claude-cli.md): more about `llm-hub claude`.
 - [GitHub Copilot reference](../github-copilot.md): every setting.
 - [Troubleshooting](../troubleshooting.md): when something breaks.
