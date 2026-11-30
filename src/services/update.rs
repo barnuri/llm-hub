@@ -106,7 +106,7 @@ pub fn spawn_auto_update(state: AppState) {
                     state.update_status().set_next_check_at(
                         next.duration_since(std::time::SystemTime::UNIX_EPOCH)
                             .ok()
-                            .map(|duration| duration.as_millis() as u64),
+                            .and_then(|duration| u64::try_from(duration.as_millis()).ok()),
                     );
                     match next.duration_since(std::time::SystemTime::now()) {
                         Ok(delay) => {
@@ -122,7 +122,7 @@ pub fn spawn_auto_update(state: AppState) {
                 Err(error) => {
                     state.update_status().set_next_check_at(None);
                     tracing::warn!(%error, "cannot schedule the next update check");
-                    tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+                    tokio::time::sleep(std::time::Duration::from_hours(1)).await;
                 }
             }
         }

@@ -11,7 +11,7 @@ pub const DEFAULT_SCHEDULE: &str = "24h";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateSchedule {
     Every(Duration),
-    Cron(CronSchedule),
+    Cron(Box<CronSchedule>),
 }
 
 impl UpdateSchedule {
@@ -23,14 +23,16 @@ impl UpdateSchedule {
         if let Some(hours) = value
             .strip_suffix('h')
             .and_then(|raw| raw.parse::<u64>().ok())
+            && Self::PRESETS.contains(&value)
         {
-            if Self::PRESETS.contains(&value) {
-                return Ok(Self::Every(Duration::from_secs(hours * SECONDS_PER_HOUR)));
-            }
+            return Ok(Self::Every(Duration::from_secs(hours * SECONDS_PER_HOUR)));
         }
-        CronSchedule::parse(value).map(Self::Cron).map_err(|error| {
+        CronSchedule::parse(value)
+            .map(Box::new)
+            .map(Self::Cron)
+            .map_err(|error| {
             format!(
-                "invalid update schedule '{value}': {error}; use 1h, 6h, 12h, 24h, or a 5-field cron expression"
+                "invalid update schedule '{value}': {error}; use 1h, 6h, 12h, 24h, or a valid 5-field cron expression"
             )
         })
     }
@@ -223,13 +225,13 @@ impl Civil {
     fn from_unix(seconds: u64) -> Self {
         let days = seconds / SECONDS_PER_DAY;
         let seconds_today = seconds % SECONDS_PER_DAY;
-        let (year, month, day) = civil_date(days as i64);
+        let (year, month, day) = civil_date(i64::try_from(days).expect("Unix days fit in i64"));
         let _ = year;
         Self {
             minute: ((seconds_today % SECONDS_PER_HOUR) / SECONDS_PER_MINUTE) as u16,
             hour: (seconds_today / SECONDS_PER_HOUR) as u16,
-            day: day as u16,
-            month: month as u16,
+            day,
+            month,
             weekday: ((days + 4) % 7) as u16,
         }
     }
@@ -238,7 +240,7 @@ impl Civil {
 fn civil_date(days: i64) -> (i64, u16, u16) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * DAYS_PER_400_YEARS as i64;
+    let day_of_era = z - era * i64::try_from(DAYS_PER_400_YEARS).expect("cycle days fit in i64");
     let year_of_era =
         (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let mut year = year_of_era + era * 400;
@@ -247,7 +249,11 @@ fn civil_date(days: i64) -> (i64, u16, u16) {
     let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
     let month = month_prime + if month_prime < 10 { 3 } else { -9 };
     year += i64::from(month <= 2);
-    (year, month as u16, day as u16)
+    (
+        year,
+        u16::try_from(month).expect("civil month fits in u16"),
+        u16::try_from(day).expect("civil day fits in u16"),
+    )
 }
 
 fn system_time_unix_secs(time: SystemTime) -> Result<u64, String> {
@@ -310,6 +316,6 @@ mod tests {
     fn cron_steps_lists_and_sunday_match() {
         assert!(UpdateSchedule::parse("*/15 1,3 1-3 1 0").is_ok());
         let schedule = UpdateSchedule::parse("0 0 * * 7").unwrap();
-        assert_eq!(schedule.next_after(at(0)).unwrap(), at(4 * SECONDS_PER_DAY));
+        assert_eq!(schedule.next_after(at(0)).unwrap(), at(3 * SECONDS_PER_DAY));
     }
 }
