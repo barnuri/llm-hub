@@ -190,7 +190,7 @@ fn fit_models<'a>(rows: impl Iterator<Item = &'a RequestOutcome>) -> HashMap<Str
         let Some(ttft_ms) = row.ttft_ms else {
             continue;
         };
-        let tokens = row.tokens_in.saturating_sub(row.cache_read_tokens);
+        let tokens = crate::services::stats::uncached_input_for(row);
         if tokens == 0 {
             continue;
         }

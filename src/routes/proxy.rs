@@ -2424,6 +2424,7 @@ async fn review_deliver(
         tokens_out: count("/completion_tokens"),
         cache_read_tokens: count("/prompt_tokens_details/cached_tokens"),
         cache_write_tokens: usage.map_or(0, crate::services::stats::cache_write_in),
+        uncached_input_tokens: None,
         error: None,
         client,
         session_id,
@@ -3165,6 +3166,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         tokens_out: usage.tokens_out,
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
+        uncached_input_tokens: None,
         error: (!call.ok).then(|| error_reason(call.status, call.raw)),
         client: Some(call.client.to_string()),
         session_id: call.session_id,
@@ -3886,6 +3888,7 @@ fn build_response(
         tokens_out: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        uncached_input_tokens: None,
         error: None,
         client,
         session_id,
@@ -3990,6 +3993,7 @@ fn build_response(
             tokens_out: usage.tokens_out,
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
+            uncached_input_tokens: None,
             error: (outcome_seed.status >= ERROR_STATUS_MIN)
                 .then(|| error_reason(outcome_seed.status, &summary.tail)),
             ..outcome_seed
@@ -4441,6 +4445,7 @@ async fn build_anthropic_response(
         tokens_out: usage.tokens_out,
         cache_read_tokens: usage.cache_read_tokens,
         cache_write_tokens: usage.cache_write_tokens,
+        uncached_input_tokens: None,
         session_id,
         error: (status.as_u16() >= ERROR_STATUS_MIN).then(|| {
             if overflowed {
@@ -4633,6 +4638,7 @@ fn record_failure(
         tokens_out: 0,
         cache_read_tokens: 0,
         cache_write_tokens: 0,
+        uncached_input_tokens: None,
         error: Some(reason),
         client,
         session_id,

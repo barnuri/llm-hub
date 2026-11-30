@@ -1178,6 +1178,7 @@ mod tests {
             tokens_out: 100,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: (status >= ERROR_STATUS_MIN).then(|| format!("boom {status}")),
             client: None,
             session_id: None,

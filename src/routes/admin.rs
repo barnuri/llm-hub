@@ -1385,6 +1385,7 @@ mod tests {
             tokens_out: 100,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: (status >= 400).then(|| format!("{model_key} failed with {status}")),
             client: None,
             session_id: None,

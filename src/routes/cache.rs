@@ -88,6 +88,7 @@ mod tests {
                 tokens_out: 1,
                 cache_read_tokens: 10_000,
                 cache_write_tokens: 0,
+                uncached_input_tokens: None,
                 error: None,
                 client: Some("claude".to_owned()),
                 session_id: None,
