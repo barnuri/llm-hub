@@ -49,7 +49,9 @@ pub fn fingerprint(
             .map_err(|err| format!("cannot read model modification time: {err}"))?
             .duration_since(UNIX_EPOCH)
             .map_err(|_| "model modification time precedes the Unix epoch".to_owned())?
-            .as_secs() as i64,
+            .as_secs()
+            .try_into()
+            .map_err(|_| "model modification time does not fit in i64".to_owned())?,
     };
     let launcher = argv_template(row, argv, port);
     let engine = match engine_bin {

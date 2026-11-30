@@ -202,9 +202,7 @@ async fn auto_approve(state: &AppState, proposal: Notification) {
         },
         body: format!(
             "The tuner attempted rule {rule} automatically for model {model}. Flag diff: {}. Result: {result_text}",
-            diff.as_ref()
-                .map(format_diff)
-                .unwrap_or_else(|| "none".to_owned())
+            diff.as_ref().map_or_else(|| "none".to_owned(), format_diff)
         ),
         profile: proposal.profile,
         model: Some(model),
@@ -471,8 +469,7 @@ struct RuleEvidence<'a> {
 fn rule_input(profile: &ProfileConfig, model: &str, evidence: &RuleEvidence<'_>) -> RuleInput {
     let qualified = format!("{}/{model}", profile.name);
     let configured_engine = state_row(profile, model)
-        .map(|row| row.engine.as_str().to_owned())
-        .unwrap_or_else(|| "llama".to_owned());
+        .map_or_else(|| "llama".to_owned(), |row| row.engine.as_str().to_owned());
     let gate_records = evidence
         .gate_records
         .iter()

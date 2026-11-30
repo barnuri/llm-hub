@@ -1697,7 +1697,7 @@
           "required": true
         },
         "responses": {
-          "200": {
+          "202": {
             "description": "The gate started",
             "content": {
               "application/json": {

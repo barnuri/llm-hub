@@ -147,10 +147,10 @@ fn gate_verdict(input: &RuleInput) -> Option<Notification> {
     {
         return None;
     }
-    if !record
+    if record
         .fingerprint
         .as_ref()
-        .is_some_and(|value| input.gate_fingerprints.get(engine) == Some(value))
+        .is_none_or(|value| input.gate_fingerprints.get(engine) != Some(value))
     {
         return None;
     }

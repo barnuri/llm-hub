@@ -57,6 +57,10 @@ impl std::error::Error for ApproveError {}
 ///
 /// # Errors
 /// An [`ApproveError`] when the notification cannot be approved; its status then stays unchanged.
+#[allow(
+    clippy::too_many_lines,
+    reason = "approval owns the complete state transition"
+)]
 pub async fn approve(state: &AppState, id: &str) -> Result<Notification, ApproveError> {
     let notifier = state.notifier();
     let notification = notifier.get(id).ok_or(ApproveError::NotFound)?;
@@ -213,8 +217,7 @@ async fn run_gate(state: &AppState, profile: &str, model: &str) -> (Notification
     let engine = rows
         .iter()
         .find(|row| row.id == model)
-        .map(|row| row.engine)
-        .unwrap_or(Engine::Llama);
+        .map_or(Engine::Llama, |row| row.engine);
     let record = crate::services::local_tuner::gate::run::run(
         state.local_pool(),
         profile,

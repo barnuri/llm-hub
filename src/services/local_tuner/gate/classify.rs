@@ -132,6 +132,12 @@ fn bad_flag(line: &str, lower: &str) -> Option<String> {
 
 /// Returns true when available memory is below the contention threshold.
 #[must_use]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "the RAM threshold is intentionally rounded down to whole MiB"
+)]
 pub fn is_contention(avail_mb: u64, total_ram_mb: u64) -> bool {
     let threshold = (total_ram_mb as f64 * 0.75 * 0.85).floor() as u64;
     avail_mb < threshold

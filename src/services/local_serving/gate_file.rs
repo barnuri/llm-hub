@@ -89,6 +89,7 @@ pub fn gate_passed(text: &str, id: &str, path: &Path, size: u64, mtime: Option<u
 }
 
 /// Returns the latest parseable record for each model row.
+#[cfg(test)]
 pub fn latest_by_row(text: &str) -> HashMap<String, GateRecord> {
     let mut latest = HashMap::new();
     for line in text.lines() {

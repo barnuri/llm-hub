@@ -70,9 +70,9 @@ impl GateLimits {
     #[must_use]
     pub const fn production() -> Self {
         Self {
-            load: std::time::Duration::from_secs(120),
-            smoke: std::time::Duration::from_secs(60),
-            scale: std::time::Duration::from_secs(120),
+            load: std::time::Duration::from_mins(2),
+            smoke: std::time::Duration::from_mins(1),
+            scale: std::time::Duration::from_mins(2),
         }
     }
 
@@ -102,9 +102,9 @@ mod tests {
         assert_eq!(
             GateLimits::production(),
             GateLimits {
-                load: std::time::Duration::from_secs(120),
-                smoke: std::time::Duration::from_secs(60),
-                scale: std::time::Duration::from_secs(120),
+                load: std::time::Duration::from_mins(2),
+                smoke: std::time::Duration::from_mins(1),
+                scale: std::time::Duration::from_mins(2),
             }
         );
     }
@@ -118,7 +118,7 @@ mod tests {
                 std::time::Duration::from_secs(3),
             ),
             GateLimits {
-                load: std::time::Duration::from_secs(120),
+                load: std::time::Duration::from_mins(2),
                 smoke: std::time::Duration::from_secs(2),
                 scale: std::time::Duration::from_secs(3),
             }

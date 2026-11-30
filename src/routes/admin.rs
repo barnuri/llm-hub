@@ -167,7 +167,7 @@ pub struct RunLocalGateInput {
     pub engine: Option<String>,
 }
 
-#[utoipa::path(post, path = "/api/local/models/{profile}/{model}/gate", tag = "models", summary = "Run a local model gate", params(("profile" = String, Path, description = "Local profile name"), ("model" = String, Path, description = "Registry model id")), request_body(content = RunLocalGateInput, description = "Optional engine selection", content_type = "application/json"), responses((status = 200, description = "The gate started", body = Object), (status = 400, description = "Invalid engine or model file.", body = ErrorBody), (status = 404, description = "Unknown local profile or model.", body = ErrorBody), (status = 409, description = "The model is running or already being gated.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+#[utoipa::path(post, path = "/api/local/models/{profile}/{model}/gate", tag = "models", summary = "Run a local model gate", params(("profile" = String, Path, description = "Local profile name"), ("model" = String, Path, description = "Registry model id")), request_body(content = RunLocalGateInput, description = "Optional engine selection", content_type = "application/json"), responses((status = 202, description = "The gate started", body = Object), (status = 400, description = "Invalid engine or model file.", body = ErrorBody), (status = 404, description = "Unknown local profile or model.", body = ErrorBody), (status = 409, description = "The model is running or already being gated.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn run_local_model_gate(
     State(state): State<AppState>,
     UrlPath((profile, model)): UrlPath<(String, String)>,
@@ -215,7 +215,7 @@ pub async fn run_local_model_gate(
         .await;
     });
     Ok((
-        StatusCode::OK,
+        StatusCode::ACCEPTED,
         Json(json!({
             "ok": true,
             "profile": profile,

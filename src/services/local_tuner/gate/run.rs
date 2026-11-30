@@ -46,6 +46,10 @@ pub(crate) async fn run(
     record.and_append(&config.gate_file)
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "gate preflight and stages form one run flow"
+)]
 async fn run_with_limits(
     pool: &LocalPool,
     profile: &str,
@@ -127,7 +131,7 @@ async fn run_with_limits(
     ) {
         Ok(argv) => argv,
         Err(reason) => {
-            return argv_failure_record(model, engine, started, &model_file, reason);
+            return argv_failure_record(model, engine, started, &model_file, &reason);
         }
     };
     let fingerprint = match fingerprint_value(&gate_row, &argv, port, &model_file) {
@@ -186,6 +190,7 @@ async fn run_with_limits(
 
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "the gate stages share one owned run context"
 )]
 async fn run_started(
@@ -231,7 +236,7 @@ async fn run_started(
     )
     .await;
     let mut metrics = json!({"load_s": load_s});
-    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Smoke, smoke) {
+    if let Err(result) = record_stage_success(&mut metrics, &StageMetric::Smoke, smoke) {
         terminate(child).await;
         return request_result_record(
             row,
@@ -254,7 +259,7 @@ async fn run_started(
         log_path,
     )
     .await;
-    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Scale10k, scale_10k) {
+    if let Err(result) = record_stage_success(&mut metrics, &StageMetric::Scale10k, scale_10k) {
         terminate(child).await;
         return request_result_record(
             row,
@@ -277,7 +282,7 @@ async fn run_started(
         log_path,
     )
     .await;
-    if let Err(result) = record_stage_success(&mut metrics, StageMetric::Scale20k, scale_20k) {
+    if let Err(result) = record_stage_success(&mut metrics, &StageMetric::Scale20k, scale_20k) {
         terminate(child).await;
         return request_result_record(
             row,
@@ -333,22 +338,22 @@ async fn wait_gate_ready(
             terminate(child).await;
             Err(classified_load_exit(
                 &read_log_tail(log_path),
-                "after classified stderr".to_owned(),
+                "after classified stderr",
             ))
         }
         Err(NotReady::Exited(status)) => Err(classified_load_exit(
             &read_log_tail(log_path),
-            status.to_string(),
+            &status.to_string(),
         )),
         Err(NotReady::TimedOut) => Err(load_timeout(&read_log_tail(log_path))),
     }
 }
 
-fn classified_load_exit(stderr: &str, status: String) -> LoadFailure {
+fn classified_load_exit(stderr: &str, status: &str) -> LoadFailure {
     classified_load_exit_for_ram(stderr, status, ram_mb())
 }
 
-fn classified_load_exit_for_ram(stderr: &str, status: String, total_ram_mb: u64) -> LoadFailure {
+fn classified_load_exit_for_ram(stderr: &str, status: &str, total_ram_mb: u64) -> LoadFailure {
     if let Some(found) = classify_stderr(stderr) {
         return match found.class {
             StderrClass::NoFit
@@ -397,7 +402,7 @@ fn classified_load_exit_for_ram(stderr: &str, status: String, total_ram_mb: u64)
 
 fn load_timeout(stderr: &str) -> LoadFailure {
     if classify_stderr(stderr).is_some() {
-        return classified_load_exit(stderr, "after the load limit".to_owned());
+        return classified_load_exit(stderr, "after the load limit");
     }
     (
         GateOutcome::Final,
@@ -425,6 +430,10 @@ enum StageFailure {
     Transport(String),
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "the SSE parser keeps the request deadline local"
+)]
 async fn request_stage(
     child: &mut Child,
     client: &reqwest::Client,
@@ -460,7 +469,7 @@ async fn request_stage(
         if child.try_wait().is_ok_and(|status| status.is_some()) {
             StageFailure::Crashed(classified_load_exit(
                 &read_log_tail(log_path),
-                "during a request".to_owned(),
+                "during a request",
             ))
         } else {
             StageFailure::Transport(err.to_string())
@@ -490,7 +499,7 @@ async fn request_stage(
             if child.try_wait().is_ok_and(|status| status.is_some()) {
                 StageFailure::Crashed(classified_load_exit(
                     &read_log_tail(log_path),
-                    "during a request".to_owned(),
+                    "during a request",
                 ))
             } else {
                 StageFailure::Transport(err.to_string())
@@ -500,7 +509,7 @@ async fn request_stage(
             if child.try_wait().is_ok_and(|status| status.is_some()) {
                 return Err(StageFailure::Crashed(classified_load_exit(
                     &read_log_tail(log_path),
-                    "during a request".to_owned(),
+                    "during a request",
                 )));
             }
             break;
@@ -562,7 +571,7 @@ enum StageMetric {
 
 fn record_stage_success(
     metrics: &mut Value,
-    metric: StageMetric,
+    metric: &StageMetric,
     result: Result<StageSuccess, StageFailure>,
 ) -> Result<(), StageFailure> {
     let stage = result?;
@@ -570,7 +579,12 @@ fn record_stage_success(
     match metric {
         StageMetric::Smoke => {
             metrics["ttft_1k_s"] = json!(stage.ttft_s);
-            metrics["decode_tps_1k"] = json!((stage.output_bytes as f64 / 4.0) / decode_s);
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "byte counts are aggregated metrics"
+            )]
+            let output_bytes = stage.output_bytes as f64;
+            metrics["decode_tps_1k"] = json!((output_bytes / 4.0) / decode_s);
             let shape = check_output_shape(
                 &stage.content,
                 &stage.reasoning,
@@ -578,10 +592,9 @@ fn record_stage_success(
             );
             metrics["truncated_in_reasoning"] = json!(shape == OutputShape::TruncatedInReasoning);
             return match shape {
-                OutputShape::Content => Ok(()),
+                OutputShape::Content | OutputShape::TruncatedInReasoning => Ok(()),
                 OutputShape::Empty => Err(StageFailure::Empty),
                 OutputShape::ReasoningOnly => Err(StageFailure::ReasoningOnly),
-                OutputShape::TruncatedInReasoning => Ok(()),
             };
         }
         StageMetric::Scale10k => {
@@ -596,6 +609,10 @@ fn record_stage_success(
     Ok(())
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the helper maps one request failure to the record schema"
+)]
 fn request_result_record(
     row: &RegistryRow,
     model_file: &Path,
@@ -773,7 +790,7 @@ fn argv_failure_record(
     engine: Engine,
     started: Instant,
     model_file: &Path,
-    reason: String,
+    reason: &str,
 ) -> GateRecord {
     let (verdict, gate_reason, fix_hint) =
         if reason.contains("cannot run") || reason.contains("cannot find") {
@@ -870,9 +887,7 @@ fn gate_record(
     });
     GateRecord {
         model: model.to_owned(),
-        verdict: verdict
-            .map(enum_name)
-            .unwrap_or_else(|| "deferred".to_owned()),
+        verdict: verdict.map_or_else(|| "deferred".to_owned(), enum_name),
         path: identity.as_ref().map(|(path, _)| path.clone()),
         size: identity.as_ref().map(|(_, meta)| meta.len()),
         mtime: identity.and_then(|(_, meta)| {
@@ -1023,7 +1038,7 @@ mod tests {
             ),
         ] {
             let (run_outcome, run_verdict, run_reason, _) =
-                classified_load_exit_for_ram(stderr, "exit 1".to_owned(), 16_384);
+                classified_load_exit_for_ram(stderr, "exit 1", 16_384);
             assert_eq!(
                 run_outcome,
                 if outcome == "deferred" {
@@ -1033,9 +1048,7 @@ mod tests {
                 }
             );
             assert_eq!(
-                run_verdict
-                    .map(enum_name)
-                    .unwrap_or_else(|| "deferred".to_owned()),
+                run_verdict.map_or_else(|| "deferred".to_owned(), enum_name),
                 verdict
             );
             assert_eq!(enum_name(run_reason), reason);
