@@ -1009,6 +1009,31 @@ fn enum_name(value: impl serde::Serialize) -> String {
 mod tests {
     use super::*;
 
+    fn row() -> RegistryRow {
+        RegistryRow {
+            id: "m".to_owned(),
+            repo: "org/m".to_owned(),
+            file: "m.gguf".to_owned(),
+            size_gb: 1.0,
+            ctx: 4096,
+            quant: "Q4".to_owned(),
+            extra_flags: String::new(),
+            bin_override: None,
+            engine: Engine::Llama,
+        }
+    }
+
+    fn success(content: &str, reasoning: &str, finish_reason: Option<&str>) -> StageSuccess {
+        StageSuccess {
+            ttft_s: 0.5,
+            duration_s: 1.5,
+            output_bytes: content.len() + reasoning.len(),
+            content: content.to_owned(),
+            reasoning: reasoning.to_owned(),
+            finish_reason: finish_reason.map(str::to_owned),
+        }
+    }
+
     #[test]
     fn classifies_load_failures_into_final_and_deferred_records() {
         for (stderr, verdict, reason, outcome) in [
@@ -1091,5 +1116,244 @@ mod tests {
         assert_eq!(row_missing.verdict, "missing");
         assert_eq!(row_missing.reason.as_deref(), Some("row_missing"));
         assert_eq!(file_missing.reason.as_deref(), Some("file_missing"));
+        assert_eq!(
+            row_missing.fix_hint.as_deref(),
+            Some("add the registry row")
+        );
+        assert_eq!(
+            file_missing.fix_hint.as_deref(),
+            Some("fetch the model file")
+        );
+    }
+
+    #[test]
+    fn classifies_unknown_load_exit_and_timeout() {
+        let (outcome, verdict, reason, hint) =
+            classified_load_exit_for_ram("ordinary stderr", "exit 1", 16_384);
+        assert_eq!(outcome, GateOutcome::Final);
+        assert_eq!(verdict, Some(GateVerdict::BadConfig));
+        assert_eq!(reason, GateReason::LoadExit);
+        assert!(hint.unwrap().contains("exit 1"));
+
+        let (outcome, verdict, reason, hint) = load_timeout("ordinary stderr");
+        assert_eq!(outcome, GateOutcome::Final);
+        assert_eq!(verdict, Some(GateVerdict::TooSlow));
+        assert_eq!(reason, GateReason::LoadTimeout);
+        assert!(hint.unwrap().contains("memory pressure"));
+    }
+
+    #[test]
+    fn records_every_stage_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        std::fs::write(&model, b"model").unwrap();
+        let cases = [
+            (StageFailure::Timeout, "too_slow", "smoke_timeout", None),
+            (
+                StageFailure::Rejected(StatusCode::BAD_REQUEST),
+                "bad_config",
+                "request_rejected",
+                Some("HTTP 400"),
+            ),
+            (
+                StageFailure::Empty,
+                "bad_config",
+                "empty_output",
+                Some("chat template"),
+            ),
+            (
+                StageFailure::ReasoningOnly,
+                "bad_config",
+                "reasoning_only",
+                Some("reasoning budget"),
+            ),
+            (
+                StageFailure::Crashed((
+                    GateOutcome::Deferred,
+                    None,
+                    GateReason::ContentionAtLoad,
+                    Some("wait".to_owned()),
+                )),
+                "deferred",
+                "contention_at_load",
+                Some("wait"),
+            ),
+            (
+                StageFailure::Transport("connection reset".to_owned()),
+                "bad_config",
+                "crashed",
+                Some("connection reset"),
+            ),
+        ];
+        for (failure, verdict, reason, hint) in cases {
+            let record = request_result_record(
+                &row(),
+                &model,
+                "fingerprint",
+                Instant::now(),
+                GateStage::G2,
+                failure,
+                json!({"load_s": 1.0}),
+                GateReason::SmokeTimeout,
+            );
+            assert_eq!(record.verdict, verdict);
+            assert_eq!(record.reason.as_deref(), Some(reason));
+            assert_eq!(record.stage.as_deref(), Some("g2"));
+            assert_eq!(record.fingerprint.as_deref(), Some("fingerprint"));
+            if let Some(text) = hint {
+                assert!(record.fix_hint.as_deref().unwrap().contains(text));
+            }
+        }
+    }
+
+    #[test]
+    fn records_each_stage_metric_and_output_shape() {
+        let mut metrics = json!({});
+        record_stage_success(
+            &mut metrics,
+            &StageMetric::Smoke,
+            Ok(success("answer", "", Some("stop"))),
+        )
+        .unwrap();
+        assert_eq!(metrics["ttft_1k_s"], 0.5);
+        assert_eq!(metrics["truncated_in_reasoning"], false);
+
+        record_stage_success(
+            &mut metrics,
+            &StageMetric::Scale10k,
+            Ok(success("answer", "", Some("stop"))),
+        )
+        .unwrap();
+        record_stage_success(
+            &mut metrics,
+            &StageMetric::Scale20k,
+            Ok(success("answer", "", Some("length"))),
+        )
+        .unwrap();
+        assert_eq!(metrics["prefill_tps_10k"], 20_480.0);
+        assert_eq!(metrics["prefill_tps_20k"], 40_960.0);
+
+        assert!(matches!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
+                Ok(success("", "", Some("stop"))),
+            ),
+            Err(StageFailure::Empty)
+        ));
+        assert!(matches!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
+                Ok(success("", "thinking", Some("length"))),
+            ),
+            Err(StageFailure::ReasoningOnly)
+        ));
+        assert!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
+                Err(StageFailure::Timeout),
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn maps_argv_failures_and_load_records() {
+        for (text, verdict, reason) in [
+            ("cannot run engine", "missing", "engine_missing"),
+            ("cannot find engine", "missing", "engine_missing"),
+            ("unsupported engine", "unsupported", "unsupported_arch"),
+            ("not supported", "unsupported", "unsupported_arch"),
+            ("bad extra_flags", "bad_config", "bad_flags"),
+            ("other launcher failure", "bad_config", "load_exit"),
+        ] {
+            let record = argv_failure_record(
+                "m",
+                Engine::Llama,
+                Instant::now(),
+                Path::new("missing.gguf"),
+                text,
+            );
+            assert_eq!(record.verdict, verdict);
+            assert_eq!(record.reason.as_deref(), Some(reason));
+        }
+
+        let record = load_result_record(
+            &row(),
+            Path::new("missing.gguf"),
+            "fingerprint",
+            Instant::now(),
+            (
+                GateOutcome::Final,
+                Some(GateVerdict::TooSlow),
+                GateReason::LoadTimeout,
+                None,
+            ),
+            2.5,
+        );
+        assert_eq!(record.stage.as_deref(), Some("g1"));
+        assert_eq!(record.metrics.as_ref().unwrap()["load_s"], 2.5);
+    }
+
+    #[test]
+    fn records_metadata_and_deferred_contention() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("m.gguf");
+        std::fs::write(&model, b"model").unwrap();
+        let record = gate_record(
+            "m",
+            Engine::Mistralrs,
+            Instant::now(),
+            GateOutcome::Final,
+            Some(GateVerdict::Pass),
+            GateStage::G3,
+            None,
+            None,
+            Some(&model),
+            Some("fingerprint"),
+            json!({"load_s": 1.0}),
+        );
+        assert_eq!(record.path.as_deref(), Some(model.as_path()));
+        assert_eq!(record.size, Some(5));
+        assert!(record.mtime.is_some());
+        assert_eq!(record.engine.as_deref(), Some("mistralrs"));
+        assert_eq!(record.gate_version, Some(1));
+        assert_eq!(record.implementation.as_deref(), Some("llm-hub"));
+
+        let record = slot_deferred_record("m", Engine::Llama, Instant::now(), &model, "contention");
+        assert_eq!(record.reason.as_deref(), Some("contention"));
+        assert!(record.fix_hint.as_deref().unwrap().contains("other model"));
+    }
+
+    #[test]
+    fn utility_helpers_are_deterministic() {
+        let config_dir = tempfile::tempdir().unwrap();
+        let config = LocalServingConfig::from_env(
+            "LOCAL",
+            Some(config_dir.path().to_str().unwrap()),
+            &|key| match key {
+                "KIND" => Some("local".to_owned()),
+                "REGISTRY" => Some("registry.txt".to_owned()),
+                "GATE_FILE" => Some("state/gates.jsonl".to_owned()),
+                _ => None,
+            },
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            gate_log_path(&config, "profile", "model", Engine::Llama),
+            PathBuf::from("state/logs/profile.model.llama.log")
+        );
+        let tail_file = config_dir.path().join("tail.log");
+        std::fs::write(&tail_file, b"tail").unwrap();
+        assert_eq!(read_log_tail(&tail_file), "tail");
+        assert_eq!(read_log_tail(&config_dir.path().join("missing")), "");
+        assert!(nonce().len() > 1);
+        assert!(duration_ms(Duration::from_millis(3)) == 3);
+        assert!(enum_name(GateVerdict::Pass) == "pass");
+        assert!(free_port().unwrap() > 0);
     }
 }
