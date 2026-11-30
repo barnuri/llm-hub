@@ -638,6 +638,7 @@ mod tests {
                 ("LLM_HUB_LOCAL_BASE_URL", &base),
                 ("LLM_HUB_LOCAL_PREFILL_GUARD", "60000"),
                 ("LLM_HUB_LOCAL_TUNER", "true"),
+                ("LLM_HUB_LOCAL_TUNER_AUTO_APPROVE", "off"),
             ],
             Some(store),
         );
