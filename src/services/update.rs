@@ -355,16 +355,10 @@ impl<C: RepoCommands> Updater<C> {
             );
             return available_report(&latest, change_info);
         }
-        self.finish_release_update(latest, change_info, restart_notify)
-            .await
+        self.finish_release_update(latest, change_info).await
     }
 
-    async fn finish_release_update(
-        &self,
-        latest: String,
-        change_info: ChangeInfo,
-        restart_notify: &tokio::sync::Notify,
-    ) -> CheckReport {
+    async fn finish_release_update(&self, latest: String, change_info: ChangeInfo) -> CheckReport {
         match self.self_update().await {
             Err(error) => {
                 tracing::warn!("auto-update to v{latest} failed: {error}");
@@ -387,40 +381,38 @@ impl<C: RepoCommands> Updater<C> {
                     format!("running v{VERSION}, the latest version"),
                 )
             }
-            Ok(UpdateOutcome::Applied) => {
-                let supervised = (self.is_supervised)();
-                let handover = if supervised {
-                    (self.handover)().await
-                } else {
-                    tracing::info!(
-                        "updated to v{latest} with a binary swap; restart llm-hub to use it"
-                    );
-                    Ok(())
-                };
-                let (kind, message, install_path) = match handover {
-                    Ok(()) if supervised => (
-                        UpdateResultKind::Applied,
-                        format!("updated to v{latest} using handover"),
-                        Some(InstallPath::Handover),
-                    ),
-                    Ok(()) => (
-                        UpdateResultKind::Applied,
-                        format!("updated to v{latest} using swap"),
-                        Some(InstallPath::Swap),
-                    ),
-                    Err(error) => (
-                        UpdateResultKind::Failed,
-                        format!("updated to v{latest}, but service handover failed: {error}"),
-                        Some(InstallPath::Handover),
-                    ),
-                };
-                let mut report =
-                    with_changes(CheckReport::new(Some(latest), kind, message), change_info);
-                report.last_install_path = install_path;
-                let _ = restart_notify;
-                report
-            }
+            Ok(UpdateOutcome::Applied) => self.applied_release_report(latest, change_info).await,
         }
+    }
+
+    async fn applied_release_report(&self, latest: String, change_info: ChangeInfo) -> CheckReport {
+        let supervised = (self.is_supervised)();
+        let handover = if supervised {
+            (self.handover)().await
+        } else {
+            tracing::info!("updated to v{latest} with a binary swap; restart llm-hub to use it");
+            Ok(())
+        };
+        let (kind, message, install_path) = match handover {
+            Ok(()) if supervised => (
+                UpdateResultKind::Applied,
+                format!("updated to v{latest} using handover"),
+                InstallPath::Handover,
+            ),
+            Ok(()) => (
+                UpdateResultKind::Applied,
+                format!("updated to v{latest} using swap"),
+                InstallPath::Swap,
+            ),
+            Err(error) => (
+                UpdateResultKind::Failed,
+                format!("updated to v{latest}, but service handover failed: {error}"),
+                InstallPath::Handover,
+            ),
+        };
+        let mut report = with_changes(CheckReport::new(Some(latest), kind, message), change_info);
+        report.last_install_path = Some(install_path);
+        report
     }
 
     async fn eligible_release(&self) -> Result<Option<Release>, CheckReport> {
