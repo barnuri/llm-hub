@@ -9,7 +9,7 @@ use crate::schemas::notification::{
 };
 use crate::services::harness::is_keep_warm;
 use crate::services::pricing::PricingBook;
-use crate::services::stats::RequestOutcome;
+use crate::services::stats::{RequestOutcome, uncached_input_for};
 use crate::services::store::{StatsFilter, Store};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
@@ -100,16 +100,17 @@ fn successful_non_ping(rows: &[RequestOutcome]) -> impl Iterator<Item = &Request
 
 fn miss_usd(row: &RequestOutcome, book: &PricingBook) -> f64 {
     let card = book.price_card_for(&row.model_key);
-    let missed = row.tokens_in.saturating_sub(row.cache_read_tokens);
-    let rate = card.rates_for_prompt(row.tokens_in).cache_write_per_1m;
+    let missed = uncached_input_for(row);
+    let prompt_tokens = missed + row.cache_read_tokens + row.cache_write_tokens;
+    let rate = card.rates_for_prompt(prompt_tokens).cache_write_per_1m;
     f64::from(u32::try_from(missed).unwrap_or(u32::MAX)) * rate / 1_000_000.0
 }
 
 pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> CacheStats {
     let successful: Vec<&RequestOutcome> = successful_non_ping(rows).collect();
-    let total_in: u64 = successful.iter().map(|row| row.tokens_in).sum();
+    let uncached: u64 = successful.iter().map(|row| uncached_input_for(row)).sum();
     let cache_read: u64 = successful.iter().map(|row| row.cache_read_tokens).sum();
-    let hit_rate_pct = pct(cache_read, total_in);
+    let hit_rate_pct = pct(cache_read, uncached + cache_read);
 
     let mut previous: HashMap<String, &RequestOutcome> = HashMap::new();
     let mut by_cause: HashMap<CacheMissCause, CacheCauseStats> = HashMap::new();
@@ -121,14 +122,15 @@ pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> Cach
 
     for row in successful.iter().copied() {
         let worker = row.worker.clone().unwrap_or_else(|| "no-worker".to_owned());
-        *worker_in.entry(worker.clone()).or_default() += row.tokens_in;
+        *worker_in.entry(worker.clone()).or_default() += uncached_input_for(row);
         *worker_read.entry(worker.clone()).or_default() += row.cache_read_tokens;
         let top = by_worker.entry(worker.clone()).or_default();
         top.worker.clone_from(&worker);
         top.client = row.client.clone().or(top.client.clone());
         top.model = Some(row.model_key.clone());
 
-        if row.tokens_in >= BIG_MISS_INPUT_TOKENS && row.cache_read_tokens * 2 < row.tokens_in {
+        let prompt_tokens = uncached_input_for(row) + row.cache_read_tokens;
+        if prompt_tokens >= BIG_MISS_INPUT_TOKENS && row.cache_read_tokens * 2 < prompt_tokens {
             let cause = cause_for(row, previous.get(&worker).copied(), rows);
             let usd = miss_usd(row, book);
             misses += 1;
@@ -152,7 +154,7 @@ pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> Cach
     for session in &mut top_sessions {
         let input = worker_in.get(&session.worker).copied().unwrap_or(0);
         let read = worker_read.get(&session.worker).copied().unwrap_or(0);
-        session.hit_rate_pct = pct(read, input);
+        session.hit_rate_pct = pct(read, input + read);
         session.worker = session.worker.clone();
     }
     top_sessions.sort_by(|a, b| {
@@ -353,6 +355,7 @@ mod tests {
             tokens_out: 1,
             cache_read_tokens: cache_read,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             client: client.map(str::to_owned),
             session_id: None,
@@ -559,6 +562,18 @@ mod tests {
     }
 
     #[test]
+    fn mixed_provider_styles_do_not_trigger_low_hit_notification() {
+        let mut openai = row(1, "worker-a", "demo/openai", 1_000, 930, Some("openai"));
+        openai.cache_write_tokens = 0;
+        let mut anthropic = row(2, "worker-a", "demo/anthropic", 100, 500, Some("claude"));
+        anthropic.cache_write_tokens = 20;
+        let stats = analyze(&[openai, anthropic], &PricingBook::default(), "1h");
+
+        assert!((stats.hit_rate_pct - 89.375).abs() < f64::EPSILON);
+        assert!(low_hit_notification(&stats, 3_600_000, 80.0, 2).is_none());
+    }
+
+    #[test]
     fn one_hour_and_one_day_windows_filter_by_timestamp() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(
@@ -577,6 +592,7 @@ mod tests {
             tokens_out: 1,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             client: Some("claude".to_owned()),
             session_id: None,

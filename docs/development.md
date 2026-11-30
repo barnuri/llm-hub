@@ -65,3 +65,7 @@ The next `deploy-stable.sh` run deploys `origin/master` again, so revert or fix 
   original design of `/v1/messages` and the request transforms.
 - [Subscriptions](subscriptions.md): why the hub does not proxy subscription plans.
 - [Extensions](extensions.md): rules files and Rust extensions.
+
+## Build a PR binary on GitHub
+
+Label a pull request `build:<platform>` (`macos-aarch64`, `macos-x86_64`, `linux-x86_64`, `linux-aarch64`, `windows-x86_64`) and the `pr-binary` workflow builds a release binary for it, again on every push. `scripts/pr-binary.sh <pr> [platform]` adds the label, waits, and downloads the binary to `~/.local/share/llm-hub-pr/pr<N>/`. The artifact lives 7 days. The binary carries the version `<major>.<minor>.0-pr<N>.<sha>`.

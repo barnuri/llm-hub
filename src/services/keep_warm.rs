@@ -8,9 +8,9 @@ use bytes::Bytes;
 
 use crate::configs::{KeepWarmConfig, PriceCard, TokenRates};
 use crate::consts::{
-    KEEP_WARM_MAX_BODY_BYTES, KEEP_WARM_MAX_STREAMS, KEEP_WARM_MAX_TOTAL_BYTES,
-    KEEP_WARM_MIN_CACHED_TOKENS, KEEP_WARM_PING_INTERVAL, KEEP_WARM_PINGS_PER_MINUTE,
-    KEEP_WARM_TICK, PROMPT_CACHE_TTL_MS,
+    KEEP_WARM_ACTIVE_WORKER_REQUESTS, KEEP_WARM_ACTIVE_WORKER_WINDOW, KEEP_WARM_MAX_BODY_BYTES,
+    KEEP_WARM_MAX_STREAMS, KEEP_WARM_MAX_TOTAL_BYTES, KEEP_WARM_MIN_CACHED_TOKENS,
+    KEEP_WARM_PING_INTERVAL, KEEP_WARM_PINGS_PER_MINUTE, KEEP_WARM_TICK, PROMPT_CACHE_TTL_MS,
 };
 use crate::dependencies::state::AppState;
 use crate::schemas::keep_warm_summary::KeepWarmSummary;
@@ -75,6 +75,8 @@ struct State {
     ping_cost_usd: f64,
     /// Recent idle gaps between user requests of one stream, per model, newest last.
     gaps: HashMap<String, VecDeque<Duration>>,
+    /// Recent user request starts per worker, newest last.
+    worker_requests: HashMap<String, VecDeque<Instant>>,
     /// Streams not kept, dropped or held back, counted since startup.
     skips: SkipLog,
 }
@@ -178,6 +180,34 @@ impl State {
             gaps.pop_front();
         }
         gaps.push_back(gap);
+    }
+
+    /// Records a worker request and keeps only enough entries to decide whether it is active.
+    fn record_worker_request(&mut self, worker: &str, started: Instant) {
+        let requests = self.worker_requests.entry(worker.to_string()).or_default();
+        if requests.len() >= KEEP_WARM_ACTIVE_WORKER_REQUESTS {
+            requests.pop_front();
+        }
+        requests.push_back(started);
+    }
+
+    /// Whether a worker made the required number of requests within the active window at `now`.
+    fn worker_is_active(&self, worker: &str, now: Instant) -> bool {
+        self.worker_requests.get(worker).is_some_and(|requests| {
+            requests.len() >= KEEP_WARM_ACTIVE_WORKER_REQUESTS
+                && requests.front().is_some_and(|oldest| {
+                    now.saturating_duration_since(*oldest) <= KEEP_WARM_ACTIVE_WORKER_WINDOW
+                })
+        })
+    }
+
+    /// Removes request history for workers whose latest request is older than the active window.
+    fn prune_worker_requests(&mut self, now: Instant) {
+        self.worker_requests.retain(|_, requests| {
+            requests.back().is_some_and(|latest| {
+                now.saturating_duration_since(*latest) <= KEEP_WARM_ACTIVE_WORKER_WINDOW
+            })
+        });
     }
 
     /// Whether the next ping is worth it. After `idle` quiet time, a ping pays when the chance
@@ -402,6 +432,7 @@ impl KeepWarm {
             .then(|| target.shape.ping_body(body))
             .flatten();
         let mut state = self.lock();
+        state.record_worker_request(&key.0, started);
         let Some(ping_body) = ping_body else {
             state.take(&key);
             let reason = refused.unwrap_or(SkipReason::NotKeptPingBody);
@@ -513,6 +544,7 @@ impl KeepWarm {
     pub fn take_due(&self, now: Instant, idle_cap: Duration) -> Vec<PingPlan> {
         let mut state = self.lock();
         state.bucket.refill(now);
+        state.prune_worker_requests(now);
         let expired: Vec<StreamKey> = state
             .streams
             .iter()
@@ -526,6 +558,7 @@ impl KeepWarm {
             .streams
             .iter()
             .filter(|(key, stream)| stream.is_due(now, state.is_busy(&key.0)))
+            .filter(|(key, _)| !state.worker_is_active(&key.0, now))
             .filter_map(|(key, stream)| {
                 let idle = now.saturating_duration_since(stream.last_user);
                 let check = state.ping_pays(stream, idle);
@@ -645,6 +678,7 @@ impl KeepWarm {
         }
         state.total_bytes = 0;
         state.gaps.clear();
+        state.worker_requests.clear();
         Self::flush(state);
     }
 
@@ -810,6 +844,86 @@ mod tests {
         let plans = registry.take_due(last + Duration::from_mins(4), IDLE_CAP);
         assert!(plans.is_empty());
         assert!(keys(&registry).is_empty());
+    }
+
+    #[test]
+    fn an_active_worker_keeps_an_unprofitable_stream_pinging() {
+        let registry = Arc::new(KeepWarm::default());
+        let last = gap_stream(&registry, Instant::now(), &[60; 8]);
+        {
+            let mut state = registry.lock();
+            let requests = state.worker_requests.entry("w".to_string()).or_default();
+            while requests.len() < KEEP_WARM_ACTIVE_WORKER_REQUESTS {
+                requests.push_front(last);
+            }
+        }
+
+        assert_eq!(
+            registry
+                .take_due(last + Duration::from_mins(4), IDLE_CAP)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_worker_with_99_requests_drops_an_unprofitable_stream() {
+        let registry = Arc::new(KeepWarm::default());
+        let last = gap_stream(&registry, Instant::now(), &[60; 8]);
+        {
+            let mut state = registry.lock();
+            let requests = state.worker_requests.entry("w".to_string()).or_default();
+            while requests.len() < KEEP_WARM_ACTIVE_WORKER_REQUESTS - 1 {
+                requests.push_front(last);
+            }
+        }
+        assert_eq!(
+            registry.lock().worker_requests["w"].len(),
+            KEEP_WARM_ACTIVE_WORKER_REQUESTS - 1
+        );
+        let plans = registry.take_due(last + Duration::from_mins(4), IDLE_CAP);
+
+        assert!(plans.is_empty());
+        assert!(keys(&registry).is_empty());
+    }
+
+    #[test]
+    fn requests_older_than_two_hours_do_not_make_a_worker_active() {
+        let registry = Arc::new(KeepWarm::default());
+        let t0 = Instant::now();
+        let last = gap_stream(&registry, t0, &[60; 8]);
+        {
+            let mut state = registry.lock();
+            let requests = state.worker_requests.entry("w".to_string()).or_default();
+            for _ in 0..KEEP_WARM_ACTIVE_WORKER_REQUESTS {
+                requests.push_back(last);
+            }
+        }
+        let later = last + KEEP_WARM_ACTIVE_WORKER_WINDOW + Duration::from_secs(1);
+
+        assert!(registry.take_due(later, IDLE_CAP).is_empty());
+        assert!(keys(&registry).is_empty());
+    }
+
+    #[test]
+    fn worker_request_history_is_bounded_pruned_and_cleared() {
+        let registry = Arc::new(KeepWarm::default());
+        let t0 = Instant::now();
+        for _ in 0..KEEP_WARM_ACTIVE_WORKER_REQUESTS + 10 {
+            registry.touch(key("w", "s"), &request_body(10), &model(), t0, 0, None);
+        }
+        assert_eq!(
+            registry.lock().worker_requests["w"].len(),
+            KEEP_WARM_ACTIVE_WORKER_REQUESTS
+        );
+
+        registry.take_due(
+            t0 + KEEP_WARM_ACTIVE_WORKER_WINDOW + Duration::from_secs(1),
+            IDLE_CAP,
+        );
+        assert!(registry.lock().worker_requests.is_empty());
+        registry.clear();
+        assert!(registry.lock().worker_requests.is_empty());
     }
 
     #[test]

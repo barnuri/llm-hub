@@ -352,11 +352,22 @@ fn cache_session_totals(user_rows: &[&SessionRequest]) -> (f64, u64) {
         .copied()
         .filter(|row| row.status < 400)
         .collect();
-    let cache_total_in: u64 = successful.iter().map(|row| row.tokens_in).sum();
+    let uncached: u64 = successful
+        .iter()
+        .map(|row| {
+            split_cached_input(row.tokens_in, row.cache_read_tokens, row.cache_write_tokens).0
+        })
+        .sum();
     let cache_read: u64 = successful.iter().map(|row| row.cache_read_tokens).sum();
+    let cache_total_in = uncached + cache_read;
     let big_misses = successful
         .iter()
-        .filter(|row| row.tokens_in >= 100_000 && row.cache_read_tokens * 2 < row.tokens_in)
+        .filter(|row| {
+            let prompt_tokens =
+                split_cached_input(row.tokens_in, row.cache_read_tokens, row.cache_write_tokens).0
+                    + row.cache_read_tokens;
+            prompt_tokens >= 100_000 && row.cache_read_tokens * 2 < prompt_tokens
+        })
         .count();
     let hit_rate_pct = if cache_total_in == 0 {
         0.0
@@ -1147,6 +1158,7 @@ mod tests {
                     tokens_out: 10,
                     cache_read_tokens: 0,
                     cache_write_tokens: write,
+                    uncached_input_tokens: None,
                     error: None,
                     client: Some(client.into()),
                     session_id: None,
@@ -1237,6 +1249,7 @@ mod tests {
             tokens_out: 10,
             cache_read_tokens: 0,
             cache_write_tokens,
+            uncached_input_tokens: None,
             error: None,
             client: Some("demo-client".into()),
             session_id: None,
@@ -1395,6 +1408,7 @@ mod tests {
             tokens_out: 10,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             client: Some("demo-client".into()),
             session_id: None,

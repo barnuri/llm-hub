@@ -1107,6 +1107,7 @@ mod tests {
             tokens_out: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             client: Some("claude-code".into()),
             session_id: None,

@@ -424,6 +424,7 @@ impl Store {
     pub fn record(&self, outcome: &RequestOutcome) -> Result<Option<i64>, String> {
         let (cache_write_source, uncached_input_tokens) =
             crate::services::stats::cache_write_label(outcome);
+        let cache_uncached_input_tokens = crate::services::stats::uncached_input_for(outcome);
         let row = UsageRow {
             ts_ms: now_ms(),
             model: outcome.model_key.clone(),
@@ -437,6 +438,7 @@ impl Store {
             cache_write_tokens: outcome.cache_write_tokens,
             cache_write_source,
             uncached_input_tokens,
+            cache_uncached_input_tokens: Some(cache_uncached_input_tokens),
             cost_usd: 0.0,
             error: outcome.error.clone(),
             client: outcome.client.clone(),
@@ -451,8 +453,9 @@ impl Store {
                         "INSERT INTO requests (
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                            routed_by, attempt, role, cache_write_source, uncached_input_tokens
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+                            routed_by, attempt, role, cache_write_source, uncached_input_tokens,
+                            cache_uncached_input_tokens
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -472,7 +475,8 @@ impl Store {
                             outcome.attempt.as_deref(),
                             outcome.role.as_deref(),
                             row.cache_write_source.as_str(),
-                            db_i64(row.uncached_input_tokens)
+                            db_i64(row.uncached_input_tokens),
+                            row.cache_uncached_input_tokens.map(db_i64)
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1187,7 +1191,7 @@ impl Store {
                 let mut sql = String::from(
                     "SELECT model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, ts_ms, error, client, session_id, worker,
-                            routed_by, attempt, role
+                            routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens
                      FROM requests WHERE 1=1",
                 );
                 let mut params: Vec<rusqlite::types::Value> = Vec::new();
@@ -1210,27 +1214,7 @@ impl Store {
                 sql.push_str(" ORDER BY id");
                 let mut stmt = guard.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
-                    .query_map(rusqlite::params_from_iter(params), |r| {
-                        Ok(RequestOutcome {
-                            model_key: r.get(0)?,
-                            profile: r.get(1)?,
-                            status: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
-                            latency_ms: db_u64(r.get::<_, i64>(3)?),
-                            tokens_in: db_u64(r.get::<_, i64>(4)?),
-                            tokens_out: db_u64(r.get::<_, i64>(5)?),
-                            ttft_ms: r.get::<_, Option<i64>>(6)?.map(db_u64),
-                            cache_read_tokens: db_u64(r.get::<_, i64>(7).unwrap_or(0)),
-                            cache_write_tokens: db_u64(r.get::<_, i64>(8).unwrap_or(0)),
-                            ts_ms: db_u64(r.get::<_, i64>(9).unwrap_or(0)),
-                            error: r.get::<_, Option<String>>(10).unwrap_or(None),
-                            client: r.get::<_, Option<String>>(11).unwrap_or(None),
-                            session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
-                            worker: r.get::<_, Option<String>>(13).unwrap_or(None),
-                            routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
-                            attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
-                            role: r.get::<_, Option<String>>(16).unwrap_or(None),
-                        })
-                    })
+                    .query_map(rusqlite::params_from_iter(params), map_request_outcome)
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
                     .collect();
@@ -1254,25 +1238,7 @@ impl Store {
                                 .is_none_or(|model| row.model == *model)
                             && filter.routed_by_prefix.is_none()
                     })
-                    .map(|row| RequestOutcome {
-                        profile: row.profile.clone(),
-                        model_key: row.model.clone(),
-                        status: row.status,
-                        latency_ms: row.latency_ms,
-                        ttft_ms: row.ttft_ms,
-                        tokens_in: row.tokens_in,
-                        tokens_out: row.tokens_out,
-                        cache_read_tokens: row.cache_read_tokens,
-                        cache_write_tokens: row.cache_write_tokens,
-                        ts_ms: row.ts_ms,
-                        error: row.error.clone(),
-                        session_id: row.session_id.clone(),
-                        client: row.client.clone(),
-                        worker: row.worker.clone(),
-                        routed_by: None,
-                        attempt: None,
-                        role: None,
-                    })
+                    .map(request_outcome_from_usage_row)
                     .collect();
                 Ok(rows)
             }
@@ -2575,6 +2541,10 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
         "uncached_input_tokens",
         "ALTER TABLE requests ADD COLUMN uncached_input_tokens INTEGER NOT NULL DEFAULT 0",
     )?;
+    add(
+        "cache_uncached_input_tokens",
+        "ALTER TABLE requests ADD COLUMN cache_uncached_input_tokens INTEGER",
+    )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_worker ON requests(worker)",
         [],
@@ -2610,6 +2580,52 @@ fn migrate_request_shapes_columns(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+fn map_request_outcome(r: &rusqlite::Row<'_>) -> rusqlite::Result<RequestOutcome> {
+    Ok(RequestOutcome {
+        model_key: r.get(0)?,
+        profile: r.get(1)?,
+        status: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+        latency_ms: db_u64(r.get::<_, i64>(3)?),
+        tokens_in: db_u64(r.get::<_, i64>(4)?),
+        tokens_out: db_u64(r.get::<_, i64>(5)?),
+        ttft_ms: r.get::<_, Option<i64>>(6)?.map(db_u64),
+        cache_read_tokens: db_u64(r.get::<_, i64>(7).unwrap_or(0)),
+        cache_write_tokens: db_u64(r.get::<_, i64>(8).unwrap_or(0)),
+        uncached_input_tokens: r.get::<_, Option<i64>>(18).ok().flatten().map(db_u64),
+        ts_ms: db_u64(r.get::<_, i64>(9).unwrap_or(0)),
+        error: r.get::<_, Option<String>>(10).unwrap_or(None),
+        client: r.get::<_, Option<String>>(11).unwrap_or(None),
+        session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
+        worker: r.get::<_, Option<String>>(13).unwrap_or(None),
+        routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
+        attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
+        role: r.get::<_, Option<String>>(16).unwrap_or(None),
+    })
+}
+
+fn request_outcome_from_usage_row(row: &UsageRow) -> RequestOutcome {
+    RequestOutcome {
+        profile: row.profile.clone(),
+        model_key: row.model.clone(),
+        status: row.status,
+        latency_ms: row.latency_ms,
+        ttft_ms: row.ttft_ms,
+        tokens_in: row.tokens_in,
+        tokens_out: row.tokens_out,
+        cache_read_tokens: row.cache_read_tokens,
+        cache_write_tokens: row.cache_write_tokens,
+        uncached_input_tokens: row.cache_uncached_input_tokens,
+        ts_ms: row.ts_ms,
+        error: row.error.clone(),
+        session_id: row.session_id.clone(),
+        client: row.client.clone(),
+        worker: row.worker.clone(),
+        routed_by: None,
+        attempt: None,
+        role: None,
+    }
+}
+
 fn parse_cache_write_source(
     value: &str,
 ) -> Option<crate::schemas::cache_write_source::CacheWriteSource> {
@@ -2641,6 +2657,7 @@ fn map_usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
             .and_then(parse_cache_write_source)
             .unwrap_or_default(),
         uncached_input_tokens: db_u64(r.get::<_, i64>(15).unwrap_or(0)),
+        cache_uncached_input_tokens: None,
         cost_usd: 0.0,
         error: r.get::<_, Option<String>>(10).unwrap_or(None),
         client: r.get::<_, Option<String>>(11).unwrap_or(None),
@@ -2665,6 +2682,7 @@ mod tests {
             tokens_out: 7,
             cache_read_tokens: 3,
             cache_write_tokens: 1,
+            uncached_input_tokens: None,
             ts_ms: 0,
             error: None,
             session_id: None,
@@ -2674,6 +2692,71 @@ mod tests {
             attempt: None,
             role: None,
         }
+    }
+
+    #[test]
+    fn filtered_outcomes_fall_back_per_row_for_legacy_cache_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-cache-split.db");
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        if let Store::Sqlite(connection) = &store {
+            let guard = connection.lock().unwrap();
+            guard
+                .execute(
+                    "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out, cache_read_tokens, cache_write_tokens)
+                     VALUES (1, 'openai/gpt', 'openai', 200, 1, 1000, 1, 930, 0)",
+                    [],
+                )
+                .unwrap();
+        }
+
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+
+        assert_eq!(crate::services::stats::uncached_input_for(&outcomes[0]), 70);
+    }
+
+    #[test]
+    fn recorded_outcomes_keep_exact_cache_input_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new-split.db");
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        let mut outcome = sample_outcome();
+        outcome.tokens_in = 12;
+        outcome.cache_read_tokens = 900;
+        outcome.cache_write_tokens = 30;
+        store.record(&outcome).unwrap();
+
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+
+        assert_eq!(outcomes[0].uncached_input_tokens, Some(12));
+    }
+
+    #[test]
+    fn json_outcomes_fall_back_per_row_when_split_field_is_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.json");
+        std::fs::write(
+            &path,
+            r#"{"totals":{"requests":1,"errors":0,"tokens_in":1000,"tokens_out":1,"cache_read_tokens":930,"cache_write_tokens":0},"recent":[{"ts_ms":1,"model":"openai/gpt","profile":"openai","status":200,"latency_ms":1,"tokens_in":1000,"tokens_out":1,"cache_read_tokens":930,"cache_write_tokens":0}],"api_keys":[]}"#,
+        )
+        .unwrap();
+        let store = Store::open("json", path.to_str()).unwrap();
+
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+
+        assert_eq!(crate::services::stats::uncached_input_for(&outcomes[0]), 70);
+    }
+
+    #[test]
+    fn json_rows_keep_cache_split_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("private-cache-split.json");
+        let store = Store::open("json", path.to_str()).unwrap();
+        store.record(&sample_outcome()).unwrap();
+
+        let json = std::fs::read_to_string(path).unwrap();
+
+        assert!(!json.contains("cache_uncached_input_tokens"));
     }
 
     #[test]
@@ -4295,6 +4378,7 @@ mod tier_role_tests {
             tokens_out: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             ts_ms: 0,
             error: None,
             session_id: None,

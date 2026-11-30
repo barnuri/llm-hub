@@ -181,25 +181,6 @@ impl PricingBook {
         parts
     }
 
-    #[must_use]
-    fn estimate_default_tier(
-        &self,
-        model_key: &str,
-        tokens_in: u64,
-        tokens_out: u64,
-        cache_read: u64,
-        cache_write: u64,
-    ) -> f64 {
-        estimate_parts_with_rates(
-            self.rates_for(model_key),
-            tokens_in,
-            tokens_out,
-            cache_read,
-            cache_write,
-        )
-        .total()
-    }
-
     /// True when a fetched Copilot price or a listed price carries a long-context tier.
     #[must_use]
     fn has_long_context(&self) -> bool {
@@ -231,9 +212,10 @@ impl PricingBook {
 /// single prompt size. Profile and overview costs sum model rows.
 pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
     for row in &mut snapshot.models {
-        row.cost_usd = book.estimate_default_tier(
+        row.cost_usd = estimate_default_tier_with_split(
+            book,
             &row.key,
-            row.tokens_in,
+            row.uncached_input_tokens,
             row.tokens_out,
             row.cache_read_tokens,
             row.cache_write_tokens,
@@ -249,9 +231,10 @@ pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
             .sum();
         // Profile with traffic but no model rows (cardinality overflow edge): fall back.
         if row.cost_usd == 0.0 && (row.tokens_in > 0 || row.tokens_out > 0) {
-            row.cost_usd = book.estimate_default_tier(
+            row.cost_usd = estimate_default_tier_with_split(
+                book,
                 &row.key,
-                row.tokens_in,
+                row.uncached_input_tokens,
                 row.tokens_out,
                 row.cache_read_tokens,
                 row.cache_write_tokens,
@@ -260,9 +243,10 @@ pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
     }
     snapshot.overview.cost_usd = snapshot.models.iter().map(|row| row.cost_usd).sum();
     for point in &mut snapshot.series {
-        point.cost_usd = book.estimate_default_tier(
+        point.cost_usd = estimate_default_tier_with_split(
+            book,
             &point.key,
-            point.tokens_in,
+            point.uncached_input_tokens,
             point.tokens_out,
             point.cache_read_tokens,
             point.cache_write_tokens,
@@ -409,6 +393,24 @@ fn usd(amount: f64) -> String {
     format!("${}", fixed.trim_end_matches('0').trim_end_matches('.'))
 }
 
+fn estimate_default_tier_with_split(
+    book: &PricingBook,
+    model_key: &str,
+    uncached_in: u64,
+    tokens_out: u64,
+    cache_read: u64,
+    cache_write: u64,
+) -> f64 {
+    let parts = estimate_parts_with_split_rates(
+        book.rates_for(model_key),
+        uncached_in,
+        tokens_out,
+        cache_read,
+        cache_write,
+    );
+    parts.total()
+}
+
 /// Attach estimated `cost_usd` to each usage log row. Local / unknown models stay `$0`.
 pub fn apply_usage_costs(report: &mut UsageReport, book: &PricingBook) {
     for row in &mut report.recent {
@@ -435,10 +437,25 @@ pub fn estimate_parts_with_rates(
 ) -> CostParts {
     let rates = rates.with_cache_defaults();
     let (uncached_in, cached_in) = split_cached_input(tokens_in, cache_read, cache_write);
+    estimate_parts_with_split_rates(rates, uncached_in, tokens_out, cached_in, cache_write)
+}
+
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "Token counts → USD; mantissa loss is fine for estimates"
+)]
+fn estimate_parts_with_split_rates(
+    rates: TokenRates,
+    uncached_in: u64,
+    tokens_out: u64,
+    cache_read: u64,
+    cache_write: u64,
+) -> CostParts {
+    let rates = rates.with_cache_defaults();
     CostParts {
         input: uncached_in as f64 * rates.input_per_1m / PER_MILLION,
         output: tokens_out as f64 * rates.output_per_1m / PER_MILLION,
-        cache_read: cached_in as f64 * rates.cache_read_per_1m / PER_MILLION,
+        cache_read: cache_read as f64 * rates.cache_read_per_1m / PER_MILLION,
         cache_write: cache_write as f64 * rates.cache_write_per_1m / PER_MILLION,
         long_tier: 0.0,
     }
@@ -801,6 +818,7 @@ mod tests {
             tokens_out: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             session_id: None,
             client: None,
@@ -992,6 +1010,7 @@ mod tests {
             cache_write_tokens: 0,
             cache_write_source: crate::schemas::cache_write_source::CacheWriteSource::default(),
             uncached_input_tokens: 0,
+            cache_uncached_input_tokens: None,
             cost_usd: 0.0,
             error: None,
             session_id: None,

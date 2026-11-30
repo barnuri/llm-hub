@@ -18,6 +18,8 @@ pub struct UsageRow {
     pub cache_write_source: CacheWriteSource,
     /// Upper-bound estimate when the upstream reports no cache-write count.
     pub uncached_input_tokens: u64,
+    #[serde(default, skip_serializing)]
+    pub cache_uncached_input_tokens: Option<u64>,
     /// Estimated USD at read time. Not persisted; old JSON store files load as `$0`.
     pub cost_usd: f64,
     /// Failure reason captured for `status >= 400` rows.
@@ -53,6 +55,8 @@ impl<'de> Deserialize<'de> for UsageRow {
             #[serde(default)]
             uncached_input_tokens: u64,
             #[serde(default)]
+            cache_uncached_input_tokens: Option<u64>,
+            #[serde(default)]
             cost_usd: f64,
             #[serde(default)]
             error: Option<String>,
@@ -77,6 +81,7 @@ impl<'de> Deserialize<'de> for UsageRow {
             cache_write_tokens: raw.cache_write_tokens,
             cache_write_source: raw.cache_write_source,
             uncached_input_tokens: raw.uncached_input_tokens,
+            cache_uncached_input_tokens: raw.cache_uncached_input_tokens,
             cost_usd: raw.cost_usd,
             error: raw.error,
             client: raw.client,

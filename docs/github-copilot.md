@@ -170,6 +170,8 @@ profiles too, except where marked.
 - On Copilot the ping sends `x-initiator: agent`, so Copilot records it as agent-initiated, not as a user turn. Whether that avoids premium-request charges is not verified.
 - Pings stop when the stream resumes, when a request for it is in flight, or when the idle cap is reached.
   The default cap is 30 minutes after the last user request.
+- The hub stops pinging when the model's past idle gaps make a return before the next ping unlikely,
+  except for a worker with 100 or more requests in the last 2 hours.
 - All pings share one budget of 10 per minute. A ping that gets a non-2xx reply drops its stream until
   the next user request.
 - Pings are recorded as `llm-hub/keep-warm` requests. They add to cost, but not to request counts.

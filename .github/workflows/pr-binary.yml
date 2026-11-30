@@ -1,0 +1,91 @@
+name: pr-binary
+
+# Builds a release binary of a pull request when the PR has a `build:<platform>` label.
+# Add the label to build it. Every push to the PR rebuilds each labeled platform.
+# Download with scripts/pr-binary.sh. The artifact lives 7 days.
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-binary-${{ github.event.pull_request.number }}-${{ github.event.label.name || 'all' }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      any: ${{ steps.pick.outputs.any }}
+    steps:
+      - id: pick
+        env:
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          targets='[
+            {"label":"build:linux-x86_64","target":"x86_64-unknown-linux-gnu","runner":"ubuntu-latest","asset":"llm-hub-linux-x86_64","exe":""},
+            {"label":"build:linux-aarch64","target":"aarch64-unknown-linux-gnu","runner":"ubuntu-24.04-arm","asset":"llm-hub-linux-aarch64","exe":""},
+            {"label":"build:macos-x86_64","target":"x86_64-apple-darwin","runner":"macos-15-intel","asset":"llm-hub-macos-x86_64","exe":""},
+            {"label":"build:macos-aarch64","target":"aarch64-apple-darwin","runner":"macos-15-intel","asset":"llm-hub-macos-aarch64","exe":""},
+            {"label":"build:windows-x86_64","target":"x86_64-pc-windows-msvc","runner":"windows-latest","asset":"llm-hub-windows-x86_64.exe","exe":".exe"}
+          ]'
+          if [ "$ACTION" = labeled ]; then
+            want=$(jq -cn --arg l "$LABEL" '[$l]')
+          else
+            want="$LABELS"
+          fi
+          include=$(jq -c --argjson want "$want" '[.[] | select(.label as $l | $want | index($l))]' <<<"$targets")
+          echo "matrix={\"include\":$include}" >> "$GITHUB_OUTPUT"
+          echo "any=$(jq 'length > 0' <<<"$include")" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui-src/package-lock.json
+      - run: npm --prefix ui-src ci && npm --prefix ui-src run build
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-pr-binary-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-pr-binary-${{ matrix.target }}-
+      # A PR build carries its own version so it never looks like a release to the updater.
+      - name: Stamp version
+        run: |
+          base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1-2)
+          version="${base}.0-pr${{ github.event.pull_request.number }}.${GITHUB_SHA::7}"
+          perl -pi.bak -e '$done ||= s/^version = ".*"/version = "'"$version"'"/' Cargo.toml
+          grep -m1 '^version' Cargo.toml
+      - run: cargo build --release --target ${{ matrix.target }}
+      - run: cp target/${{ matrix.target }}/release/llm-hub${{ matrix.exe }} ${{ matrix.asset }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.asset }}-pr${{ github.event.pull_request.number }}
+          path: ${{ matrix.asset }}
+          retention-days: 7
+          overwrite: true

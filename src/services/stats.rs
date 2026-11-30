@@ -19,6 +19,7 @@ pub struct EntryStats {
     tokens_out: AtomicU64,
     cache_read_tokens: AtomicU64,
     cache_write_tokens: AtomicU64,
+    uncached_input_tokens: AtomicU64,
     latency_ms: Mutex<Option<Histogram<u64>>>,
     ttft_ms: Mutex<Option<Histogram<u64>>>,
     /// Tokens/sec × 100 (centi-tps) so hdrhistogram can store them as u64.
@@ -36,6 +37,8 @@ pub struct EntrySnapshot {
     pub tokens_out: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    #[serde(skip)]
+    pub uncached_input_tokens: u64,
     pub p50_ms: u64,
     pub p95_ms: u64,
     pub ttft_p50_ms: u64,
@@ -92,6 +95,8 @@ pub struct SeriesPoint {
     pub tokens_out: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    #[serde(skip)]
+    pub uncached_input_tokens: u64,
     pub cost_usd: f64,
 }
 
@@ -130,6 +135,8 @@ pub struct RequestOutcome {
     pub tokens_out: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
+    /// Resolved per-request uncached input. `None` marks an old persisted row that needs fallback.
+    pub uncached_input_tokens: Option<u64>,
     /// Short upstream/hub failure reason for `status >= 400`; `None` on success.
     pub error: Option<String>,
     /// Caller signature (see `services::harness::client_signature`).
@@ -262,6 +269,7 @@ pub fn series_from_outcomes(
         point.tokens_out += outcome.tokens_out;
         point.cache_read_tokens += outcome.cache_read_tokens;
         point.cache_write_tokens += outcome.cache_write_tokens;
+        point.uncached_input_tokens += uncached_input_for(outcome);
     }
     let mut series: Vec<SeriesPoint> = totals.into_values().collect();
     series.sort_by(|left, right| left.ts_ms.cmp(&right.ts_ms).then(left.key.cmp(&right.key)));
@@ -302,6 +310,9 @@ fn record_entry(entry: &EntryStats, outcome: &RequestOutcome) {
     entry
         .cache_write_tokens
         .fetch_add(outcome.cache_write_tokens, Ordering::Relaxed);
+    entry
+        .uncached_input_tokens
+        .fetch_add(uncached_input_for(outcome), Ordering::Relaxed);
     if keep_warm {
         return;
     }
@@ -394,6 +405,7 @@ fn entry_snapshot(key: &str, stats: &EntryStats) -> EntrySnapshot {
         tokens_out: stats.tokens_out.load(Ordering::Relaxed),
         cache_read_tokens: stats.cache_read_tokens.load(Ordering::Relaxed),
         cache_write_tokens: stats.cache_write_tokens.load(Ordering::Relaxed),
+        uncached_input_tokens: stats.uncached_input_tokens.load(Ordering::Relaxed),
         p50_ms,
         p95_ms,
         ttft_p50_ms,
@@ -410,11 +422,8 @@ fn entry_snapshot(key: &str, stats: &EntryStats) -> EntrySnapshot {
 )]
 fn overview_from_entry(stats: &EntryStats) -> OverviewSnapshot {
     let snap = entry_snapshot("overview", stats);
-    let (uncached_in, cached_in) = split_cached_input(
-        snap.tokens_in,
-        snap.cache_read_tokens,
-        snap.cache_write_tokens,
-    );
+    let uncached_in = snap.uncached_input_tokens;
+    let cached_in = snap.cache_read_tokens;
     let total_in = uncached_in + cached_in;
     let cache_hit_rate_pct = if total_in == 0 {
         0.0
@@ -438,6 +447,18 @@ fn overview_from_entry(stats: &EntryStats) -> OverviewSnapshot {
         cost_usd: 0.0,
         keep_warm: KeepWarmSummary::default(),
     }
+}
+
+#[must_use]
+pub fn uncached_input_for(outcome: &RequestOutcome) -> u64 {
+    outcome.uncached_input_tokens.unwrap_or_else(|| {
+        split_cached_input(
+            outcome.tokens_in,
+            outcome.cache_read_tokens,
+            outcome.cache_write_tokens,
+        )
+        .0
+    })
 }
 
 fn latency_percentiles(lock: &Mutex<Option<Histogram<u64>>>) -> (u64, u64) {
@@ -628,6 +649,7 @@ mod tests {
             tokens_out: 20,
             cache_read_tokens: 4,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: None,
             session_id: None,
             client: None,
@@ -649,6 +671,7 @@ mod tests {
         second.tokens_in = 7;
         let series = series_from_outcomes(&[first, second], hour, hour, hour + hour - 1);
         assert_eq!(series.len(), 1);
+        assert_eq!(series[0].uncached_input_tokens, 6);
         assert_eq!(series[0].requests, 2);
         assert_eq!(series[0].tokens_in, 10);
         assert_eq!(series[0].ts_ms, hour);
@@ -759,6 +782,44 @@ mod tests {
             }
         );
         assert_eq!(scrape_stream_usage(b"", tail).cache_read_tokens, 0);
+    }
+
+    #[test]
+    fn overview_cache_hit_rate_counts_mixed_provider_styles() {
+        let registry = StatsRegistry::default();
+        let mut openai = outcome("openai", "openai/gpt-4o", 200);
+        openai.tokens_in = 1_000;
+        openai.cache_read_tokens = 930;
+        registry.record(&openai);
+        let mut anthropic = outcome("anthropic", "anthropic/claude", 200);
+        anthropic.tokens_in = 100;
+        anthropic.cache_read_tokens = 500;
+        anthropic.cache_write_tokens = 20;
+        registry.record(&anthropic);
+
+        let overview = registry.snapshot("live", false).overview;
+
+        assert!((overview.cache_hit_rate_pct - 89.375).abs() < 1e-9);
+    }
+
+    #[test]
+    fn overview_cache_hit_rate_counts_only_openai_cache_reads_as_subset() {
+        let registry = StatsRegistry::default();
+        let mut openai = outcome("openai", "openai/gpt-4o", 200);
+        openai.tokens_in = 666_190_600;
+        openai.cache_read_tokens = 621_296_104;
+        registry.record(&openai);
+
+        let overview = registry.snapshot("live", false).overview;
+
+        let expected = 621_296_104.0 / 666_190_600.0 * 100.0;
+        assert!((overview.cache_hit_rate_pct - expected).abs() < f64::EPSILON * 10.0);
+    }
+
+    #[test]
+    fn overview_cache_hit_rate_is_zero_without_input() {
+        let overview = StatsRegistry::default().snapshot("live", false).overview;
+        assert!(overview.cache_hit_rate_pct.abs() < f64::EPSILON);
     }
 
     #[test]

@@ -26,9 +26,8 @@ use crate::schemas::insights::use_case_pick::UseCasePick;
 use crate::schemas::model_context::{max_input_tokens_from_item, strip_window_suffix};
 use crate::schemas::work_role::WorkRole;
 use crate::services::harness::{classify, is_keep_warm};
-use crate::services::pricing::split_cached_input;
 use crate::services::smart_auto_suitability::SmartAutoSuitability;
-use crate::services::stats::{RequestOutcome, tokens_per_sec};
+use crate::services::stats::{RequestOutcome, tokens_per_sec, uncached_input_for};
 use crate::utils::time::utc_iso8601;
 
 /// This many newest calls failing in a row marks a model as failing.
@@ -479,21 +478,8 @@ fn model_insight(calls: &[&RequestOutcome], min_requests: u64) -> ModelInsight {
         .filter_map(|call| prefill_tokens_per_sec(call))
         .collect();
     let tokens_in: u64 = successes.iter().map(|call| call.tokens_in).sum();
-    let (uncached_in, cached_in) = successes
-        .iter()
-        .map(|call| {
-            split_cached_input(
-                call.tokens_in,
-                call.cache_read_tokens,
-                call.cache_write_tokens,
-            )
-        })
-        .fold(
-            (0, 0),
-            |(uncached, cached), (call_uncached, call_cached)| {
-                (uncached + call_uncached, cached + call_cached)
-            },
-        );
+    let uncached_in: u64 = successes.iter().map(|call| uncached_input_for(call)).sum();
+    let cached_in: u64 = successes.iter().map(|call| call.cache_read_tokens).sum();
 
     let health = health(
         requests,
@@ -1094,11 +1080,7 @@ fn top_errors(calls: &[&RequestOutcome]) -> Vec<ErrorCount> {
 /// Uncached prompt tokens processed per second before the first token.
 fn prefill_tokens_per_sec(call: &RequestOutcome) -> Option<f64> {
     let ttft = call.ttft_ms.filter(|ttft| *ttft > 0)?;
-    let (fresh, _) = split_cached_input(
-        call.tokens_in,
-        call.cache_read_tokens,
-        call.cache_write_tokens,
-    );
+    let fresh = uncached_input_for(call);
     (fresh > 0).then(|| to_f64(fresh) * 1000.0 / to_f64(ttft))
 }
 
@@ -1178,6 +1160,7 @@ mod tests {
             tokens_out: 100,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             error: (status >= ERROR_STATUS_MIN).then(|| format!("boom {status}")),
             client: None,
             session_id: None,
@@ -1283,6 +1266,21 @@ mod tests {
 
         // Uncached 500 + 200, cached 500 + 800.
         assert!((a.cache_hit_rate_pct - 65.0).abs() < 1e-9);
+        assert_eq!(a.prefill_tokens_per_sec_p50, Some(200.0));
+    }
+
+    #[test]
+    fn cache_metrics_use_recorded_uncached_input_tokens() {
+        let mut outcome = ok("p/a", 1000, 2000);
+        outcome.tokens_in = 600;
+        outcome.cache_read_tokens = 500;
+        outcome.cache_write_tokens = 100;
+        outcome.uncached_input_tokens = Some(200);
+
+        let report = build_report(&[outcome], &HashMap::new(), "7d", 1, NOW_MS);
+        let a = insight(&report, "p/a");
+
+        assert!((a.cache_hit_rate_pct - 71.4).abs() < 1e-9);
         assert_eq!(a.prefill_tokens_per_sec_p50, Some(200.0));
     }
 

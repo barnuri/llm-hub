@@ -39,6 +39,13 @@ the ranking. The full list is under All models.
 - **Best value** ranks paid, ranked models by overall score per US cent per successful call.
   Cost comes from the price settings in [Pricing](configuration.md#pricing).
 
+## Prompt-cache hit rates
+
+The hub splits cached and uncached input for each request before it aggregates hit rates. This
+handles providers that include cache reads in total input and providers that report them separately.
+Stored request rows retain that split. Rows written before the split marker use the same per-row
+provider-style fallback as live requests; the hub never infers the split from aggregate totals.
+
 ## Model details
 
 Each model also carries:
