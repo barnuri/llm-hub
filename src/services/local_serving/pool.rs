@@ -26,6 +26,7 @@ const LOOPBACK: &str = "127.0.0.1";
 const HEALTH_PATH: &str = "/health";
 const BACKOFF_MIN_SECS: u64 = 5;
 const BACKOFF_MAX_SECS: u64 = 60;
+const MAX_CONSECUTIVE_5XX: usize = 3;
 const NO_ROOM: &str = "no room to start local model";
 const BEING_GATED: &str = "being gated";
 
@@ -90,6 +91,7 @@ pub struct LocalModelSnapshot {
 pub struct Lease {
     base_url: String,
     entry: Arc<ModelEntry>,
+    generation: usize,
     released: Arc<Notify>,
 }
 
@@ -118,6 +120,9 @@ struct ModelEntry {
     last_used: Mutex<Instant>,
     in_flight: AtomicUsize,
     stop_when_idle: AtomicBool,
+    generation: AtomicUsize,
+    dead: AtomicBool,
+    consecutive_5xx: AtomicUsize,
     backoff: Mutex<Backoff>,
     gated: AtomicBool,
 }
@@ -516,10 +521,15 @@ impl LocalPool {
             && is_alive(child)
         {
             let stale = entry.stop_when_idle.load(Ordering::SeqCst);
-            if !stale || entry.in_flight() > 0 {
+            let unhealthy = entry.dead.load(Ordering::SeqCst)
+                || (entry.in_flight() == 0 && !self.worker_healthy(&entry).await);
+            if unhealthy {
+                tracing::warn!(model = %entry.key, "restarting an unhealthy local model");
+            } else if !stale || entry.in_flight() > 0 {
                 return Ok(self.lease(&entry));
+            } else {
+                tracing::info!(model = %entry.key, "restarting the local model for its new registry row");
             }
-            tracing::info!(model = %entry.key, "restarting the local model for its new registry row");
         }
         if let Some(child) = process.take() {
             entry.set_stopped(LocalModelState::Stopped);
@@ -815,6 +825,17 @@ impl LocalPool {
         })
     }
 
+    async fn worker_healthy(&self, entry: &ModelEntry) -> bool {
+        let Some(port) = lock(&entry.details).port else {
+            return false;
+        };
+        health_ok(
+            &self.health,
+            &format!("http://{LOOPBACK}:{port}{HEALTH_PATH}"),
+        )
+        .await
+    }
+
     fn lease(&self, entry: &Arc<ModelEntry>) -> Lease {
         entry.in_flight.fetch_add(1, Ordering::SeqCst);
         entry.touch();
@@ -822,6 +843,7 @@ impl LocalPool {
         Lease {
             base_url: format!("http://{LOOPBACK}:{port}"),
             entry: Arc::clone(entry),
+            generation: entry.generation.load(Ordering::SeqCst),
             released: Arc::clone(&self.released),
         }
     }
@@ -849,6 +871,11 @@ impl Lease {
     /// The slot count of a llama.cpp process (`--parallel`, default 1), `None` for any other engine.
     pub fn llama_slots(&self) -> Option<u64> {
         self.entry.llama_slots()
+    }
+
+    /// Records a response status from this worker. The pool restarts it after consecutive 5xxs.
+    pub fn record_status(&self, status: reqwest::StatusCode) {
+        self.entry.record_status(self.generation, status);
     }
 }
 
@@ -931,6 +958,9 @@ impl ModelEntry {
             last_used: Mutex::new(Instant::now()),
             in_flight: AtomicUsize::new(0),
             stop_when_idle: AtomicBool::new(false),
+            generation: AtomicUsize::new(0),
+            dead: AtomicBool::new(false),
+            consecutive_5xx: AtomicUsize::new(0),
             backoff: Mutex::new(Backoff::default()),
             gated: AtomicBool::new(false),
         }
@@ -964,6 +994,9 @@ impl ModelEntry {
 
     fn reserve(&self, row: &RegistryRow, estimate_gb: f64) {
         self.stop_when_idle.store(false, Ordering::SeqCst);
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.dead.store(false, Ordering::SeqCst);
+        self.consecutive_5xx.store(0, Ordering::SeqCst);
         *lock(&self.details) = Details {
             state: LocalModelState::Starting,
             row: Some(row.clone()),
@@ -974,10 +1007,26 @@ impl ModelEntry {
 
     fn set_stopped(&self, state: LocalModelState) {
         self.stop_when_idle.store(false, Ordering::SeqCst);
+        self.dead.store(false, Ordering::SeqCst);
+        self.consecutive_5xx.store(0, Ordering::SeqCst);
         *lock(&self.details) = Details {
             state,
             ..Details::default()
         };
+    }
+
+    fn record_status(&self, generation: usize, status: reqwest::StatusCode) {
+        if generation != self.generation.load(Ordering::SeqCst) {
+            return;
+        }
+        if status.is_server_error() {
+            let failures = self.consecutive_5xx.fetch_add(1, Ordering::SeqCst) + 1;
+            if failures >= MAX_CONSECUTIVE_5XX {
+                self.dead.store(true, Ordering::SeqCst);
+            }
+            return;
+        }
+        self.consecutive_5xx.store(0, Ordering::SeqCst);
     }
 
     async fn take_process(&self) -> Option<Child> {
@@ -1170,6 +1219,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn consecutive_server_errors_mark_a_worker_dead_at_the_default_threshold() {
+        let entry = ModelEntry::new("mac/a".into(), "mac", "a");
+
+        let generation = entry.generation.load(Ordering::SeqCst);
+        entry.record_status(generation, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        entry.record_status(generation, reqwest::StatusCode::BAD_GATEWAY);
+        assert!(!entry.dead.load(Ordering::SeqCst));
+
+        entry.record_status(generation, reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert!(entry.dead.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_non_server_error_resets_the_worker_failure_count() {
+        let entry = ModelEntry::new("mac/a".into(), "mac", "a");
+
+        let generation = entry.generation.load(Ordering::SeqCst);
+        entry.record_status(generation, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        entry.record_status(generation, reqwest::StatusCode::BAD_GATEWAY);
+        entry.record_status(generation, reqwest::StatusCode::OK);
+        entry.record_status(generation, reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+        assert_eq!(entry.consecutive_5xx.load(Ordering::SeqCst), 1);
+        assert!(!entry.dead.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_response_from_an_old_worker_does_not_affect_its_replacement() {
+        let entry = ModelEntry::new("mac/a".into(), "mac", "a");
+        let old_generation = entry.generation.load(Ordering::SeqCst);
+        entry.generation.fetch_add(1, Ordering::SeqCst);
+
+        for _ in 0..MAX_CONSECUTIVE_5XX {
+            entry.record_status(old_generation, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        }
+
+        assert_eq!(entry.consecutive_5xx.load(Ordering::SeqCst), 0);
+        assert!(!entry.dead.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn parallel_slots_reads_the_last_parallel_flag() {
         let argv = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
         assert_eq!(parallel_slots(&argv(&["serve", "--parallel", "1"])), 1);
@@ -1333,6 +1423,50 @@ mod tests {
         let third = fx.acquire("a").await.unwrap();
         assert_eq!(fx.starts("a"), 1, "a running model is reused");
         drop(third);
+        fx.pool.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_dead_worker_restarts_on_the_next_acquire() {
+        let fx = Fixture::new(&[("a", 1.0)], &[]);
+        let lease = fx.acquire("a").await.unwrap();
+        let old_pid = fx.model("a").pid.unwrap();
+
+        for status in [
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            reqwest::StatusCode::BAD_GATEWAY,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+        ] {
+            lease.record_status(status);
+        }
+        drop(lease);
+        let replacement = fx.acquire("a").await.unwrap();
+
+        assert_eq!(fx.starts("a"), 2);
+        assert_ne!(fx.model("a").pid, Some(old_pid));
+        assert!(wait_until_gone(old_pid).await, "the wedged process is gone");
+        drop(replacement);
+        fx.pool.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_health_probe_restarts_on_the_next_acquire() {
+        let fx = Fixture::new(&[("wedged", 1.0)], &[]);
+        drop(fx.acquire("wedged").await.unwrap());
+        let old_pid = fx.model("wedged").pid.unwrap();
+        fx.pool
+            .entry(PROFILE, "wedged")
+            .unwrap()
+            .update(|details| details.port = Some(free_port().unwrap()));
+
+        let replacement = fx.acquire("wedged").await.unwrap();
+
+        assert_eq!(fx.starts("wedged"), 2);
+        assert!(
+            wait_until_gone(old_pid).await,
+            "the unhealthy process is gone"
+        );
+        drop(replacement);
         fx.pool.stop_all().await;
     }
 

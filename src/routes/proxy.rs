@@ -2773,6 +2773,9 @@ impl<'a> AttemptSender<'a> {
         } else {
             response
         };
+        if let Some(lease) = lease.as_ref() {
+            lease.record_status(response.status());
+        }
         Ok(match (lease, active) {
             (None, None) => response,
             (lease, active) => hold_lease(response, (lease, active)),
@@ -4750,6 +4753,9 @@ async fn passthrough_oversized(
         .send()
         .await
         .map_err(|e| AppError::UpstreamUnavailable(e.to_string()))?;
+    if let Some(lease) = lease.as_ref() {
+        lease.record_status(response.status());
+    }
     let response = match lease {
         Some(lease) => hold_lease(response, lease),
         None => response,
