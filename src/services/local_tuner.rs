@@ -3,6 +3,7 @@
 
 pub mod approve;
 pub mod command;
+pub mod gate;
 pub mod llama_swap;
 pub mod native;
 pub mod prefill;
