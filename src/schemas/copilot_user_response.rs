@@ -9,6 +9,8 @@ use crate::schemas::copilot_quota_snapshot::CopilotQuotaSnapshot;
 /// base-URL lookup, and the source of the Copilot quota.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct CopilotUserResponse {
+    pub access_type_sku: Option<String>,
+    pub copilot_plan: Option<String>,
     pub chat_enabled: Option<bool>,
     pub can_signup_for_limited: Option<bool>,
     pub endpoints: Option<CopilotEndpoints>,
@@ -17,7 +19,51 @@ pub struct CopilotUserResponse {
     pub quota_reset_date: Option<String>,
 }
 
+/// Whether an account needs the business endpoint, read from `copilot_internal/user`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusinessEndpointNeed {
+    /// A business or enterprise account served from the business endpoint.
+    Business,
+    /// An individual account, or no business signal in the response.
+    NotNeeded,
+    /// A business or enterprise seat served from another Copilot host.
+    OtherEndpoint,
+}
+
+const BUSINESS_API_HOST: &str = "api.business.githubcopilot.com";
+const BUSINESS_SKU: &str = "copilot_for_business_seat";
+
 impl CopilotUserResponse {
+    /// Classifies the account by `endpoints.api`, `copilot_plan` and `access_type_sku`.
+    ///
+    /// The business host decides alone. A business or enterprise plan or seat counts when the
+    /// response names no API host. A seat on any other Copilot host is `OtherEndpoint`, because
+    /// `LLM_HUB_COPILOT_BUSINESS_ONLY=true` would reject that host.
+    pub fn business_endpoint_need(&self) -> BusinessEndpointNeed {
+        let host = self
+            .endpoints
+            .as_ref()
+            .and_then(|e| e.api.as_deref())
+            .and_then(|api| reqwest::Url::parse(api).ok())
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase));
+        if host.as_deref() == Some(BUSINESS_API_HOST) {
+            return BusinessEndpointNeed::Business;
+        }
+        let plan = self
+            .copilot_plan
+            .as_deref()
+            .is_some_and(|p| matches!(p.to_ascii_lowercase().as_str(), "business" | "enterprise"));
+        let sku = self
+            .access_type_sku
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(BUSINESS_SKU));
+        match (plan || sku, host) {
+            (false, _) => BusinessEndpointNeed::NotNeeded,
+            (true, None) => BusinessEndpointNeed::Business,
+            (true, Some(_)) => BusinessEndpointNeed::OtherEndpoint,
+        }
+    }
+
     /// Why this account cannot chat, or `None` when it can.
     ///
     /// Only an explicit `chat_enabled: false` denies access; a missing field does not.
@@ -58,6 +104,58 @@ mod tests {
         assert_eq!(
             user.endpoints.and_then(|e| e.api).as_deref(),
             Some("https://api.business.githubcopilot.com")
+        );
+    }
+
+    #[test]
+    fn business_host_needs_the_business_endpoint() {
+        let user = parse(
+            r#"{"copilot_plan":"business","endpoints":{"api":"https://api.business.githubcopilot.com"}}"#,
+        );
+        assert_eq!(
+            user.business_endpoint_need(),
+            BusinessEndpointNeed::Business
+        );
+    }
+
+    #[test]
+    fn business_and_enterprise_plans_without_a_host_need_it() {
+        for body in [
+            r#"{"copilot_plan":"business"}"#,
+            r#"{"copilot_plan":"Enterprise"}"#,
+            r#"{"access_type_sku":"copilot_for_business_seat"}"#,
+        ] {
+            assert_eq!(
+                parse(body).business_endpoint_need(),
+                BusinessEndpointNeed::Business,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn individual_account_does_not_need_it() {
+        for body in [
+            r#"{"copilot_plan":"individual","access_type_sku":"free_limited_copilot","endpoints":{"api":"https://api.individual.githubcopilot.com"}}"#,
+            r#"{"copilot_plan":"individual_pro"}"#,
+            "{}",
+        ] {
+            assert_eq!(
+                parse(body).business_endpoint_need(),
+                BusinessEndpointNeed::NotNeeded,
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn enterprise_seat_on_another_host_is_flagged() {
+        let user = parse(
+            r#"{"copilot_plan":"enterprise","endpoints":{"api":"https://api.enterprise.githubcopilot.com"}}"#,
+        );
+        assert_eq!(
+            user.business_endpoint_need(),
+            BusinessEndpointNeed::OtherEndpoint
         );
     }
 
