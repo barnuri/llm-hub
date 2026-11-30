@@ -898,7 +898,7 @@ mod tests {
         .unwrap()
         .clone();
         let state = state(&[], None);
-        let proposal = |kind, rule, diff| Notification {
+        let proposal = |kind, rule: &str, diff| Notification {
             id: "tuner:test".into(),
             kind,
             source: rules::SOURCE.into(),

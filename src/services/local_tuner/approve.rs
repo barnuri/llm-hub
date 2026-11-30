@@ -122,7 +122,7 @@ pub async fn approve(state: &AppState, id: &str) -> Result<Notification, Approve
                     .await;
                 match restart {
                     Ok(()) => {
-                        let _ = super::probe::run_once(&state, now_ms()).await;
+                        // No re-probe here: `run_once` can call `approve`, and that async cycle is not `Send`; the probe loop re-checks on its next tick.
                         notifier.set_status(&id, status, Some(result))
                     }
                     Err(error) => notifier.set_status(
