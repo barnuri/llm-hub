@@ -1214,32 +1214,7 @@ impl Store {
                 sql.push_str(" ORDER BY id");
                 let mut stmt = guard.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
-                    .query_map(rusqlite::params_from_iter(params), |r| {
-                        Ok(RequestOutcome {
-                            model_key: r.get(0)?,
-                            profile: r.get(1)?,
-                            status: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
-                            latency_ms: db_u64(r.get::<_, i64>(3)?),
-                            tokens_in: db_u64(r.get::<_, i64>(4)?),
-                            tokens_out: db_u64(r.get::<_, i64>(5)?),
-                            ttft_ms: r.get::<_, Option<i64>>(6)?.map(db_u64),
-                            cache_read_tokens: db_u64(r.get::<_, i64>(7).unwrap_or(0)),
-                            cache_write_tokens: db_u64(r.get::<_, i64>(8).unwrap_or(0)),
-                            uncached_input_tokens: r
-                                .get::<_, Option<i64>>(18)
-                                .ok()
-                                .flatten()
-                                .map(db_u64),
-                            ts_ms: db_u64(r.get::<_, i64>(9).unwrap_or(0)),
-                            error: r.get::<_, Option<String>>(10).unwrap_or(None),
-                            client: r.get::<_, Option<String>>(11).unwrap_or(None),
-                            session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
-                            worker: r.get::<_, Option<String>>(13).unwrap_or(None),
-                            routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
-                            attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
-                            role: r.get::<_, Option<String>>(16).unwrap_or(None),
-                        })
-                    })
+                    .query_map(rusqlite::params_from_iter(params), map_request_outcome)
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
                     .collect();
@@ -1263,26 +1238,7 @@ impl Store {
                                 .is_none_or(|model| row.model == *model)
                             && filter.routed_by_prefix.is_none()
                     })
-                    .map(|row| RequestOutcome {
-                        profile: row.profile.clone(),
-                        model_key: row.model.clone(),
-                        status: row.status,
-                        latency_ms: row.latency_ms,
-                        ttft_ms: row.ttft_ms,
-                        tokens_in: row.tokens_in,
-                        tokens_out: row.tokens_out,
-                        cache_read_tokens: row.cache_read_tokens,
-                        cache_write_tokens: row.cache_write_tokens,
-                        uncached_input_tokens: row.cache_uncached_input_tokens,
-                        ts_ms: row.ts_ms,
-                        error: row.error.clone(),
-                        session_id: row.session_id.clone(),
-                        client: row.client.clone(),
-                        worker: row.worker.clone(),
-                        routed_by: None,
-                        attempt: None,
-                        role: None,
-                    })
+                    .map(request_outcome_from_usage_row)
                     .collect();
                 Ok(rows)
             }
@@ -2622,6 +2578,52 @@ fn migrate_request_shapes_columns(conn: &Connection) -> Result<(), String> {
         "ALTER TABLE request_shapes ADD COLUMN stream_label TEXT",
     )?;
     Ok(())
+}
+
+fn map_request_outcome(r: &rusqlite::Row<'_>) -> rusqlite::Result<RequestOutcome> {
+    Ok(RequestOutcome {
+        model_key: r.get(0)?,
+        profile: r.get(1)?,
+        status: u16::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+        latency_ms: db_u64(r.get::<_, i64>(3)?),
+        tokens_in: db_u64(r.get::<_, i64>(4)?),
+        tokens_out: db_u64(r.get::<_, i64>(5)?),
+        ttft_ms: r.get::<_, Option<i64>>(6)?.map(db_u64),
+        cache_read_tokens: db_u64(r.get::<_, i64>(7).unwrap_or(0)),
+        cache_write_tokens: db_u64(r.get::<_, i64>(8).unwrap_or(0)),
+        uncached_input_tokens: r.get::<_, Option<i64>>(18).ok().flatten().map(db_u64),
+        ts_ms: db_u64(r.get::<_, i64>(9).unwrap_or(0)),
+        error: r.get::<_, Option<String>>(10).unwrap_or(None),
+        client: r.get::<_, Option<String>>(11).unwrap_or(None),
+        session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
+        worker: r.get::<_, Option<String>>(13).unwrap_or(None),
+        routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
+        attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
+        role: r.get::<_, Option<String>>(16).unwrap_or(None),
+    })
+}
+
+fn request_outcome_from_usage_row(row: &UsageRow) -> RequestOutcome {
+    RequestOutcome {
+        profile: row.profile.clone(),
+        model_key: row.model.clone(),
+        status: row.status,
+        latency_ms: row.latency_ms,
+        ttft_ms: row.ttft_ms,
+        tokens_in: row.tokens_in,
+        tokens_out: row.tokens_out,
+        cache_read_tokens: row.cache_read_tokens,
+        cache_write_tokens: row.cache_write_tokens,
+        uncached_input_tokens: row.cache_uncached_input_tokens,
+        ts_ms: row.ts_ms,
+        error: row.error.clone(),
+        session_id: row.session_id.clone(),
+        client: row.client.clone(),
+        worker: row.worker.clone(),
+        routed_by: None,
+        attempt: None,
+        role: None,
+    }
 }
 
 fn parse_cache_write_source(
@@ -4364,6 +4366,7 @@ mod tier_role_tests {
             tokens_out: 0,
             cache_read_tokens: 0,
             cache_write_tokens: 0,
+            uncached_input_tokens: None,
             ts_ms: 0,
             error: None,
             session_id: None,

@@ -1249,6 +1249,7 @@ mod tests {
             tokens_out: 10,
             cache_read_tokens: 0,
             cache_write_tokens,
+            uncached_input_tokens: None,
             error: None,
             client: Some("demo-client".into()),
             session_id: None,

@@ -181,25 +181,6 @@ impl PricingBook {
         parts
     }
 
-    #[must_use]
-    fn estimate_default_tier(
-        &self,
-        model_key: &str,
-        tokens_in: u64,
-        tokens_out: u64,
-        cache_read: u64,
-        cache_write: u64,
-    ) -> f64 {
-        estimate_parts_with_rates(
-            self.rates_for(model_key),
-            tokens_in,
-            tokens_out,
-            cache_read,
-            cache_write,
-        )
-        .total()
-    }
-
     /// True when a fetched Copilot price or a listed price carries a long-context tier.
     #[must_use]
     fn has_long_context(&self) -> bool {
@@ -459,6 +440,10 @@ pub fn estimate_parts_with_rates(
     estimate_parts_with_split_rates(rates, uncached_in, tokens_out, cached_in, cache_write)
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "Token counts → USD; mantissa loss is fine for estimates"
+)]
 fn estimate_parts_with_split_rates(
     rates: TokenRates,
     uncached_in: u64,
