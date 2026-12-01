@@ -199,6 +199,22 @@ copilot_setup() {
       https://api.github.com/user 2>/dev/null | sed -n 's/.*"login": *"\([^"]*\)".*/\1/p' | head -n1 || true)
     [ -n "$login" ] || die "GitHub rejected the gh token (api.github.com/user). Run: gh auth login -h github.com again"
     ok "GitHub user: $login"
+    # Business and enterprise accounts need their own endpoint. Ask GitHub which one the account uses.
+    api=$("$GH" api /copilot_internal/user 2>/dev/null \
+      | tr -d '\n' | sed -n 's/.*"endpoints": *{[^}]*"api": *"\([^"]*\)".*/\1/p' || true)
+    case "$api" in
+      https://api.business.githubcopilot.com)
+        # Replace the default URL written in step 2. Keep a URL the user set to something else.
+        if grep -qx "${PREFIX}_BASE_URL=https://api.githubcopilot.com" "$ENV_FILE"; then
+          saved_force=$FORCE_ENV; FORCE_ENV=1
+          set_key "${PREFIX}_BASE_URL" "$api"
+          FORCE_ENV=$saved_force
+        fi
+        set_key "LLM_HUB_COPILOT_BUSINESS_ONLY" "true"
+        ok "Copilot Business account detected" ;;
+      "") ok "Copilot account type not detected, default endpoint kept" ;;
+      *) ok "Copilot account uses $api, default endpoint kept" ;;
+    esac
   else
     ok "device login mode: token checked when llm-hub starts"
   fi
