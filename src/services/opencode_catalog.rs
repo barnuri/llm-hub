@@ -26,9 +26,10 @@ pub fn source_url(hub: &str, caps: &OpencodeContextCaps) -> String {
     }
 }
 
-/// Converts the hub listing into the catalog `OpenCode`'s built-in loader reads.
+/// Converts the hub listing into the catalog `OpenCode`'s built-in loader reads. `base_url` is the
+/// hub's `/v1` address, so the client needs no provider entry of its own.
 #[must_use]
-pub fn render(payload: &Value, caps: &OpencodeContextCaps) -> Value {
+pub fn render(payload: &Value, caps: &OpencodeContextCaps, base_url: &str) -> Value {
     let models: Map<String, Value> = payload
         .get("data")
         .and_then(Value::as_array)
@@ -66,6 +67,7 @@ pub fn render(payload: &Value, caps: &OpencodeContextCaps) -> Value {
                 },
                 "api": {
                     "chat-completions": {
+                        "base_url": base_url,
                         "sdk": {"opencodeai": "@opencode/ai/providers/openai-compatible"},
                     },
                 },
@@ -150,7 +152,7 @@ mod tests {
         })
         .unwrap();
 
-        let catalog = render(&payload, &caps);
+        let catalog = render(&payload, &caps, "http://hub:1/v1");
         let model = &catalog["llm-hub"]["models"]["example/large"];
 
         assert_eq!(model["name"], "Large");
@@ -174,6 +176,10 @@ mod tests {
         assert_eq!(model["cost"]["text"]["output"]["price"], 2.0);
         assert!(!catalog.to_string().contains("apiKey"));
         assert!(model["api"]["chat-completions"]["sdk"]["opencodeai"].is_string());
+        assert_eq!(
+            model["api"]["chat-completions"]["base_url"],
+            "http://hub:1/v1"
+        );
     }
 
     #[test]
@@ -187,6 +193,7 @@ mod tests {
                 {"object": "model"},
             ]}),
             &OpencodeContextCaps::default(),
+            "http://hub:1/v1",
         );
         let models = &catalog["llm-hub"]["models"];
 
@@ -215,7 +222,11 @@ mod tests {
         assert!(models["example/plain"].get("limit").is_none());
         assert!(models["example/plain"].get("cost").is_none());
         assert!(
-            render(&json!({}), &OpencodeContextCaps::default())["llm-hub"]["models"]
+            render(
+                &json!({}),
+                &OpencodeContextCaps::default(),
+                "http://hub:1/v1"
+            )["llm-hub"]["models"]
                 .as_object()
                 .unwrap()
                 .is_empty()

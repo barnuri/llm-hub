@@ -47,7 +47,23 @@ async fn render(
 ) -> Json<Value> {
     let mut payload = enabled_models(state).await;
     ProfileFilter::from_request(query.profiles.as_deref(), headers).retain_models(&mut payload);
-    Json(opencode_catalog::render(&payload, caps))
+    let base_url = base_url(headers, state.config().port);
+    Json(opencode_catalog::render(&payload, caps, &base_url))
+}
+
+/// The `/v1` address at which the client reached this catalog: the request `Host`, with the scheme
+/// from `X-Forwarded-Proto` behind a proxy.
+fn base_url(headers: &HeaderMap, port: u16) -> String {
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+    };
+    let scheme = header("x-forwarded-proto").unwrap_or("http");
+    let host = header(axum::http::header::HOST.as_str())
+        .map_or_else(|| format!("localhost:{port}"), str::to_owned);
+    format!("{scheme}://{host}/v1")
 }
 
 #[cfg(test)]
@@ -140,5 +156,17 @@ mod tests {
             capped["llm-hub"]["models"]["one/m"]["limit"]["context"],
             1_000_000
         );
+    }
+
+    #[test]
+    fn the_base_url_follows_the_address_the_client_used() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(base_url(&headers, 8888), "http://localhost:8888/v1");
+
+        headers.insert("host", "hub.local:9000".parse().unwrap());
+        assert_eq!(base_url(&headers, 8888), "http://hub.local:9000/v1");
+
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert_eq!(base_url(&headers, 8888), "https://hub.local:9000/v1");
     }
 }
