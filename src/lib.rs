@@ -142,6 +142,7 @@ async fn serve(hub: Hub) {
             tokio::select! {
                 () = wait_for_shutdown_signal() => {}
                 () = restart_notify.notified() => {}
+                () = state.cutoffs().wait_for_shutdown() => {}
                 () = services::instance::parent_exit(&vars) => {}
             }
         })
@@ -190,6 +191,7 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
         AppState::new_in(config, store, runtime).map_err(|e| format!("startup error: {e}"))?;
 
     routes::models::restore_catalogs(&state);
+    state.cutoffs().spawn_scheduler();
     routes::models::spawn_background_refresh(state.clone());
     services::copilot_prices::CopilotPrices::spawn_refresh_loop(state.clone());
     services::keep_warm::KeepWarm::spawn_refresh_loop(state.clone());
@@ -251,6 +253,7 @@ async fn serve_on(
 ) -> Result<(), String> {
     let Built {
         app,
+        state,
         managed,
         local_pool,
         restart_notify,
@@ -261,6 +264,7 @@ async fn serve_on(
             tokio::select! {
                 () = shutdown => {}
                 () = restart_notify.notified() => {}
+                () = state.cutoffs().wait_for_shutdown() => {}
             }
         })
         .await;
@@ -455,6 +459,10 @@ GitHub Copilot upstream:
   llm-hub copilot logout [--profile NAME]  remove the saved GitHub token
 
 Other:
+  llm-hub cutoff add --scope NAME --at TIME
+                                  schedule a provider or all cutoff
+  llm-hub cutoff list           list scheduled and active cutoffs
+  llm-hub cutoff remove ID      remove one cutoff
   llm-hub smart-auto export --workflow <id> --out <path>
                                   write a workflow's Smart Auto history into the generated
                                   block of a Markdown file (git-tracked files are refused)
@@ -499,6 +507,14 @@ async fn run_cli_command() -> bool {
             let args: Vec<String> = std::env::args().skip(3).collect();
             if let Err(error) = services::bench::cli::run(args).await {
                 eprintln!("llm-hub local bench: {error}");
+                std::process::exit(1);
+            }
+            true
+        }
+        Some("cutoff") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            if let Err(error) = services::cutoff_cli::run(&args).await {
+                eprintln!("cutoff: {error}");
                 std::process::exit(1);
             }
             true
@@ -747,6 +763,8 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::set_keep_warm))
         .routes(routes!(admin::set_media_fallback))
         .routes(routes!(admin::restart_server))
+        .routes(routes!(routes::cutoffs::add, routes::cutoffs::list))
+        .routes(routes!(routes::cutoffs::remove))
         .routes(routes!(routes::update::status))
         .routes(routes!(routes::update::check))
         .routes(routes!(routes::update::install))
@@ -835,6 +853,7 @@ fn open_store(config: &HubConfig) -> Result<Option<Store>, String> {
 mod tests {
     use std::sync::Arc;
 
+    use chrono::Utc;
     use serde_json::{Value, json};
 
     use super::*;
@@ -870,11 +889,75 @@ mod tests {
         state.set_model_cache(json!({"object": "list", "data": [
             {"id": "copilot/claude-opus-4-5", "owned_by": "copilot"},
         ]}));
+        state.cutoffs().spawn_scheduler();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let router = build_router(state.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
         (base, state)
+    }
+
+    #[tokio::test]
+    async fn cutoff_api_add_list_remove_lifecycle() {
+        let (base, _) = serve_hub_with_auth_state().await;
+        let client = crate::services::http_client::client();
+        let created = client
+            .post(format!("{base}/api/cutoffs"))
+            .bearer_auth(MASTER_KEY)
+            .json(&json!({"scope": "copilot", "at": "+1h"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+        let cutoff = created.json::<Value>().await.unwrap();
+        let id = cutoff["id"].as_str().unwrap();
+
+        let listed = client
+            .get(format!("{base}/api/cutoffs"))
+            .bearer_auth(MASTER_KEY)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(listed.json::<Value>().await.unwrap()[0]["id"], id);
+
+        let removed = client
+            .delete(format!("{base}/api/cutoffs/{id}"))
+            .bearer_auth(MASTER_KEY)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), reqwest::StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn cutoff_api_accepts_in_seconds() {
+        let (base, _) = serve_hub_with_auth_state().await;
+        let response = crate::services::http_client::client()
+            .post(format!("{base}/api/cutoffs"))
+            .bearer_auth(MASTER_KEY)
+            .json(&json!({"scope": "copilot", "in_seconds": 60}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+    }
+
+    #[tokio::test]
+    async fn active_cutoff_rejects_new_request_with_503() {
+        let (base, state) = serve_hub_with_auth_state().await;
+        state.cutoffs().add("copilot", Utc::now()).unwrap();
+        let response = crate::services::http_client::client()
+            .post(format!("{base}/v1/chat/completions"))
+            .bearer_auth(MASTER_KEY)
+            .json(&json!({"model": "copilot/claude-opus-4-5", "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["error"]["message"],
+            "cutoff active until removed"
+        );
     }
 
     #[tokio::test]

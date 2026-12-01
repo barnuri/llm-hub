@@ -419,6 +419,113 @@
         }
       }
     },
+    "/api/cutoffs": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List cutoffs",
+        "operationId": "list_cutoffs",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Cutoff"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      },
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Add a cutoff",
+        "operationId": "add_cutoff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CutoffInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cutoff"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/cutoffs/{id}": {
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Remove a cutoff",
+        "operationId": "remove_cutoff",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
     "/api/errors": {
       "get": {
         "tags": [
@@ -4526,6 +4633,63 @@
             "format": "int64",
             "description": "Seconds between fetches; `0` turns the fetch off.",
             "minimum": 0
+          }
+        }
+      },
+      "Cutoff": {
+        "type": "object",
+        "description": "One scheduled or active provider cutoff.",
+        "required": [
+          "id",
+          "scope",
+          "at",
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Whether the cutoff blocks new requests now."
+          },
+          "at": {
+            "type": "string",
+            "description": "UTC RFC3339 activation time."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable runtime identifier."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Provider name or `all`."
+          }
+        }
+      },
+      "CutoffInput": {
+        "type": "object",
+        "description": "Input accepted by `POST /api/cutoffs`.",
+        "required": [
+          "scope"
+        ],
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "RFC3339 activation time, local `HH:MM`, or relative duration."
+          },
+          "in_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds from the request time until activation.",
+            "minimum": 0
+          },
+          "scope": {
+            "type": "string",
+            "description": "Provider name or `all`."
           }
         }
       },

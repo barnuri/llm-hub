@@ -57,6 +57,8 @@ pub struct HubConfig {
     pub auto_update: bool,
     /// Validated `LLM_HUB_UPDATE_SCHEDULE` text.
     pub update_schedule: String,
+    /// Startup cutoffs from `LLM_HUB_CUTOFFS`.
+    pub cutoffs: Option<String>,
     /// Reject individual Copilot endpoints and require business for native sessions.
     pub copilot_business_only: bool,
     /// Inject `role:"assistant"` into the first streamed delta when the
@@ -295,6 +297,7 @@ impl HubConfig {
                     .map_err(|error| format!("LLM_HUB_UPDATE_SCHEDULE {error}"))?;
                 schedule
             },
+            cutoffs: get("CUTOFFS").filter(|value| !value.is_empty()),
             copilot_business_only,
             stream_role_inject: get("STREAM_ROLE").is_none_or(|v| !is_falsy(&v)),
             copilot_guard_models: get("COPILOT_GUARD_MODELS").map_or_else(

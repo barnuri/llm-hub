@@ -20,6 +20,7 @@ use crate::services::copilot_descriptions::CopilotDescriptions;
 use crate::services::copilot_prices::CopilotPrices;
 use crate::services::copilot_sessions::CopilotSessionCache;
 use crate::services::credential_store::CredentialStore;
+use crate::services::cutoffs::Cutoffs;
 use crate::services::extension_toggles::{self, ExtensionToggles, ToggleError, ToggleTarget};
 use crate::services::gh_cli::GhCli;
 use crate::services::keep_warm::KeepWarm;
@@ -80,6 +81,7 @@ struct Inner {
     first_refresh: tokio::sync::OnceCell<()>,
     /// Fired to trigger graceful shutdown (auto-update, env watcher, /api/restart).
     restart_notify: Arc<tokio::sync::Notify>,
+    cutoffs: Arc<Cutoffs>,
     /// Durable status for scheduled and on-demand update checks.
     update_status: Arc<UpdateStatus>,
     /// Wakes the scheduler after the update schedule is changed through the API.
@@ -198,6 +200,9 @@ impl AppState {
         }
         let selection_log = SelectionLog::open(store.clone());
         let update_status = Arc::new(UpdateStatus::load(store.as_ref()));
+        let restart_notify = Arc::new(tokio::sync::Notify::new());
+        let cutoffs = Arc::new(Cutoffs::new());
+        cutoffs.parse_startup(config.cutoffs.as_deref())?;
         let notifier = Notifier::new(&config.notify, store.as_ref().map(Arc::clone));
         let smart_auto_rules = SmartAutoRulesStore::open(
             &store_dir(config.store_path.as_deref()),
@@ -229,7 +234,8 @@ impl AppState {
             upstream_models: DashMap::new(),
             copilot_catalogs: DashMap::new(),
             first_refresh: tokio::sync::OnceCell::new(),
-            restart_notify: Arc::new(tokio::sync::Notify::new()),
+            restart_notify,
+            cutoffs,
             update_status,
             update_schedule_notify: Arc::new(tokio::sync::Notify::new()),
             managed: Arc::new(ProcessManager::new(runtime.logs_dir(), timings)),
@@ -779,6 +785,12 @@ impl AppState {
 
     pub fn restart_notify(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.0.restart_notify)
+    }
+
+    /// The runtime cutoff registry.
+    #[must_use]
+    pub fn cutoffs(&self) -> &Arc<Cutoffs> {
+        &self.0.cutoffs
     }
 
     /// The status shared by scheduled and on-demand update checks.

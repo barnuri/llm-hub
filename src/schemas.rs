@@ -16,6 +16,8 @@ pub mod copilot_token_response;
 pub mod copilot_user_response;
 pub mod cost_parts;
 pub mod current_selection;
+pub mod cutoff;
+pub mod cutoff_input;
 pub mod directive_outcome;
 pub mod effort_level;
 pub mod error_body;

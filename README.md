@@ -48,6 +48,23 @@ of OpenAI-compatible APIs into one `/v1/models` and routes each request by its p
    llm-hub claude copilot/claude-opus-4-5       # Claude Code, one model for every role
    ```
 
+## Scheduled cutoffs
+
+Set `LLM_HUB_CUTOFFS` to comma-separated `<scope>@<time>` entries. The scope is `all` or a
+provider/profile name. Time is host-local `HH:MM` or a startup-relative `+90m`/`+2h` value.
+
+```sh
+export LLM_HUB_CUTOFFS='copilot@01:55,all@+2h'
+llm-hub cutoff add --scope copilot --at 01:55
+llm-hub cutoff list
+llm-hub cutoff remove cutoff-1
+```
+
+The same runtime state is available through `POST /api/cutoffs`, `GET /api/cutoffs`, and
+`DELETE /api/cutoffs/{id}`. An active cutoff stays active after its scheduled time until removal.
+It rejects matching new requests with HTTP 503, closes matching upstream streams, and does not
+fall back to another provider. An `all` cutoff uses the existing graceful shutdown path.
+
 ## Harness commands
 
 | Command | Harness | API it uses | Example |

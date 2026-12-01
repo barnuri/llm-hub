@@ -365,6 +365,12 @@ pub(crate) async fn attempt_loop(
             routed = Some(pick.template.clone());
         }
         let model_id = auto.as_ref().map_or(requested, |pick| &pick.model_id);
+        if let Some(message) = state.cutoffs().message(&model_id.profile) {
+            return Err(AppError::Rejected(
+                StatusCode::SERVICE_UNAVAILABLE,
+                message.to_owned(),
+            ));
+        }
         let routed_by = routed_by_label(auto.is_some(), smart.as_ref().map(|plan| plan.tier));
         let qualified = model_id.qualified();
         let attempt_headers: Option<HeaderMap>;
@@ -4021,6 +4027,9 @@ fn build_response(
             bytes_sent: 0,
             trailing_newlines: 2,
             answer: capture_answer.as_ref().map(|_| Vec::new()),
+            cutoffs: Arc::clone(state.cutoffs()),
+            cutoff_scope: model_id.profile.clone(),
+            is_sse: is_stream,
         },
         pump,
     );
@@ -4179,7 +4188,29 @@ where
                 .watchdog
                 .as_ref()
                 .and_then(StreamWatchdog::active_timeout);
-            match next_chunk(&mut state.inner, state.keepalive, watchdog_timeout).await {
+            let next = next_chunk(&mut state.inner, state.keepalive, watchdog_timeout);
+            let cutoff = state.cutoffs.wait_for_active(&state.cutoff_scope);
+            let chunk = tokio::select! {
+                chunk = next => chunk,
+                () = cutoff => {
+                    state.upstream_end = UpstreamEnd::Cutoff;
+                    state.ended = true;
+                    if state.is_sse {
+                        let close = if state.trailing_newlines < 2 {
+                            "\n\n"
+                        } else {
+                            ""
+                        };
+                        let event = cutoff_event("cutoff active until removed");
+                        let mut output = Vec::with_capacity(close.len() + event.len());
+                        output.extend_from_slice(close.as_bytes());
+                        output.extend_from_slice(&event);
+                        return Some((Ok(Bytes::from(output)), state));
+                    }
+                    continue;
+                }
+            };
+            match chunk {
                 // Nothing from upstream for a whole interval. The frame goes
                 // out ahead of the transform and without touching `tail` or
                 // `ttft_ms`: it is the hub's own byte, not the upstream's, and
@@ -4356,6 +4387,13 @@ struct StreamState<S> {
     trailing_newlines: u8,
     /// The upstream bytes kept for the answer text, up to `CAPTURE_TEXT_BYTES`. `None` when the attempt is not in Smart Auto history.
     answer: Option<Vec<u8>>,
+    cutoffs: Arc<crate::services::cutoffs::Cutoffs>,
+    cutoff_scope: String,
+    is_sse: bool,
+}
+
+fn cutoff_event(message: &str) -> Bytes {
+    stall_event(message)
 }
 
 /// Clients such as Copilot CLI and Claude Code close the connection as soon as
@@ -4408,6 +4446,8 @@ pub(crate) enum UpstreamEnd {
     Complete,
     /// The upstream read failed.
     Error,
+    /// A runtime cutoff cancelled the upstream body.
+    Cutoff,
 }
 
 impl UpstreamEnd {
@@ -4416,6 +4456,7 @@ impl UpstreamEnd {
             UpstreamEnd::Open => "open",
             UpstreamEnd::Complete => "complete",
             UpstreamEnd::Error => "error",
+            UpstreamEnd::Cutoff => "cutoff",
         }
     }
 }
@@ -4502,7 +4543,13 @@ async fn build_anthropic_response(
         &attempts_trail.join(", "),
     );
 
-    let (raw, upstream_end) = read_upstream_capped(upstream, MAX_TRANSFORM_BUFFER_BYTES).await;
+    let (raw, upstream_end) = read_upstream_capped_with_cutoffs(
+        upstream,
+        MAX_TRANSFORM_BUFFER_BYTES,
+        state,
+        &model_id.profile,
+    )
+    .await;
     let overflowed = upstream_end == UpstreamEnd::Open;
     if let Some(model) = &limit_model {
         state.learn_prompt_limit(&model_id.profile, model, &raw);
@@ -4511,7 +4558,15 @@ async fn build_anthropic_response(
         state.learn_rejected_prompt_limit(&model_id.profile, model, &raw);
     }
     learn_image_refusal(state, model_id, upstream_status.as_u16(), &raw);
-    let (status, payload) = if overflowed {
+    let (status, payload) = if upstream_end == UpstreamEnd::Cutoff {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            anthropic::response::error_body(
+                StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                "cutoff active until removed",
+            ),
+        )
+    } else if overflowed {
         tracing::warn!(
             "anthropic response exceeded {MAX_TRANSFORM_BUFFER_BYTES} bytes and cannot be translated"
         );
@@ -4672,7 +4727,40 @@ pub(crate) async fn read_upstream_capped(
     cap: usize,
 ) -> (Vec<u8>, UpstreamEnd) {
     let mut stream = upstream.bytes_stream();
+    read_upstream_stream_capped(&mut stream, cap).await
+}
+
+async fn read_upstream_capped_with_cutoffs(
+    upstream: reqwest::Response,
+    cap: usize,
+    state: &AppState,
+    scope: &str,
+) -> (Vec<u8>, UpstreamEnd) {
+    let mut stream = upstream.bytes_stream();
     let mut buffered: Vec<u8> = Vec::new();
+    loop {
+        let chunk = tokio::select! {
+            chunk = stream.next() => chunk,
+            () = state.cutoffs().wait_for_active(scope) => return (buffered, UpstreamEnd::Cutoff),
+        };
+        let Some(chunk) = chunk else {
+            return (buffered, UpstreamEnd::Complete);
+        };
+        let Ok(bytes) = chunk else {
+            return (buffered, UpstreamEnd::Error);
+        };
+        buffered.extend_from_slice(&bytes);
+        if buffered.len() > cap {
+            return (buffered, UpstreamEnd::Open);
+        }
+    }
+}
+
+async fn read_upstream_stream_capped<S>(stream: &mut S, cap: usize) -> (Vec<u8>, UpstreamEnd)
+where
+    S: futures_util::Stream<Item = reqwest::Result<Bytes>> + Unpin,
+{
+    let mut buffered = Vec::new();
     while let Some(chunk) = stream.next().await {
         let Ok(bytes) = chunk else {
             return (buffered, UpstreamEnd::Error);
@@ -5148,6 +5236,9 @@ mod tests {
             bytes_sent: 0,
             trailing_newlines: 2,
             answer: None,
+            cutoffs: Arc::new(crate::services::cutoffs::Cutoffs::new()),
+            cutoff_scope: "test".to_owned(),
+            is_sse: true,
         }
     }
 
@@ -5262,6 +5353,34 @@ mod tests {
 
     fn ping_count(chunks: &[String]) -> usize {
         chunks.iter().filter(|c| *c == SSE_KEEPALIVE_FRAME).count()
+    }
+
+    #[tokio::test]
+    async fn active_cutoff_closes_an_existing_stream() {
+        let upstream = slow_stream(vec![(SILENCE_MS, "data: late\n\n")]);
+        let state = state_for(upstream, None, None);
+        state.cutoffs.add("test", chrono::Utc::now()).unwrap();
+        let (event, state) = pump(state).await.unwrap();
+        assert!(
+            String::from_utf8(event.unwrap().to_vec())
+                .unwrap()
+                .contains("cutoff active until removed")
+        );
+        assert_eq!(state.upstream_end, UpstreamEnd::Cutoff);
+    }
+
+    #[tokio::test]
+    async fn active_cutoff_closes_a_partial_sse_event_cleanly() {
+        let upstream = slow_stream(vec![(SILENCE_MS, "data: late\n\n")]);
+        let mut state = state_for(upstream, None, None);
+        state.trailing_newlines = 1;
+        state.cutoffs.add("test", chrono::Utc::now()).unwrap();
+        let (event, _) = pump(state).await.unwrap();
+        assert!(
+            String::from_utf8(event.unwrap().to_vec())
+                .unwrap()
+                .starts_with("\n\ndata:")
+        );
     }
 
     #[tokio::test]
