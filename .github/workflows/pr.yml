@@ -39,7 +39,7 @@ jobs:
           fi
           changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
           has() { echo "$changed" | grep -qE "$1" && echo true || echo false; }
-          echo "rust=$(has '^(src/|tests/|ui/|docs/openapi.json|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|clippy.toml|scripts/(check.sh|auto-reinstall|cache-savings)|\.github/workflows/)')" >> "$GITHUB_OUTPUT"
+          echo "rust=$(has '^(src/|tests/|ui/|docs/openapi.json|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|clippy.toml|scripts/(check.sh|auto-reinstall|cache-savings)|\.github/(workflows|actions)/)')" >> "$GITHUB_OUTPUT"
           echo "ui=$(has '^(ui-src/|\.github/workflows/)')" >> "$GITHUB_OUTPUT"
 
   lint:
@@ -56,68 +56,94 @@ jobs:
           shared-key: lint
           cache-on-failure: true
       - run: scripts/check.sh fast
-      - run: bash -n scripts/auto-reinstall.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs
+      - run: bash -n scripts/auto-reinstall.sh && sh -n .github/actions/runner-race/runner-race.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs
 
+  # One row per runner pool. Rows with the same group race: the first success wins (.github/actions/runner-race).
   coverage:
+    name: coverage (${{ matrix.runner }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - run: rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@v2
+      - id: race
+        uses: ./.github/actions/runner-race
+        with:
+          mode: state
+          groups: coverage
+      - if: steps.race.outputs.state != 'won'
+        run: rustup toolchain install
+      - if: steps.race.outputs.state != 'won'
+        run: rustup component add llvm-tools-preview
+      - if: steps.race.outputs.state != 'won'
+        uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }},nextest
-      - uses: Swatinem/rust-cache@v2
+      - if: steps.race.outputs.state != 'won'
+        uses: Swatinem/rust-cache@v2
         with:
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
-          shared-key: coverage
+          shared-key: coverage-${{ matrix.runner }}
           cache-on-failure: true
-      - uses: oven-sh/setup-bun@v2
+      - if: steps.race.outputs.state != 'won'
+        uses: oven-sh/setup-bun@v2
       - name: Tests with the coverage gate
+        if: steps.race.outputs.state != 'won'
         run: scripts/check.sh coverage
       - name: Coverage summary
-        if: always()
+        if: always() && steps.race.outputs.state != 'won'
         run: |
           jq -r '"Total line coverage: \(.data[0].totals.lines.percent | floor)%"' target/coverage.json >> "$GITHUB_STEP_SUMMARY" || true
 
-  test-windows:
+  test:
+    name: test-${{ matrix.os }} (${{ matrix.runner }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-latest
+          # The hosted arm64 pool often queues 10+ minutes.
+          - os: macos
+            runner: macos-15-intel
+          - os: windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: taiki-e/install-action@v2
+      - id: race
+        uses: ./.github/actions/runner-race
+        with:
+          mode: state
+          groups: test-${{ matrix.os }}
+      - if: steps.race.outputs.state != 'won'
+        run: rustup toolchain install
+      - if: steps.race.outputs.state != 'won'
+        uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - uses: Swatinem/rust-cache@v2
+      - if: steps.race.outputs.state != 'won'
+        uses: Swatinem/rust-cache@v2
         with:
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
-          shared-key: test-windows
+          shared-key: test-${{ matrix.runner }}
           cache-on-failure: true
-      - run: cargo nextest run --all-targets --no-fail-fast
-
-  test-macos:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup toolchain install
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
-          shared-key: test-macos
-          cache-on-failure: true
-      - run: cargo nextest run --all-targets --no-fail-fast
+      - if: steps.race.outputs.state != 'won'
+        run: cargo nextest run --all-targets --no-fail-fast
 
   ui:
     needs: changes
@@ -133,21 +159,30 @@ jobs:
           cache-dependency-path: ui-src/package-lock.json
       - run: npm --prefix ui-src ci && npm --prefix ui-src run build
 
-  # The one check the master ruleset requires.
+  # The one check the master ruleset requires. It waits for the raced jobs in a step, so a queued runner pool never
+  # holds it while another pool already passed.
   pr-ok:
     if: always()
-    needs: [changes, lint, coverage, test-windows, test-macos, ui]
+    needs: [changes, lint, ui]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Fail when a required job fails
         if: |
           needs.changes.result != 'success' ||
           (needs.lint.result != 'success' && needs.lint.result != 'skipped') ||
-          (needs.coverage.result != 'success' && needs.coverage.result != 'skipped') ||
-          (needs.test-windows.result != 'success' && needs.test-windows.result != 'skipped') ||
-          (needs.test-macos.result != 'success' && needs.test-macos.result != 'skipped') ||
           (needs.ui.result != 'success' && needs.ui.result != 'skipped')
         run: |
           echo "A required job failed or was cancelled"
           exit 1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@v7
+      - name: Wait for the first success of each raced job
+        if: needs.changes.outputs.rust == 'true'
+        uses: ./.github/actions/runner-race
+        with:
+          mode: wait
+          groups: coverage test-

@@ -1,0 +1,33 @@
+name: Runner race
+description: >-
+  Races one job over several runner pools. Matrix jobs named "<group> (<runner>)" form a group, and the first success
+  wins. mode state tells a late job whether another runner already won. mode wait runs inside an existing job and
+  passes when every group that starts with one of the prefixes has a success. The job needs actions: read.
+inputs:
+  mode:
+    description: 'state or wait'
+    required: true
+  groups:
+    description: 'state: the group name. wait: space-separated group name prefixes'
+    required: true
+outputs:
+  state:
+    description: 'state mode: won, lost or pending'
+    value: ${{ steps.race.outputs.state }}
+runs:
+  using: composite
+  steps:
+    - id: race
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        MODE: ${{ inputs.mode }}
+        GROUPS_INPUT: ${{ inputs.groups }}
+        SCRIPT: ${{ github.action_path }}/runner-race.sh
+      run: |
+        if [ "$MODE" = state ]; then
+          echo "state=$(sh "$SCRIPT" state "$GROUPS_INPUT")" >> "$GITHUB_OUTPUT"
+        else
+          read -r -a prefixes <<< "$GROUPS_INPUT"
+          sh "$SCRIPT" wait "${prefixes[@]}"
+        fi
