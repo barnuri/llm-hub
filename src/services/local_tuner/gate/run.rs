@@ -611,9 +611,8 @@ fn record_stage_success(
                 OutputShape::Content if stage.content.trim() == "391" => Ok(()),
                 OutputShape::Content => Err(StageFailure::Incorrect),
                 OutputShape::Empty => Err(StageFailure::Empty),
-                OutputShape::ReasoningOnly | OutputShape::TruncatedInReasoning => {
-                    Err(StageFailure::ReasoningOnly)
-                }
+                OutputShape::ReasoningOnly => Err(StageFailure::ReasoningOnly),
+                OutputShape::TruncatedInReasoning => Err(StageFailure::ReasoningOnly),
             };
         }
         StageMetric::Scale10k => {
@@ -1303,6 +1302,14 @@ mod tests {
                 &mut json!({}),
                 &StageMetric::Smoke,
                 Ok(success("", "thinking", Some("stop"))),
+            ),
+            Err(StageFailure::ReasoningOnly)
+        ));
+        assert!(matches!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
+                Ok(success("", "thinking", Some("length"))),
             ),
             Err(StageFailure::ReasoningOnly)
         ));

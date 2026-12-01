@@ -54,6 +54,7 @@ fn parse_json(content: &str) -> Result<Vec<String>, KeepListError> {
     })?;
 
     rows.into_iter()
+        .filter(|row| row.recommended != Some(false))
         .map(|row| validate_model(&row.hub_model))
         .collect()
 }
@@ -72,6 +73,8 @@ fn validate_model(model: &str) -> Result<String, KeepListError> {
 #[derive(Debug, Deserialize)]
 struct KeepListRow {
     hub_model: String,
+    #[serde(default)]
+    recommended: Option<bool>,
 }
 
 #[cfg(test)]
@@ -120,6 +123,20 @@ mod tests {
         let models = parse_json(r#"[{"hub_model":"local/m","score":1}]"#).unwrap();
 
         assert_eq!(models, ["local/m"]);
+    }
+
+    #[test]
+    fn json_excludes_explicitly_non_recommended_rows() {
+        let models = parse_json(
+            r#"[
+                {"hub_model":"local/recommended","recommended":true},
+                {"hub_model":"local/excluded","recommended":false},
+                {"hub_model":"local/legacy"}
+            ]"#,
+        )
+        .unwrap();
+
+        assert_eq!(models, ["local/recommended", "local/legacy"]);
     }
 
     #[test]
