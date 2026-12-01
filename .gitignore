@@ -20,3 +20,6 @@ smart-auto-rules.json
 **/agent-spec
 
 .playwright-cli/
+
+# Private audit reports
+optimize-workspace-recommendations-*.md

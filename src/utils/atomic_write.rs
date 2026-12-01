@@ -3,19 +3,36 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Like [`write_atomically`], but the file is created with mode 0600 on Unix, so secrets stay owner-only.
+pub fn write_atomically_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_with(path, bytes, true)
+}
+
 /// Writes `bytes` to a temp file beside `path`, syncs it and renames it over `path`,
 /// so readers see the old or the new content, never half. It removes the temp file on error.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_with(path, bytes, false)
+}
+
+fn write_with(path: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
     let temp = temp_path(path);
-    write_and_sync(&temp, bytes)
+    write_and_sync(&temp, bytes, private)
         .and_then(|()| std::fs::rename(&temp, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&temp);
         })
 }
 
-fn write_and_sync(temp: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file = File::create(temp)?;
+fn write_and_sync(temp: &Path, bytes: &[u8], private: bool) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file: File = options.open(temp)?;
     file.write_all(bytes)?;
     file.sync_all()
 }
@@ -58,6 +75,18 @@ mod tests {
         write_atomically(&path, b"hello\n").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"hello\n");
         assert_eq!(entries(dir.path()), vec!["out.txt".to_string()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_write_creates_an_owner_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        write_atomically_private(&path, b"KEY=secret\n").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"KEY=secret\n");
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]
