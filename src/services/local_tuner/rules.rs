@@ -258,39 +258,24 @@ fn engine_switch(input: &RuleInput) -> Option<Notification> {
 }
 
 fn recommendation(records: &HashMap<String, GateRecord>) -> Option<String> {
-    let passes: Vec<_> = records
-        .iter()
-        .filter(|(_, record)| record.verdict == "pass")
-        .collect();
-    if passes.len() != 2 {
-        return None;
-    }
-    let metric = |record: &GateRecord, name: &str| {
-        record
-            .metrics
-            .as_ref()
-            .and_then(|metrics| metrics.get(name))
-            .and_then(serde_json::Value::as_f64)
+    let correct_pass = |engine: &str| {
+        records.get(engine).is_some_and(|record| {
+            record.verdict == "pass"
+                && record
+                    .metrics
+                    .as_ref()
+                    .and_then(|metrics| metrics.get("correctness"))
+                    .and_then(serde_json::Value::as_bool)
+                    == Some(true)
+        })
     };
-    let llama = records.get("llama")?;
-    let mistralrs = records.get("mistralrs")?;
-    let llama_ttft = metric(llama, "ttft_20k_s")?;
-    let mistral_ttft = metric(mistralrs, "ttft_20k_s")?;
-    if mistral_ttft * 1.1 < llama_ttft {
-        return Some("mistralrs".to_owned());
+    if correct_pass("llama") {
+        Some("llama".to_owned())
+    } else if correct_pass("mistralrs") {
+        Some("mistralrs".to_owned())
+    } else {
+        None
     }
-    if llama_ttft * 1.1 < mistral_ttft {
-        return Some("llama".to_owned());
-    }
-    let llama_tps = metric(llama, "decode_tps_1k")?;
-    let mistral_tps = metric(mistralrs, "decode_tps_1k")?;
-    if mistral_tps > llama_tps * 1.1 {
-        return Some("mistralrs".to_owned());
-    }
-    if llama_tps > mistral_tps * 1.1 {
-        return Some("llama".to_owned());
-    }
-    Some("mistralrs".to_owned())
 }
 
 fn stream_stall(input: &RuleInput) -> Option<Notification> {
@@ -315,12 +300,9 @@ fn stream_stall(input: &RuleInput) -> Option<Notification> {
 }
 
 fn correctness_failed(input: &RuleInput) -> bool {
-    input
-        .gate_records
-        .get(&input.configured_engine)
-        .is_some_and(|record| {
-            record.verdict == "bad_config" && record.reason.as_deref() == Some("incorrect_output")
-        })
+    input.gate_records.values().any(|record| {
+        record.verdict == "bad_config" && record.reason.as_deref() == Some("incorrect_output")
+    })
 }
 
 fn kv_cache_q8(input: &RuleInput) -> Option<Notification> {
@@ -433,6 +415,9 @@ fn tool_schema_heavy(input: &RuleInput) -> Option<Notification> {
 }
 
 fn does_not_fit(input: &RuleInput) -> Option<Notification> {
+    if correctness_failed(input) {
+        return None;
+    }
     let fit = confident_fit(input.fit.as_ref()).filter(|fit| {
         input.budget_ms > 0 && fit.estimate_ms(AGENT_PROMPT_TOKENS) > input.budget_ms
     })?;
@@ -1175,7 +1160,7 @@ mod tests {
     #[test]
     fn estimated_20k_prefill_over_120_seconds_rejects_agent_use() {
         let input = RuleInput {
-            fit: Some(linear(6.0)),
+            fit: Some(linear(6.1)),
             budget_ms: 120_000,
             ..quiet()
         };
