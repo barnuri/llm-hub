@@ -265,7 +265,17 @@ async fn execute(spec: HarnessSpec, cwd: &Path, home: &Path, timeout: Duration) 
         .env("PATH", inherited_path())
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_CACHE_HOME", home.join(".cache"));
+    for (name, default_dir) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+        if let Some(value) = inherited_home_env(
+            std::env::var_os(name),
+            std::env::var_os("HOME"),
+            default_dir,
+        ) {
+            command.env(name, value);
+        }
+    }
+    command
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -331,6 +341,18 @@ async fn execute(spec: HarnessSpec, cwd: &Path, home: &Path, timeout: Duration) 
 
 fn inherited_path() -> OsString {
     std::env::var_os("PATH").unwrap_or_default()
+}
+
+fn inherited_home_env(
+    explicit: Option<OsString>,
+    home: Option<OsString>,
+    default_dir: &str,
+) -> Option<OsString> {
+    if explicit.is_some() {
+        return explicit;
+    }
+    let path = Path::new(&home?).join(default_dir);
+    path.exists().then(|| path.into_os_string())
 }
 
 async fn drive_child(child: &mut Child) -> std::io::Result<(std::process::ExitStatus, String)> {
@@ -587,6 +609,23 @@ mod tests {
             args: vec!["-c".to_owned(), script.to_owned()],
             env: Vec::new(),
         }
+    }
+
+    #[test]
+    fn inherited_home_env_prefers_explicit_values_and_existing_home_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".cargo")).unwrap();
+        let home = Some(dir.path().as_os_str().to_owned());
+
+        assert_eq!(
+            inherited_home_env(Some("/explicit/rustup".into()), home.clone(), ".rustup",),
+            Some(OsString::from("/explicit/rustup"))
+        );
+        assert_eq!(
+            inherited_home_env(None, home.clone(), ".cargo"),
+            Some(dir.path().join(".cargo").into_os_string())
+        );
+        assert_eq!(inherited_home_env(None, home, ".missing"), None);
     }
 
     #[test]
