@@ -63,6 +63,11 @@ impl SetupCommand {
 pub async fn run(command: SetupCommand) -> Result<(), String> {
     let outcome = prepare(command.harness, |name| std::env::var(name).ok()).await?;
     println!("{}", outcome.apply(command.dry_run)?);
+    if command.harness == Harness::Opencode {
+        println!(
+            "Restart the OpenCode service to load OPENCODE_MODELS_URL. No catalog startup plugin is needed."
+        );
+    }
     Ok(())
 }
 
@@ -79,7 +84,10 @@ async fn prepare(
             ClaudeSetup::plan(&lookup, endpoint, client.claude_settings().await.as_deref())
         }
         Harness::Codex => CodexSetup::plan(&lookup, endpoint),
-        Harness::Opencode => OpencodeSetup::plan(&lookup, endpoint, &client.models().await),
+        Harness::Opencode => {
+            client.check_opencode_catalog().await?;
+            OpencodeSetup::plan(&lookup, endpoint, &client.models().await)
+        }
         Harness::CopilotCli => Ok(CopilotCliSetup::outcome(endpoint)),
         Harness::Pi => PiSetup::plan(&lookup, endpoint, &client.models().await),
     }
@@ -154,6 +162,13 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/api/claude-code/settings"))
             .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"model":"x"}"#))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(crate::services::opencode_catalog::CATALOG_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "llm-hub": {"models": {"copilot/m": {}}},
+            })))
             .mount(&server)
             .await;
         server

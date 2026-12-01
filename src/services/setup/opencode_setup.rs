@@ -2,13 +2,15 @@ use jsonc_parser::ParseOptions;
 use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use serde_json::{Value, json};
 
+use super::json_config::JsonConfig;
 use super::setup_plan::{SetupOutcome, SetupPlan};
 use crate::configs::OpencodeContextCaps;
 use crate::schemas::launch::hub_model::HubModel;
 use crate::services::launch::hub_endpoint::HubEndpoint;
 use crate::services::launch::opencode_launcher::OpencodeLauncher;
+use crate::services::opencode_catalog::{SOURCE_PATH, SOURCE_VAR};
 
-/// Updates the global `opencode.json`, or an existing `opencode.jsonc`, without replacing symlinks.
+/// Saves the hub connection and the shared service's native catalog source without replacing links.
 #[derive(Debug)]
 pub struct OpencodeSetup;
 
@@ -40,15 +42,42 @@ impl OpencodeSetup {
             } else {
                 (json, Self::FILE)
             };
-        if path.is_symlink() {
-            path = path
-                .canonicalize()
-                .map_err(|error| format!("cannot resolve {}: {error}", path.display()))?;
-        }
+        path = Self::resolve_link(path)?;
         let existing = SetupPlan::read_existing(&path)?;
-        let config = OpencodeLauncher::persistent_config(endpoint, catalog, &caps);
+        let mut config = OpencodeLauncher::persistent_config(endpoint, &[], &caps);
+        if let Some(provider) = config["provider"][Self::PROVIDER_ID].as_object_mut() {
+            provider.remove("models");
+        }
         let content = Self::render(existing.as_deref(), &config, label)?;
-        Ok(SetupOutcome::Write(SetupPlan { path, content }))
+        let service = Self::resolve_link(directory.join("service.json"))?;
+        let service_existing = SetupPlan::read_existing(&service)?;
+        let mut service_config =
+            JsonConfig::parse_object(service_existing.as_deref(), "service.json")?;
+        if service_config
+            .get("env")
+            .is_some_and(|value| !value.is_object())
+        {
+            return Err("service.json env is not a JSON object".into());
+        }
+        JsonConfig::object_entry(&mut service_config, "env")?.insert(
+            SOURCE_VAR.into(),
+            json!(format!("{}{SOURCE_PATH}", endpoint.url())),
+        );
+        Ok(SetupOutcome::WriteMany(vec![
+            SetupPlan {
+                path: service,
+                content: JsonConfig::render(service_config)?,
+            },
+            SetupPlan { path, content },
+        ]))
+    }
+
+    fn resolve_link(path: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
+        if !path.is_symlink() {
+            return Ok(path);
+        }
+        path.canonicalize()
+            .map_err(|error| format!("cannot resolve {}: {error}", path.display()))
     }
 
     fn render(existing: Option<&str>, config: &Value, label: &str) -> Result<String, String> {
@@ -140,6 +169,7 @@ mod tests {
     fn written(outcome: SetupOutcome) -> SetupPlan {
         match outcome {
             SetupOutcome::Write(plan) => plan,
+            SetupOutcome::WriteMany(mut plans) => plans.pop().unwrap(),
             SetupOutcome::Manual(_) => panic!("expected a file"),
         }
     }
@@ -160,10 +190,7 @@ mod tests {
             config["provider"]["llm-hub"]["options"],
             json!({"baseURL": "http://localhost:8888/v1", "apiKey": "llm-hub"})
         );
-        assert_eq!(
-            config["provider"]["llm-hub"]["models"],
-            json!({"copilot/auto": {}})
-        );
+        assert!(config["provider"]["llm-hub"].get("models").is_none());
     }
 
     #[test]
@@ -198,6 +225,75 @@ mod tests {
             written(OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).unwrap());
 
         assert_eq!(first.content, second.content);
+    }
+
+    #[test]
+    fn discovery_persists_the_service_environment_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = dir.path().join("opencode/service.json");
+        std::fs::create_dir_all(service.parent().unwrap()).unwrap();
+        std::fs::write(&service, r#"{"port":1234,"env":{"EXISTING":"keep"}}"#).unwrap();
+        let catalog = [HubModel::new("example/model", None)];
+
+        let outcome = OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).unwrap();
+        outcome.apply(false).unwrap();
+        let config: Value =
+            serde_json::from_str(&std::fs::read_to_string(&service).unwrap()).unwrap();
+
+        assert_eq!(config["port"], 1234);
+        assert_eq!(config["env"]["EXISTING"], "keep");
+        assert_eq!(
+            config["env"]["OPENCODE_MODELS_URL"],
+            "http://localhost:8888/api/opencode"
+        );
+        assert!(
+            outcome
+                .apply(false)
+                .unwrap()
+                .lines()
+                .all(|line| line.contains("already up to date"))
+        );
+    }
+
+    #[test]
+    fn an_invalid_service_environment_does_not_change_the_opencode_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().join("opencode");
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(directory.join("opencode.jsonc"), "{}").unwrap();
+        std::fs::write(directory.join("service.json"), r#"{"env":false}"#).unwrap();
+        let catalog = [HubModel::new("example/model", None)];
+
+        assert!(OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).is_err());
+        assert_eq!(
+            std::fs::read_to_string(directory.join("opencode.jsonc")).unwrap(),
+            "{}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovery_preserves_the_service_config_symlink() {
+        let dir = tempfile::tempdir().unwrap();
+        let directory = dir.path().join("opencode");
+        std::fs::create_dir_all(&directory).unwrap();
+        let target = dir.path().join("service-settings.json");
+        std::fs::write(&target, "{}").unwrap();
+        let link = directory.join("service.json");
+        std::os::unix::fs::symlink("../service-settings.json", &link).unwrap();
+        let catalog = [HubModel::new("example/model", None)];
+
+        OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog)
+            .unwrap()
+            .apply(false)
+            .unwrap();
+
+        assert!(link.is_symlink());
+        assert!(
+            std::fs::read_to_string(target)
+                .unwrap()
+                .contains("OPENCODE_MODELS_URL")
+        );
     }
 
     #[test]
@@ -275,7 +371,7 @@ mod tests {
             json!(["other", "hub", "llm-hub"])
         );
         assert_eq!(config["provider"]["other"]["name"], "Other");
-        assert!(config["provider"]["llm-hub"]["models"]["example/model"].is_object());
+        assert!(config["provider"]["llm-hub"].get("models").is_none());
         assert!(!dir.path().join("opencode/opencode.json").exists());
         let second =
             written(OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).unwrap());
@@ -316,7 +412,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(&target)
                 .unwrap()
-                .contains("example/model")
+                .contains("llm-hub")
         );
         assert!(
             std::fs::read_to_string(&target)

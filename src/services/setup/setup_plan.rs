@@ -1,10 +1,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::utils::atomic_write::write_atomically_private;
+
 /// What `llm-hub setup <harness>` does: write one config file, or tell the user what to set.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SetupOutcome {
     Write(SetupPlan),
+    WriteMany(Vec<SetupPlan>),
     Manual(String),
 }
 
@@ -16,6 +19,11 @@ impl SetupOutcome {
     pub fn apply(&self, dry_run: bool) -> Result<String, String> {
         match self {
             Self::Write(plan) => plan.apply(dry_run),
+            Self::WriteMany(plans) => plans
+                .iter()
+                .map(|plan| plan.apply(dry_run))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|messages| messages.join("\n")),
             Self::Manual(text) => Ok(text.clone()),
         }
     }
@@ -56,14 +64,8 @@ impl SetupPlan {
         }
         let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
         fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        let name = self
-            .path
-            .file_name()
-            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        let temp = dir.join(format!(".{name}.llm-hub-tmp"));
-        fs::write(&temp, &self.content)
-            .map_err(|e| format!("cannot write {}: {e}", temp.display()))?;
-        fs::rename(&temp, &self.path).map_err(|e| format!("cannot replace {shown}: {e}"))?;
+        write_atomically_private(&self.path, self.content.as_bytes())
+            .map_err(|e| format!("cannot write {shown}: {e}"))?;
         Ok(format!("wrote {shown}"))
     }
 }
@@ -134,6 +136,46 @@ mod tests {
         assert_eq!(
             SetupOutcome::Manual("t".into()).apply(false),
             Ok("t".to_string())
+        );
+    }
+
+    #[test]
+    fn multiple_files_are_shown_without_writes_and_then_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = plan(dir.path(), "first");
+        let second = SetupPlan {
+            path: dir.path().join("other.json"),
+            content: "second".into(),
+        };
+        let outcome = SetupOutcome::WriteMany(vec![first, second]);
+
+        assert!(outcome.apply(true).unwrap().contains("second"));
+        assert!(!dir.path().join("a").exists());
+        let message = outcome.apply(false).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("a/b.json")).unwrap(),
+            "first"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("other.json")).unwrap(),
+            "second"
+        );
+        assert!(message.contains("other.json"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_writes_keep_credentials_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a/b.json");
+        plan(dir.path(), r#"{"password":"example"}"#)
+            .apply(false)
+            .unwrap();
+
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 

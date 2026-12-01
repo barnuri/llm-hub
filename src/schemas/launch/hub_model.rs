@@ -84,7 +84,7 @@ impl HubModel {
         catalog.iter().find(|model| model.id == id)
     }
 
-    fn from_entry(entry: &Value) -> Option<Self> {
+    pub(crate) fn from_entry(entry: &Value) -> Option<Self> {
         Some(Self {
             id: entry.get("id")?.as_str()?.to_string(),
             context_window: entry.get("context_window").and_then(Value::as_u64),

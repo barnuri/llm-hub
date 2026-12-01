@@ -96,6 +96,37 @@ impl HubClient {
             .unwrap_or_default()
     }
 
+    /// Checks the catalog without credentials, as `OpenCode`'s catalog loader sends none.
+    ///
+    /// # Errors
+    /// Returns a message when the endpoint fails or contains no hub models.
+    pub async fn check_opencode_catalog(&self) -> Result<(), String> {
+        let url = format!(
+            "{}{}",
+            self.endpoint.url(),
+            crate::services::opencode_catalog::CATALOG_PATH
+        );
+        let response = self
+            .http
+            .get(&url)
+            .timeout(Self::FETCH_TIMEOUT)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|error| format!("OpenCode cannot fetch {url} without credentials: {error}"))?;
+        let payload = response
+            .json::<Value>()
+            .await
+            .map_err(|error| format!("OpenCode catalog at {url} is not valid JSON: {error}"))?;
+        if payload["llm-hub"]["models"]
+            .as_object()
+            .is_none_or(serde_json::Map::is_empty)
+        {
+            return Err(format!("OpenCode catalog at {url} contains no hub models"));
+        }
+        Ok(())
+    }
+
     /// Smart Auto selection events of `workflow` after `since_seq`, oldest first, at most `limit`.
     ///
     /// # Errors
@@ -165,6 +196,50 @@ mod tests {
             _ => None,
         });
         HubClient::new(endpoint).unwrap()
+    }
+
+    #[tokio::test]
+    async fn opencode_catalog_preflight_uses_the_same_unauthenticated_fetch_as_opencode() {
+        let server = MockServer::start().await;
+        Mock::given(path(crate::services::opencode_catalog::CATALOG_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "llm-hub": {"models": {"example/model": {}}},
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        assert_eq!(
+            client_for(&server.uri()).check_opencode_catalog().await,
+            Ok(())
+        );
+        assert!(
+            !server.received_requests().await.unwrap()[0]
+                .headers
+                .contains_key("authorization")
+        );
+    }
+
+    #[tokio::test]
+    async fn opencode_catalog_preflight_rejects_auth_errors_html_and_empty_catalogs() {
+        for response in [
+            ResponseTemplate::new(401),
+            ResponseTemplate::new(200).set_body_string("<html>not a catalog</html>"),
+            ResponseTemplate::new(200).set_body_json(json!({"llm-hub": {"models": {}}})),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(path(crate::services::opencode_catalog::CATALOG_PATH))
+                .respond_with(response)
+                .mount(&server)
+                .await;
+
+            assert!(
+                client_for(&server.uri())
+                    .check_opencode_catalog()
+                    .await
+                    .is_err()
+            );
+        }
     }
 
     #[tokio::test]

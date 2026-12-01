@@ -48,6 +48,14 @@ impl OpencodeLauncher {
         let passthrough = args.into_passthrough();
         let mut spec = LaunchSpec::new(Self::PROGRAM)
             .env(HubEndpoint::api_key_var(), endpoint.api_key())
+            .env(
+                crate::services::opencode_catalog::SOURCE_VAR,
+                format!(
+                    "{}{}",
+                    endpoint.url(),
+                    crate::services::opencode_catalog::SOURCE_PATH
+                ),
+            )
             .env(Self::CONFIG_VAR, config.to_string());
         if !Self::names_a_server(&passthrough) {
             spec = spec.arg(Self::STANDALONE_FLAG);
@@ -184,7 +192,7 @@ impl OpencodeLauncher {
         config
     }
 
-    fn model_entry(model: &HubModel, caps: &OpencodeContextCaps) -> Value {
+    pub(crate) fn model_entry(model: &HubModel, caps: &OpencodeContextCaps) -> Value {
         let mut entry = json!({});
         if let Some(label) = model.picker_label() {
             entry["name"] = json!(label);

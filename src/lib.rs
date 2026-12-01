@@ -735,6 +735,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(routes::api_docs::ApiDoc::openapi())
         .merge(proxied)
         .routes(routes!(models::list_models))
+        .routes(routes!(routes::opencode::catalog))
         .route("/v1/models/{*id}", get(routes::proxy::get_model_by_id))
         .routes(routes!(admin::list_profiles, admin::upsert_profile))
         .routes(routes!(admin::set_local_model_engine))
@@ -1186,6 +1187,25 @@ mod tests {
         assert_eq!(body["data"][0]["id"], "copilot/claude-opus-4-5");
         assert_eq!(with_bearer.status().as_u16(), 200);
         assert_eq!(without_key.status().as_u16(), 401);
+    }
+
+    #[tokio::test]
+    async fn opencode_catalog_keeps_the_hub_authentication_boundary() {
+        let base = serve_hub_with_auth().await;
+        let client = crate::services::http_client::client();
+        let url = format!("{base}{}", services::opencode_catalog::CATALOG_PATH);
+
+        assert_eq!(client.get(&url).send().await.unwrap().status(), 401);
+        let response = client
+            .get(&url)
+            .bearer_auth(MASTER_KEY)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let catalog: Value = response.json().await.unwrap();
+        assert!(catalog["llm-hub"]["models"]["copilot/claude-opus-4-5"].is_object());
+        assert!(!catalog.to_string().contains(MASTER_KEY));
     }
 
     #[tokio::test]
