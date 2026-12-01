@@ -81,6 +81,7 @@ A native profile sets `LLM_HUB_<NAME>_KIND=local`. The hub serves each model fro
 | `LLM_HUB_<NAME>_IDLE_SECS` | `1800` | Stop an idle model after this many seconds. `0` keeps it loaded. |
 | `LLM_HUB_<NAME>_MODEL_TTL_SECS` | unset | Comma-separated `id=seconds` idle overrides. `0` keeps that model loaded. |
 | `LLM_HUB_<NAME>_START_TIMEOUT_SECS` | `600` | Longest startup and health wait for one model. |
+| `LLM_HUB_<NAME>_STREAM_IDLE_TIMEOUT_SECS` (or `_MS`) | `600` | Longest silence from a local model before the hub calls it stalled and restarts it. Counts from the last byte the model sent. A long prompt prefills without output, so keep it above the longest expected prefill. |
 | `LLM_HUB_<NAME>_LLAMA_BIN` | `~/.local/bin/llama` or `llama` on PATH | llama.cpp server binary. |
 | `LLM_HUB_<NAME>_MODELS_DIR` | `~/models` | Folder that contains pinned `<id>.gguf` files. |
 | `LLM_HUB_<NAME>_HF_CACHE` | `~/.cache/huggingface/hub` | Hugging Face cache searched for registry files. |

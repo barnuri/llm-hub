@@ -214,6 +214,7 @@ mod tests {
             idle_timeout: None,
             model_idle_timeouts: HashMap::new(),
             start_timeout: Duration::from_secs(1),
+            stream_idle_timeout: Duration::from_secs(1),
             llama_bin: PathBuf::from("llama"),
             models_dir: dir.to_path_buf(),
             hf_cache: dir.to_path_buf(),

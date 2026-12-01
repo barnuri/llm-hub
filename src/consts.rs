@@ -42,6 +42,7 @@ pub const LOCAL_PROFILE_KIND: &str = "local";
 pub const LOCAL_PROFILE_BASE_URL: &str = "http://127.0.0.1";
 pub const DEFAULT_LOCAL_IDLE_SECS: u64 = 1800;
 pub const DEFAULT_LOCAL_START_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_LOCAL_STREAM_IDLE_SECS: u64 = 600;
 pub const TUNER_AUTO_APPROVE_DEFAULT_RULES: [&str; 1] = ["cache_reuse_unsupported"];
 pub const DEFAULT_LOCAL_LLAMA_BIN: &str = "~/.local/bin/llama";
 /// Program name the hub resolves on PATH when `DEFAULT_LOCAL_LLAMA_BIN` is not executable.

@@ -3995,8 +3995,9 @@ fn build_response(
                 first_byte,
                 state
                     .config()
-                    .sse_keepalive
-                    .map_or(Duration::from_mins(1), |keepalive| keepalive),
+                    .profile(&model_id.profile)
+                    .and_then(|profile| profile.local.as_ref())
+                    .map_or(Duration::from_mins(1), |local| local.stream_idle_timeout),
             )
         });
 
@@ -4012,6 +4013,7 @@ fn build_response(
             ttft_ms: None,
             keepalive,
             watchdog,
+            last_upstream: Instant::now(),
             watchdog_model: state
                 .config()
                 .profile(&model_id.profile)
@@ -4187,7 +4189,8 @@ where
             let watchdog_timeout = state
                 .watchdog
                 .as_ref()
-                .and_then(StreamWatchdog::active_timeout);
+                .and_then(StreamWatchdog::active_timeout)
+                .map(|timeout| timeout.saturating_sub(state.last_upstream.elapsed()));
             let next = next_chunk(&mut state.inner, state.keepalive, watchdog_timeout);
             let cutoff = state.cutoffs.wait_for_active(&state.cutoff_scope);
             let chunk = tokio::select! {
@@ -4330,6 +4333,8 @@ struct StreamState<S> {
     started: Instant,
     ttft_ms: Option<u64>,
     watchdog: Option<StreamWatchdog>,
+    /// When the upstream last sent bytes, or when the stream began. The watchdog counts from here.
+    last_upstream: Instant,
     watchdog_model: Option<(String, String, Arc<LocalPool>)>,
     /// Idle gap after which a keepalive comment goes out. `None` on every
     /// non-SSE body and whenever the knob is off — see `pump`.
@@ -4353,6 +4358,7 @@ fn cutoff_event(message: &str) -> Bytes {
 }
 
 fn push_chunk<S>(state: &mut StreamState<S>, bytes: Bytes) -> Option<Bytes> {
+    state.last_upstream = Instant::now();
     if let Some(watchdog) = state.watchdog.as_mut() {
         watchdog.received_bytes();
     }
@@ -5246,6 +5252,7 @@ mod tests {
             ttft_ms: None,
             keepalive,
             watchdog: None,
+            last_upstream: Instant::now(),
             watchdog_model: None,
             upstream_end: UpstreamEnd::Open,
             bytes_sent: 0,
@@ -5644,6 +5651,49 @@ mod tests {
             error_reason(400, "x".repeat(2000).as_bytes()).len(),
             ERROR_REASON_MAX_CHARS
         );
+    }
+
+    fn with_watchdog(
+        mut state: StreamState<TestStream>,
+        idle: Duration,
+    ) -> StreamState<TestStream> {
+        state.watchdog = Some(StreamWatchdog::new(None, idle));
+        state.last_upstream = Instant::now();
+        state
+    }
+
+    #[tokio::test]
+    async fn a_silence_shorter_than_the_idle_timeout_only_pings() {
+        let upstream = slow_stream(vec![
+            (0, "data: first\n\n"),
+            (SILENCE_MS, "data: second\n\n"),
+        ]);
+        let state = with_watchdog(
+            state_for(upstream, Some(KEEPALIVE), None),
+            Duration::from_millis(SILENCE_MS * 20),
+        );
+        let chunks = drain(state).await;
+        assert!(ping_count(&chunks) >= 2, "{chunks:?}");
+        assert!(
+            chunks.contains(&"data: second\n\n".to_owned()),
+            "{chunks:?}"
+        );
+        assert!(!chunks.iter().any(|c| c.contains("stalled")), "{chunks:?}");
+    }
+
+    #[tokio::test]
+    async fn a_silence_longer_than_the_idle_timeout_stalls_however_often_it_pings() {
+        let upstream = slow_stream(vec![
+            (0, "data: first\n\n"),
+            (SILENCE_MS * 20, "data: late\n\n"),
+        ]);
+        let state = with_watchdog(
+            state_for(upstream, Some(KEEPALIVE), None),
+            Duration::from_millis(SILENCE_MS),
+        );
+        let chunks = drain(state).await;
+        assert!(chunks.iter().any(|c| c.contains("stalled")), "{chunks:?}");
+        assert!(!chunks.contains(&"data: late\n\n".to_owned()), "{chunks:?}");
     }
 
     #[tokio::test]

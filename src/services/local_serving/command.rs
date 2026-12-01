@@ -180,6 +180,7 @@ mod tests {
             idle_timeout: None,
             model_idle_timeouts: HashMap::new(),
             start_timeout: Duration::from_secs(1),
+            stream_idle_timeout: Duration::from_secs(1),
             llama_bin: PathBuf::from("/Users/me/.local/bin/llama"),
             models_dir: PathBuf::from("/Users/me/models"),
             hf_cache: PathBuf::from("/Users/me/hf"),

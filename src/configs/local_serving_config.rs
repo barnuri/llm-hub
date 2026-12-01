@@ -7,7 +7,7 @@ use super::managed_command::ManagedCommand;
 use crate::consts::{
     DEFAULT_LOCAL_GATE_FILE, DEFAULT_LOCAL_HF_CACHE, DEFAULT_LOCAL_IDLE_SECS,
     DEFAULT_LOCAL_LLAMA_BIN, DEFAULT_LOCAL_MODELS_DIR, DEFAULT_LOCAL_START_TIMEOUT_SECS,
-    LOCAL_LLAMA_BIN_ON_PATH, LOCAL_PROFILE_KIND,
+    DEFAULT_LOCAL_STREAM_IDLE_SECS, LOCAL_LLAMA_BIN_ON_PATH, LOCAL_PROFILE_KIND,
 };
 
 /// Settings of a profile with `LLM_HUB_<P>_KIND=local`, where the hub serves registry models
@@ -26,6 +26,10 @@ pub struct LocalServingConfig {
     /// `LLM_HUB_<P>_START_TIMEOUT_MS`, else `LLM_HUB_<P>_START_TIMEOUT_SECS`: how long a model gets
     /// to become healthy.
     pub start_timeout: Duration,
+    /// `LLM_HUB_<P>_STREAM_IDLE_TIMEOUT_MS`, else `LLM_HUB_<P>_STREAM_IDLE_TIMEOUT_SECS`: how long a
+    /// response stream may stay silent before the model counts as stalled and restarts. A long
+    /// prompt prefills without output, so keep it above the longest expected prefill.
+    pub stream_idle_timeout: Duration,
     /// `LLM_HUB_<P>_LLAMA_BIN`, else `~/.local/bin/llama` when executable, else `llama` on PATH.
     pub llama_bin: PathBuf,
     /// `LLM_HUB_<P>_MODELS_DIR`: the folder of pinned `<id>.gguf` files.
@@ -89,12 +93,19 @@ impl LocalServingConfig {
             get,
             DEFAULT_LOCAL_START_TIMEOUT_SECS,
         )?;
+        let stream_idle_timeout = ManagedCommand::parse_duration(
+            upper,
+            "STREAM_IDLE_TIMEOUT",
+            get,
+            DEFAULT_LOCAL_STREAM_IDLE_SECS,
+        )?;
         Ok(Some(Self {
             registry,
             memory_gb: Self::memory_gb(upper, present("MEMORY_GB"))?,
             idle_timeout: (!idle.is_zero()).then_some(idle),
             model_idle_timeouts: Self::model_idle_timeouts(upper, present("MODEL_TTL_SECS"))?,
             start_timeout,
+            stream_idle_timeout,
             llama_bin: present("LLAMA_BIN").map_or_else(|| Self::default_llama_bin(home), expand),
             models_dir: expand(
                 present("MODELS_DIR").unwrap_or_else(|| DEFAULT_LOCAL_MODELS_DIR.into()),
@@ -339,6 +350,21 @@ mod tests {
         .unwrap();
         assert_eq!(config.idle_timeout, Some(Duration::from_millis(150)));
         assert_eq!(config.start_timeout, Duration::from_millis(250));
+    }
+
+    #[test]
+    fn stream_idle_timeout_defaults_and_reads_ms_over_secs() {
+        let config = parse(&[]).unwrap().unwrap();
+        assert_eq!(config.stream_idle_timeout, Duration::from_mins(10));
+        let config = parse(&[
+            ("STREAM_IDLE_TIMEOUT_SECS", "90"),
+            ("STREAM_IDLE_TIMEOUT_MS", "2500"),
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.stream_idle_timeout, Duration::from_millis(2500));
+        let err = parse(&[("STREAM_IDLE_TIMEOUT_SECS", "soon")]).unwrap_err();
+        assert!(err.contains("STREAM_IDLE_TIMEOUT_SECS"), "{err}");
     }
 
     #[test]
