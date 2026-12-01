@@ -802,7 +802,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn opencode_uses_the_shared_service_when_it_serves_this_hub() {
+    async fn opencode_run_uses_the_shared_service_when_it_serves_this_hub() {
         use std::os::unix::fs::PermissionsExt;
         let server = hub().await;
         let dir = tempfile::tempdir().unwrap();
@@ -818,7 +818,7 @@ mod tests {
         let spec = build_spec(
             Harness::Opencode,
             &client_for(&server),
-            LaunchArgs::from_strs(&[]),
+            LaunchArgs::from_strs(&["hub/smart-auto-balance", "run"]),
             &SmartAutoFlags::default(),
             OpencodeContextCaps::default(),
             lookup_of(&[("LLM_HUB_OPENCODE_BIN", &bin)]),
@@ -826,7 +826,10 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(spec.argv(), ["-m", "shared-hub/hub/smart-auto-balance"]);
+        assert_eq!(
+            spec.argv(),
+            ["run", "-m", "shared-hub/hub/smart-auto-balance"]
+        );
         assert!(spec.env_value("OPENCODE_CONFIG_CONTENT").is_none());
     }
 

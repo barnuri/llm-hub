@@ -90,6 +90,10 @@ hub knows:
 - `cost`: input, output and cache rates in USD per 1M tokens, so opencode reports the session cost.
 - `attachment: true`: when the model takes images.
 
+Set `LLM_HUB_OPENCODE_WINDOW_CAP` to a positive token count to cap the input window of models
+whose context exceeds 800,000 tokens. This sets `limit.input` without reducing `limit.context`
+or the output budget. Both the launcher and persistent setup apply it.
+
 `--profiles` and the `--smart-auto-*` flags become provider `headers`, as with
 `llm-hub claude`. The config sets `enabled_providers: ["llm-hub"]`, so the model picker lists hub
 models only. With no model named, the command uses `hub/<tier>` (default
@@ -139,12 +143,14 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 |---|---|---|
 | `claude` | `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | The hub's `/api/claude-code/settings` body, and `env` with `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the other variables `llm-hub claude` sets. |
 | `codex` | `$CODEX_HOME/config.toml`, else `~/.codex/config.toml` | `model_provider = "llm_hub"` and a `[model_providers.llm_hub]` table (`wire_api = "responses"`), each in a block marked `# >>> llm-hub`. A rerun replaces only those blocks and any top-level `model_provider` key. |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/opencode.json`, else `~/.config/opencode/opencode.json` | The `llm-hub` provider with every hub model (name, limit, cost, attachment, as `llm-hub opencode` lists them), `enabled_providers: ["llm-hub"]` and `small_model`. The shared opencode service reads this file and ignores `OPENCODE_CONFIG_CONTENT`. Run it again after the hub catalog changes. |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | Updates `opencode.json` when present, otherwise an existing `opencode.jsonc`. Creates `opencode.json` when neither exists. Adds the `llm-hub` provider with every hub model and `small_model`. Keeps other enabled providers, comments, and unrelated settings. Resolves config symlinks before writing. Run it again after the hub catalog changes. |
 | `copilot-cli` | none | Copilot CLI takes its provider from the environment only. The command prints the `export` lines and writes nothing. |
 | `pi` | `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` | The `llm-hub` provider with every hub model, with the limits the launcher extension uses. |
 
-Profile and Smart Auto flags do not apply: the files hold no per-run headers. `opencode.json`
-must be plain JSON; a file with comments is refused and left untouched.
+Profile and Smart Auto flags do not apply: the files hold no per-run headers.
+OpenCode setup accepts JSON with comments and trailing commas. Invalid configuration stays untouched.
+The shared OpenCode service reads this global file, not a launcher's `OPENCODE_CONFIG_CONTENT`.
+Setup saves a catalog snapshot. Repeat setup to refresh it, then reload OpenCode.
 
 ## A shell wrapper
 
