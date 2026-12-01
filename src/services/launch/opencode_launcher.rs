@@ -48,6 +48,14 @@ impl OpencodeLauncher {
         let passthrough = args.into_passthrough();
         let mut spec = LaunchSpec::new(Self::PROGRAM)
             .env(HubEndpoint::api_key_var(), endpoint.api_key())
+            .env(
+                crate::services::opencode_catalog::SOURCE_VAR,
+                format!(
+                    "{}{}",
+                    endpoint.url(),
+                    crate::services::opencode_catalog::SOURCE_PATH
+                ),
+            )
             .env(Self::CONFIG_VAR, config.to_string());
         if !Self::names_a_server(&passthrough) {
             spec = spec.arg(Self::STANDALONE_FLAG);
@@ -70,10 +78,7 @@ impl OpencodeLauncher {
         config
     }
 
-    /// Plain `opencode -m <provider>/<model>` on the shared service, which already serves a provider
-    /// for this hub (`shared_provider`). `None` keeps the private-server path: no such provider, a
-    /// server the user named, or a flag only a provider header carries (profiles and every Smart
-    /// Auto flag but the tier, which the `hub/smart-auto-<tier>` model id carries).
+    /// Reuses a configured shared provider for `opencode run`; TUI launches need a private server.
     #[must_use]
     pub fn shared_spec(
         shared_provider: Option<&str>,
@@ -87,14 +92,19 @@ impl OpencodeLauncher {
             .headers()
             .iter()
             .all(|(name, _)| *name == SmartAutoHeaders::TIER);
-        if !profiles.is_empty() || !tier_only || Self::names_a_server(args.passthrough()) {
+        if args.passthrough().first().is_none_or(|arg| arg != "run")
+            || !profiles.is_empty()
+            || !tier_only
+            || Self::names_a_server(args.passthrough())
+        {
             return None;
         }
         Some(
             LaunchSpec::new(Self::PROGRAM)
+                .arg("run")
                 .arg("-m")
                 .arg(format!("{provider}/{model}"))
-                .args(args.passthrough().iter().cloned()),
+                .args(args.passthrough().iter().skip(1).cloned()),
         )
     }
 
@@ -182,7 +192,7 @@ impl OpencodeLauncher {
         config
     }
 
-    fn model_entry(model: &HubModel, caps: &OpencodeContextCaps) -> Value {
+    pub(crate) fn model_entry(model: &HubModel, caps: &OpencodeContextCaps) -> Value {
         let mut entry = json!({});
         if let Some(label) = model.picker_label() {
             entry["name"] = json!(label);
@@ -190,6 +200,9 @@ impl OpencodeLauncher {
         if let (Some(context), Some(output)) = (model.context_window(), model.max_output_tokens()) {
             let (context, output) = caps.limits(model.id(), context, output);
             entry["limit"] = json!({ "context": context, "output": output });
+            if let Some(input) = caps.input_limit(context) {
+                entry["limit"]["input"] = json!(input);
+            }
         }
         // opencode counts a model with a zero input rate as free and sorts it first, or into a
         // "Free" group. Such a model gets no cost, so it keeps its place in the hub order. Its
@@ -493,6 +506,36 @@ mod tests {
     }
 
     #[test]
+    fn persistent_and_per_launch_configs_keep_context_with_an_input_cap() {
+        let catalog =
+            [HubModel::new("example/large", Some(1_000_000)).with_max_output_tokens(32_000)];
+        let caps = OpencodeContextCaps::from_lookup(|name| {
+            (name == "LLM_HUB_OPENCODE_WINDOW_CAP").then(|| "200000".into())
+        })
+        .unwrap();
+        let endpoint = HubEndpoint::from_lookup(|_| None);
+        let persistent = OpencodeLauncher::persistent_config(&endpoint, &catalog, &caps);
+        let spec = OpencodeLauncher::spec(
+            &endpoint,
+            LaunchArgs::from_strs(&[]),
+            &catalog,
+            &ProfileFilter::default(),
+            &SmartAutoFlags::default(),
+            &caps,
+        );
+        let expected = json!({"context": 1_000_000, "output": 32_000, "input": 200_000});
+
+        assert_eq!(
+            persistent["provider"]["llm-hub"]["models"]["example/large"]["limit"],
+            expected
+        );
+        assert_eq!(
+            config_of(&spec)["provider"]["llm-hub"]["models"]["example/large"]["limit"],
+            expected
+        );
+    }
+
+    #[test]
     fn model_selects_the_hub_provider_entry() {
         let spec = spec_for(&["copilot/auto", "--continue"], &[]);
 
@@ -533,10 +576,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_service_runs_plain_opencode_with_a_qualified_model() {
+    fn shared_run_places_the_model_flag_after_the_subcommand() {
         let spec = shared(
             Some("hub-provider"),
-            &["hub/smart-auto-intelligence", "--continue"],
+            &["hub/smart-auto-intelligence", "run", "--continue"],
             &ProfileFilter::default(),
             &smart_auto(&["--smart-auto-tier", "intelligence"]),
         )
@@ -546,6 +589,7 @@ mod tests {
         assert_eq!(
             spec.argv(),
             [
+                "run",
                 "-m",
                 "hub-provider/hub/smart-auto-intelligence",
                 "--continue"
@@ -583,5 +627,6 @@ mod tests {
         assert!(shared(Some("p"), &["m", "--standalone"], &profiles, &off).is_none());
         assert!(shared(Some("p"), &["m", "--server", "http://h:1"], &profiles, &off).is_none());
         assert!(shared(Some("p"), &["--continue"], &profiles, &off).is_none());
+        assert!(shared(Some("p"), &["m", "--continue"], &profiles, &off).is_none());
     }
 }

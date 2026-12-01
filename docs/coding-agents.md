@@ -75,7 +75,7 @@ such as `exec`. The command never changes `~/.codex/config.toml`.
 
 ## llm-hub opencode
 
-`llm-hub opencode` sets `LLM_HUB_API_KEY` and `OPENCODE_CONFIG_CONTENT`. The config adds an
+`llm-hub opencode` sets `LLM_HUB_API_KEY`, `OPENCODE_MODELS_URL` and `OPENCODE_CONFIG_CONTENT`. The config adds an
 `llm-hub` provider (`@ai-sdk/openai-compatible`, base `<hub>/v1`,
 `apiKey: "{env:LLM_HUB_API_KEY}"`). The provider lists every hub model with the fields the
 hub knows:
@@ -90,6 +90,10 @@ hub knows:
 - `cost`: input, output and cache rates in USD per 1M tokens, so opencode reports the session cost.
 - `attachment: true`: when the model takes images.
 
+Set `LLM_HUB_OPENCODE_WINDOW_CAP` to a positive token count to cap the input window of models
+whose context exceeds 800,000 tokens. This sets `limit.input` without reducing `limit.context`
+or the output budget. Both the launcher and persistent setup apply it.
+
 `--profiles` and the `--smart-auto-*` flags become provider `headers`, as with
 `llm-hub claude`. The config sets `enabled_providers: ["llm-hub"]`, so the model picker lists hub
 models only. With no model named, the command uses `hub/<tier>` (default
@@ -98,6 +102,10 @@ models only. With no model named, the command uses `hub/<tier>` (default
 opencode 2 runs every TUI on one background service, which never reads the launcher's
 `OPENCODE_CONFIG_CONTENT`, so the command starts a private server instead. Pass `--server <url>`
 or `--standalone` yourself to replace it.
+
+For `opencode run`, the launcher can reuse a shared service that already has a provider for
+this hub. It passes `run -m <provider>/<model>`. Profile filters, non-tier Smart Auto flags,
+or an explicit server keep the private-server path. TUI launches do not use `-m`.
 
 Opencode sends no session id of its own. The server plugin
 `~/.config/opencode/plugins/llm-hub-session.ts` adds `x-llm-hub-session-id: <opencode session
@@ -139,12 +147,23 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 |---|---|---|
 | `claude` | `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | The hub's `/api/claude-code/settings` body, and `env` with `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the other variables `llm-hub claude` sets. |
 | `codex` | `$CODEX_HOME/config.toml`, else `~/.codex/config.toml` | `model_provider = "llm_hub"` and a `[model_providers.llm_hub]` table (`wire_api = "responses"`), each in a block marked `# >>> llm-hub`. A rerun replaces only those blocks and any top-level `model_provider` key. |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/opencode.json`, else `~/.config/opencode/opencode.json` | The `llm-hub` provider with every hub model (name, limit, cost, attachment, as `llm-hub opencode` lists them), `enabled_providers: ["llm-hub"]` and `small_model`. The shared opencode service reads this file and ignores `OPENCODE_CONFIG_CONTENT`. Run it again after the hub catalog changes. |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | Saves the hub connection and `small_model` in `opencode.json` when present, otherwise an existing `opencode.jsonc`. Creates `opencode.json` when neither exists. Saves `env.OPENCODE_MODELS_URL` in the shared service's `service.json`. Keeps other settings, enabled providers, comments and symlinks. Stores no model list. |
 | `copilot-cli` | none | Copilot CLI takes its provider from the environment only. The command prints the `export` lines and writes nothing. |
 | `pi` | `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` | The `llm-hub` provider with every hub model, with the limits the launcher extension uses. |
 
-Profile and Smart Auto flags do not apply: the files hold no per-run headers. `opencode.json`
-must be plain JSON; a file with comments is refused and left untouched.
+Profile and Smart Auto flags do not apply: the files hold no per-run headers.
+OpenCode setup accepts JSON with comments and trailing commas. Invalid configuration stays untouched.
+OpenCode 2.4.3 or later reads the native catalog at
+`<hub>/api/opencode/experimental/v2.0/api.json`. Its built-in models.dev loader owns caching
+and refreshes about every five minutes. No catalog generator or startup plugin is needed.
+Restart the shared OpenCode service once after setup to load the saved source.
+Setup does not stop active sessions. Standalone launches through `llm-hub opencode` receive
+the source in their environment; a plain `opencode --standalone` needs that variable exported.
+
+The source replaces the built-in provider catalog with the hub's catalog. Other custom
+providers configured in JSONC stay configured. Request keys remain in the connection config,
+not the catalog. OpenCode's catalog loader sends no authentication headers, so setup refuses
+the change when the hub requires a key to fetch the catalog. It does not weaken hub authentication.
 
 ## A shell wrapper
 

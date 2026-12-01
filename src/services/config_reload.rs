@@ -128,6 +128,7 @@ mod tests {
             master_key: None,
             smart_auto_presets: std::collections::BTreeMap::new(),
             smart_auto_rules_env: None,
+            opencode_context_caps: crate::configs::OpencodeContextCaps::default(),
             extensions_disabled: vec![],
             default_fallbacks: vec![],
             max_replay_bytes: 1,
