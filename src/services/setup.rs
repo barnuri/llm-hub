@@ -85,7 +85,9 @@ async fn prepare(
         }
         Harness::Codex => CodexSetup::plan(&lookup, endpoint),
         Harness::Opencode => {
-            client.check_opencode_catalog().await?;
+            client
+                .check_opencode_catalog(&OpencodeSetup::catalog_source(&lookup, endpoint)?)
+                .await?;
             OpencodeSetup::plan(&lookup, endpoint, &client.models().await)
         }
         Harness::CopilotCli => Ok(CopilotCliSetup::outcome(endpoint)),

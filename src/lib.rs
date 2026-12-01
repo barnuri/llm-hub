@@ -736,6 +736,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .merge(proxied)
         .routes(routes!(models::list_models))
         .routes(routes!(routes::opencode::catalog))
+        .routes(routes!(routes::opencode::catalog_with_window_cap))
         .route("/v1/models/{*id}", get(routes::proxy::get_model_by_id))
         .routes(routes!(admin::list_profiles, admin::upsert_profile))
         .routes(routes!(admin::set_local_model_engine))

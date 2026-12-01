@@ -50,11 +50,7 @@ impl OpencodeLauncher {
             .env(HubEndpoint::api_key_var(), endpoint.api_key())
             .env(
                 crate::services::opencode_catalog::SOURCE_VAR,
-                format!(
-                    "{}{}",
-                    endpoint.url(),
-                    crate::services::opencode_catalog::SOURCE_PATH
-                ),
+                crate::services::opencode_catalog::source_url(endpoint.url(), caps),
             )
             .env(Self::CONFIG_VAR, config.to_string());
         if !Self::names_a_server(&passthrough) {

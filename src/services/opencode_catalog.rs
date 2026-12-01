@@ -9,7 +9,22 @@ pub const SOURCE_PATH: &str = "/api/opencode";
 /// The variable `OpenCode` reads for its catalog source.
 pub const SOURCE_VAR: &str = "OPENCODE_MODELS_URL";
 /// The models.dev v2 path `OpenCode` appends to its catalog source.
+pub const CATALOG_SUFFIX: &str = "/experimental/v2.0/api.json";
+/// The catalog path of the default source.
+#[cfg(test)]
 pub const CATALOG_PATH: &str = "/api/opencode/experimental/v2.0/api.json";
+/// The source path segment that carries an input window cap: `/api/opencode/window-cap/<tokens>`.
+const WINDOW_CAP_SEGMENT: &str = "window-cap";
+
+/// The `OPENCODE_MODELS_URL` for `hub`. A window cap in `caps` travels in the path, so the
+/// client chooses it without hub configuration.
+#[must_use]
+pub fn source_url(hub: &str, caps: &OpencodeContextCaps) -> String {
+    match caps.window_cap() {
+        Some(tokens) => format!("{hub}{SOURCE_PATH}/{WINDOW_CAP_SEGMENT}/{tokens}"),
+        None => format!("{hub}{SOURCE_PATH}"),
+    }
+}
 
 /// Converts the hub listing into the catalog `OpenCode`'s built-in loader reads.
 #[must_use]
@@ -97,6 +112,21 @@ pub fn render(payload: &Value, caps: &OpencodeContextCaps) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_source_url_carries_a_window_cap_only_when_one_is_set() {
+        let capped = OpencodeContextCaps::default()
+            .with_window_cap(std::num::NonZeroU64::new(200_000).unwrap());
+
+        assert_eq!(
+            source_url("http://hub:1", &OpencodeContextCaps::default()),
+            "http://hub:1/api/opencode"
+        );
+        assert_eq!(
+            source_url("http://hub:1", &capped),
+            "http://hub:1/api/opencode/window-cap/200000"
+        );
+    }
 
     #[test]
     fn catalog_keeps_metadata_limits_prices_and_reasoning_without_credentials() {

@@ -96,15 +96,14 @@ impl HubClient {
             .unwrap_or_default()
     }
 
-    /// Checks the catalog without credentials, as `OpenCode`'s catalog loader sends none.
+    /// Checks the catalog at `source` without credentials, as `OpenCode`'s catalog loader sends none.
     ///
     /// # Errors
     /// Returns a message when the endpoint fails or contains no hub models.
-    pub async fn check_opencode_catalog(&self) -> Result<(), String> {
+    pub async fn check_opencode_catalog(&self, source: &str) -> Result<(), String> {
         let url = format!(
-            "{}{}",
-            self.endpoint.url(),
-            crate::services::opencode_catalog::CATALOG_PATH
+            "{source}{}",
+            crate::services::opencode_catalog::CATALOG_SUFFIX
         );
         let response = self
             .http
@@ -201,16 +200,21 @@ mod tests {
     #[tokio::test]
     async fn opencode_catalog_preflight_uses_the_same_unauthenticated_fetch_as_opencode() {
         let server = MockServer::start().await;
-        Mock::given(path(crate::services::opencode_catalog::CATALOG_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "llm-hub": {"models": {"example/model": {}}},
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
+        Mock::given(path(
+            "/api/opencode/window-cap/200000/experimental/v2.0/api.json",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "llm-hub": {"models": {"example/model": {}}},
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+        let source = format!("{}/api/opencode/window-cap/200000", server.uri());
 
         assert_eq!(
-            client_for(&server.uri()).check_opencode_catalog().await,
+            client_for(&server.uri())
+                .check_opencode_catalog(&source)
+                .await,
             Ok(())
         );
         assert!(
@@ -233,9 +237,10 @@ mod tests {
                 .mount(&server)
                 .await;
 
+            let source = format!("{}/api/opencode", server.uri());
             assert!(
                 client_for(&server.uri())
-                    .check_opencode_catalog()
+                    .check_opencode_catalog(&source)
                     .await
                     .is_err()
             );

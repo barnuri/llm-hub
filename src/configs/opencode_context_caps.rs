@@ -71,6 +71,19 @@ impl OpencodeContextCaps {
         }
     }
 
+    /// The input limit for windows above 800,000 tokens, when one is set.
+    #[must_use]
+    pub fn window_cap(&self) -> Option<u64> {
+        self.window_cap
+    }
+
+    /// This set with `tokens` as the input limit for windows above 800,000 tokens.
+    #[must_use]
+    pub fn with_window_cap(mut self, tokens: std::num::NonZeroU64) -> Self {
+        self.window_cap = Some(tokens.get());
+        self
+    }
+
     /// The optional input limit for windows above 800,000 tokens, without reducing their context.
     #[must_use]
     pub fn input_limit(&self, context: u64) -> Option<u64> {

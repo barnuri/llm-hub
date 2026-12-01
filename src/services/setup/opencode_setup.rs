@@ -8,7 +8,7 @@ use crate::configs::OpencodeContextCaps;
 use crate::schemas::launch::hub_model::HubModel;
 use crate::services::launch::hub_endpoint::HubEndpoint;
 use crate::services::launch::opencode_launcher::OpencodeLauncher;
-use crate::services::opencode_catalog::{SOURCE_PATH, SOURCE_VAR};
+use crate::services::opencode_catalog::{self, SOURCE_VAR};
 
 /// Saves the hub connection and the shared service's native catalog source without replacing links.
 #[derive(Debug)]
@@ -61,7 +61,7 @@ impl OpencodeSetup {
         }
         JsonConfig::object_entry(&mut service_config, "env")?.insert(
             SOURCE_VAR.into(),
-            json!(format!("{}{SOURCE_PATH}", endpoint.url())),
+            json!(Self::catalog_source(&lookup, endpoint)?),
         );
         Ok(SetupOutcome::WriteMany(vec![
             SetupPlan {
@@ -70,6 +70,18 @@ impl OpencodeSetup {
             },
             SetupPlan { path, content },
         ]))
+    }
+
+    /// The `OPENCODE_MODELS_URL` that setup saves, with the input window cap from the setup environment.
+    ///
+    /// # Errors
+    /// Returns a message when a context cap setting is invalid.
+    pub fn catalog_source(
+        lookup: impl Fn(&str) -> Option<String>,
+        endpoint: &HubEndpoint,
+    ) -> Result<String, String> {
+        let caps = OpencodeContextCaps::from_lookup(lookup)?;
+        Ok(opencode_catalog::source_url(endpoint.url(), &caps))
     }
 
     fn resolve_link(path: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
@@ -225,6 +237,43 @@ mod tests {
             written(OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).unwrap());
 
         assert_eq!(first.content, second.content);
+    }
+
+    #[test]
+    fn setup_saves_the_window_cap_in_the_catalog_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = lookup(dir.path());
+        let with_cap = |name: &str| {
+            (name == "LLM_HUB_OPENCODE_WINDOW_CAP")
+                .then(|| "200000".to_string())
+                .or_else(|| base(name))
+        };
+        let catalog = [HubModel::new("example/model", None)];
+
+        OpencodeSetup::plan(with_cap, &endpoint(), &catalog)
+            .unwrap()
+            .apply(false)
+            .unwrap();
+        let config: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.path().join("opencode/service.json")).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            config["env"]["OPENCODE_MODELS_URL"],
+            "http://localhost:8888/api/opencode/window-cap/200000"
+        );
+        assert_eq!(
+            OpencodeSetup::catalog_source(with_cap, &endpoint()).unwrap(),
+            "http://localhost:8888/api/opencode/window-cap/200000"
+        );
+        assert!(
+            OpencodeSetup::catalog_source(
+                |name| (name == "LLM_HUB_OPENCODE_WINDOW_CAP").then(|| "0".into()),
+                &endpoint()
+            )
+            .is_err()
+        );
     }
 
     #[test]
