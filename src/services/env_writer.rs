@@ -259,7 +259,8 @@ fn set_var(lines: &mut Vec<String>, key: &str, value: &str) {
 
 fn write_atomic(path: &Path, lines: &[String]) -> Result<(), String> {
     let content = lines.join("\n") + "\n";
-    write_atomically_private(path, content.as_bytes()).map_err(|e| format!("atomic env write failed: {e}"))
+    write_atomically_private(path, content.as_bytes())
+        .map_err(|e| format!("atomic env write failed: {e}"))
 }
 
 #[cfg(test)]
