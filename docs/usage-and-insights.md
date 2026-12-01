@@ -21,7 +21,7 @@ common failure reasons.
 
 ```sh
 curl 'http://127.0.0.1:8888/api/insights?range=7d&min_requests=5'
-curl 'http://127.0.0.1:8888/api/insights/pick?by=overall&profile=llama_swap'
+curl 'http://127.0.0.1:8888/api/insights/pick?by=overall&profile=local'
 ```
 
 - `range` is `1d`, `7d` (default), `30d` or `all`.
@@ -50,11 +50,10 @@ provider-style fallback as live requests; the hub never infers the split from ag
 
 Each model also carries:
 
-- **Context window** from the upstream model list (`max_input_tokens`, `context_length`, or
-  llama-swap's `metadata.context_length`).
-- **Use cases and summary** from llama-swap `metadata.use_cases` and `metadata.summary`.
-  `best_for` picks the best-ranked model per use case, or the declared one when none has enough
-  calls.
+- **Context window** from the model's local registry row or the upstream model list
+  (`max_input_tokens` or `context_length`).
+- **Use cases and summary** from the profile's model metadata. `best_for` picks the best-ranked
+  model per use case, or the declared one when none has enough calls.
 - **Harness stats.** `best_harness` is the harness with the highest success rate on that model,
   from at least 3 calls.
 

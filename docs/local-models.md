@@ -1,9 +1,9 @@
 # Local models: known issues
 
-Measured facts about serving local GGUF models through the `llama_swap` profile on an Apple Silicon
-Mac (M4 Max, 128 GB, llama.cpp build b10217). Read this before you add a local model or debug a local
-model that does not answer. The [local model tuner](local-tuner.md) measures prefill speed and proposes
-flag changes. This page lists what it does not detect yet.
+Measured facts about serving local GGUF models through a native `local` profile on Apple Silicon.
+Read this before you add a local model or debug a local model that does not answer. The
+[local model tuner](local-tuner.md) measures prefill speed and proposes flag changes. This page lists
+what it does not detect yet.
 
 ## Native local serving
 
@@ -47,17 +47,15 @@ a passed gate. Both overrides bypass this startup check for a model that has not
 
 **Symptom.** The client shows no reply. The hub logs
 `upstream stream error, closing translated stream: error decoding response body`, or the request ends
-as HTTP 200 with an empty body. llama-swap logs `recovered from upstream disconnection during streaming`
-and `no valid JSON data found in stream`. The model process sits at 0% CPU.
+as HTTP 200 with an empty body. The model process sits at 0% CPU.
 
-**Check.** Send one non-streaming request straight to the model's upstream port (llama-swap assigns
-`58NN`). A reply there means the stream path is at fault, not the model or the machine. Coding agents
-always stream, so they hit the stall every time.
+**Check.** Send one non-streaming request through the hub with the target model. A reply there means
+the stream path is at fault, not the model or the machine. Coding agents stream, so they hit the stall
+every time.
 
-**Fix.** Add `--reasoning off` to the model's registry row (column 7) and regenerate the llama-swap
-config. For a Gemma 4 E4B model, every stream hung before the fix, and 3 of 3 streams through the hub
-replied in 0.3 to 4.4 seconds after it. The cause is suspected to be thinking output in the server's
-stream path, not proven. The same signature appeared earlier on qwen3-4b-2507 and muse-glimmer-30b.
+**Fix.** Add `--reasoning off` to the model's registry row (column 7). The native local pool starts the
+row with that flag on the next model start. If the model is running, stop it before you retry. Tests
+showed the same symptom with Gemma 4 E4B, qwen3-4b-2507 and muse-glimmer-30b.
 
 ## A dense 31B model cannot serve a coding agent
 
@@ -76,16 +74,22 @@ The server logs `cache_reuse is not supported by this context` for gemma4 models
 does nothing. Set `--cache-reuse 0` in the row. The tuner's `cache_reuse_unsupported` rule proposes
 this when it reads the log line.
 
-## Regenerating the llama-swap config restarts every model
+## Restarting a native local model
 
-Tools that regenerate `config.yaml` and restart llama-swap stop every loaded model. A request in flight
-ends as HTTP 200 with an empty body. Regenerate when no client is using a local model.
+Registry edits do not stop a running native local model. Stop the affected model or let its idle limit
+expire before you test a changed row. The hub starts the updated process on the next request.
 
 ## Adding a model
 
 1. Download the GGUF.
-2. Make the file available at the path the generated config points to. A missing file gives
-   `upstream command exited prematurely` (HTTP 500) on the first request.
-3. Regenerate the llama-swap config.
-4. Send one non-streaming and one streaming request through the hub before you use the model in an
+2. Add a row to the profile registry and place the file in `LLM_HUB_<NAME>_MODELS_DIR`, or make it
+   discoverable in `LLM_HUB_<NAME>_HF_CACHE`.
+3. Send one non-streaming and one streaming request through the hub before you use the model in an
    agent.
+
+## Legacy llama-swap profiles
+
+The hub still supports profiles backed by a separate llama-swap server. For those profiles, direct
+checks use llama-swap's assigned port. Regenerating `config.yaml` and restarting llama-swap stop every
+loaded model, so do that when no client is using a local model. llama-swap-specific commands and
+metadata do not apply to a native `KIND=local` profile.

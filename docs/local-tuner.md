@@ -8,7 +8,7 @@ before a request cannot finish, and proposes server flag changes. By default, it
 
 The tuner has three parts:
 
-- The **probe** measures prefill speed and reads the server's state in the background.
+- The **probe** measures prefill speed and reads native pool or upstream state in the background.
 - The **prefill guard** skips a model that cannot prefill the prompt within a budget, before the
   hub sends the request.
 - The **rules** turn the evidence into proposals and advice on the
@@ -60,20 +60,15 @@ For each local model, the probe reads two kinds of evidence:
 - **The hub's own request rows** of the last 7 days. It takes the time to first token and the
   uncached prompt tokens (prompt tokens minus cache-read tokens) of each successful request that
   recorded a time to first token. Keep-warm pings do not count.
-- **The llama-swap state**, read through the profile's base URL without its trailing `/v1`:
-  - `GET /running` lists the loaded models and the full command line each one runs with. When
-    a flag repeats, the last value wins, as in llama-server.
-  - `GET /upstream/<model>/props` gives the context size (`n_ctx`). The probe reads it only for a
-    model that `/running` lists as `ready`, because llama-swap loads any model named in an
-    `/upstream` call, and that load would swap out the model you are using.
-  - `GET /logs` shows whether llama-server logged that a model does not support
-    `--cache-reuse`. The probe reads it only when at least one model is `ready`, and searches only
-    the first 1 MiB. The log does not say which model, so a match counts for every ready model of
-    that server.
-
-  When `/running` answers 404, the server is a plain llama-server, and the probe reads its
-  `GET /props` instead. Each read times out after 5 seconds. A failed read skips that piece of
+- **Native or upstream state**. A native `KIND=local` profile reads its process pool and registry
+  without starting a model. Other local profiles use the upstream server's runtime endpoints. The
+  probe reads `/running`, `/upstream/<model>/props`, `/logs`, or a plain llama-server `/props`
+  endpoint when available. Each read times out after 5 seconds. A failed read skips that piece of
   evidence and logs at `debug`.
+
+Legacy llama-swap profiles expose `/running` for loaded models, `/upstream/<model>/props` for
+context, and `/logs` for cache-reuse diagnostics. The probe reads properties only for ready models,
+because llama-swap can load a model when that endpoint receives a request.
 
 The rules take the context size from column 5 of the model's [registry](#the-model-registry) row
 when that row exists and column 5 holds a number, else from `/props`. The `/props` of a plain llama-server counts only when
@@ -181,7 +176,7 @@ they use `LLM_HUB_<NAME>_FIRST_BYTE_TIMEOUT_MS` when it is above 0, else
 | Rule | Kind | Fires when | Change |
 |---|---|---|---|
 | `kv_cache_q8` | proposal (warning) | `--cache-type-k` (`-ctk`) or `--cache-type-v` (`-ctv`) is missing from the effective command line, set without a value, or is `f16`. | Appends `--cache-type-k q8_0 --cache-type-v q8_0`. A `q8_0` KV cache needs about half the memory of `f16`, so a larger context fits. |
-| `cache_reuse_unsupported` | proposal (warning) | The effective `--cache-reuse` is above 0, and the llama-swap log says a model does not support cache reuse. Without that log line, the rule proposes nothing. | Appends `--cache-reuse 0`. A shared template may set the flag earlier in the command, and the last value wins. |
+| `cache_reuse_unsupported` | proposal (warning) | The effective `--cache-reuse` is above 0, and the server log says a model does not support cache reuse. Without that log line, the rule proposes nothing. | Appends `--cache-reuse 0`. A shared template may set the flag earlier in the command, and the last value wins. |
 | `ctx_too_large` | proposal (warning) | A confident fit says a prompt that fills the model's context needs longer than the budget. | Sets the context size to the largest multiple of 4,096 tokens that fits the budget, but never below 8,192. The rule stays quiet when that is not smaller than the current size. |
 | `tool_schema_heavy` | advisory (info) | Tool definitions make up more than 50% of the prompt bytes of the model's successful requests in the last 7 days. The hub records prompt shapes in the SQLite store only, so with `LLM_HUB_STORE=json` this rule never fires. | Advice: use fewer MCP tools, or the client's bare mode. |
 | `harness_advice` | advisory (info) | For one client with at least 5 requests and a measured median prompt (failed calls that report no prompt tokens are left out of the median): a confident fit says the client's median prompt needs longer than the budget, or at least 30% of the client's requests to the model failed. A request counts as failed when it answered 5xx, 408 or 499, or succeeded without a first byte and without output tokens. Requests without a client signature do not count. | Advice: send a smaller prompt, use a client that sends this model smaller prompts, or switch to another local model whose confident fit meets the budget. One notification per client and model. |
@@ -213,10 +208,11 @@ without the profile.
 
 ## The model registry
 
-Approve edits a pipe-delimited model registry, not the llama-swap `config.yaml`. Your own tooling
-generates `config.yaml` from the registry, one entry per row. Set the registry path per profile
-with `LLM_HUB_<NAME>_TUNER_REGISTRY` (`~/` is expanded). Without it, the rules still raise
-proposals, but Approve answers 409 and changes nothing.
+Approve edits the pipe-delimited model registry. Set its path per profile with
+`LLM_HUB_<NAME>_TUNER_REGISTRY` (`~/` is expanded). A native profile should also set
+`LLM_HUB_<NAME>_REGISTRY` to the same file. Without a tuner registry, the rules still raise proposals.
+Approve then answers 409 and changes nothing. Legacy llama-swap tooling can still generate
+`config.yaml` from this registry.
 
 Each row has 7 to 9 columns:
 
@@ -265,21 +261,23 @@ Approving a proposal does this:
    edit (with the backup path when the row changed) followed by the last 2,000 characters of the command's output,
    stdout and stderr together. The route answers 200 in both cases.
 
-The hub restarts nothing itself. The apply command owns that: it regenerates the llama-swap
-config from the registry and restarts what needs a restart.
+The hub restarts nothing itself. A legacy llama-swap deployment can use the apply command to
+regenerate its config and restart its server. A native profile can use an apply command to reload or
+stop the affected process. A registry edit takes effect on the next native model start.
 
 ## Example
 
-A local llama-swap profile with a 5-minute guard budget and an apply command:
+A native local profile with a 5-minute guard budget and an optional apply command:
 
 ```sh
 LLM_HUB_LOCAL_TUNER=true
 LLM_HUB_PERSISTENT=true
 
-LLM_HUB_LOCAL_BASE_URL=http://127.0.0.1:8080/v1
+LLM_HUB_LOCAL_KIND=local
+LLM_HUB_LOCAL_REGISTRY=/path/to/models.registry
 LLM_HUB_LOCAL_PREFILL_GUARD=300000
 LLM_HUB_LOCAL_TUNER_REGISTRY=/path/to/models.registry
-LLM_HUB_LOCAL_TUNER_APPLY_COMMAND='/path/to/sync-models --restart'
+LLM_HUB_LOCAL_TUNER_APPLY_COMMAND='/path/to/reload-local-models'
 LLM_HUB_LOCAL_TUNER_APPLY_TIMEOUT_MS=180000
 ```
 
