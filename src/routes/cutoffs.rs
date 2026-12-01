@@ -18,8 +18,8 @@ use crate::schemas::cutoff_input::CutoffInput;
     request_body = CutoffInput,
     security(()),
     responses(
-        (status = 200, body = Cutoff),
-        (status = 400, body = crate::schemas::error_body::ErrorBody),
+        (status = 200, description = "Cutoff added.", body = Cutoff),
+        (status = 400, description = "Invalid cutoff.", body = crate::schemas::error_body::ErrorBody),
     )
 )]
 pub async fn add(
@@ -41,7 +41,7 @@ pub async fn add(
     summary = "List cutoffs",
     operation_id = "list_cutoffs",
     security(()),
-    responses((status = 200, body = [Cutoff]))
+    responses((status = 200, description = "Active cutoffs.", body = [Cutoff]))
 )]
 pub async fn list(State(state): State<AppState>) -> Json<Vec<Cutoff>> {
     Json(state.cutoffs().list())
@@ -56,8 +56,8 @@ pub async fn list(State(state): State<AppState>) -> Json<Vec<Cutoff>> {
     params(("id" = String, Path)),
     security(()),
     responses(
-        (status = 200, body = Object),
-        (status = 404, body = crate::schemas::error_body::ErrorBody),
+        (status = 200, description = "Cutoff removed.", body = Object),
+        (status = 404, description = "Cutoff not found.", body = crate::schemas::error_body::ErrorBody),
     )
 )]
 pub async fn remove(
