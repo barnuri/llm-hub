@@ -10,6 +10,10 @@ permissions:
 jobs:
   test:
     uses: ./.github/workflows/pr.yml
+    # The macOS race reads this run's job states.
+    permissions:
+      contents: read
+      actions: read
 
   tag:
     runs-on: ubuntu-latest
@@ -24,9 +28,12 @@ jobs:
           base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1-2)
           echo "version=${base}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
 
+  # One row per runner pool. Rows with the same asset race: the first success wins (.github/actions/runner-race).
   build:
+    name: build ${{ matrix.asset }} (${{ matrix.runner }})
     needs: tag
     strategy:
+      fail-fast: false
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
@@ -38,7 +45,13 @@ jobs:
           - target: x86_64-apple-darwin
             runner: macos-15-intel
             asset: llm-hub-macos-x86_64
-          # Cross-compiled on the Intel runner: hosted macOS arm64 runners often have no capacity.
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            asset: llm-hub-macos-x86_64
+          # The hosted arm64 pool often has no capacity, so the Intel pool cross-compiles too.
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            asset: llm-hub-macos-aarch64
           - target: aarch64-apple-darwin
             runner: macos-15-intel
             asset: llm-hub-macos-aarch64
@@ -48,44 +61,72 @@ jobs:
             exe: .exe
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
-      - uses: actions/setup-node@v7
+      - id: race
+        uses: ./.github/actions/runner-race
+        with:
+          mode: state
+          groups: build ${{ matrix.asset }}
+      - if: steps.race.outputs.state != 'won'
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - if: steps.race.outputs.state != 'won'
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ui-src/package-lock.json
-      - run: npm --prefix ui-src ci && npm --prefix ui-src run build
-      - uses: actions/cache@v6
+      - if: steps.race.outputs.state != 'won'
+        run: npm --prefix ui-src ci && npm --prefix ui-src run build
+      - if: steps.race.outputs.state != 'won'
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-release-${{ matrix.target }}-
+          key: cargo-release-${{ matrix.target }}-${{ matrix.runner }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-release-${{ matrix.target }}-${{ matrix.runner }}-
       # Windows perl refuses to edit in place without a backup suffix.
       - name: Stamp version
+        if: steps.race.outputs.state != 'won'
         run: |
           perl -pi.bak -e '$done ||= s/^version = ".*"/version = "${{ needs.tag.outputs.version }}"/' Cargo.toml
           grep '^version' Cargo.toml
-      - run: cargo build --release --target ${{ matrix.target }}
-      - run: cp target/${{ matrix.target }}/release/llm-hub${{ matrix.exe }} ${{ matrix.asset }}
-      - uses: actions/upload-artifact@v7
+      - if: steps.race.outputs.state != 'won'
+        run: cargo build --release --target ${{ matrix.target }}
+      - if: steps.race.outputs.state != 'won'
+        run: cp target/${{ matrix.target }}/release/llm-hub${{ matrix.exe }} ${{ matrix.asset }}
+      # Two pools can finish the same asset; either upload is the same build.
+      - if: steps.race.outputs.state != 'won'
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
+          overwrite: true
 
+  # Waits in a step instead of needs, so a queued runner pool never holds the release once another pool built the asset.
   release:
-    needs: [test, tag, build]
+    needs: tag
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      actions: read
     steps:
+      - uses: actions/checkout@v7
+      - name: Wait for the tests and the first build of each asset
+        uses: ./.github/actions/runner-race
+        with:
+          mode: wait
+          groups: pr-ok build
       - uses: actions/download-artifact@v8
         with:
           pattern: 'llm-hub-*'
