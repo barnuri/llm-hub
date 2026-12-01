@@ -4223,31 +4223,10 @@ where
                     return Some((Ok(ping), state));
                 }
                 NextChunk::Chunk(Ok(bytes)) => {
-                    if let Some(watchdog) = state.watchdog.as_mut() {
-                        watchdog.received_bytes();
+                    if let Some(output) = push_chunk(&mut state, bytes) {
+                        return Some((Ok(output), state));
                     }
-                    // The tail always holds the *upstream* bytes, so usage
-                    // scraping keeps working when a transform is active but
-                    // observed nothing itself.
-                    if state.ttft_ms.is_none() {
-                        state.ttft_ms = Some(crate::utils::time::elapsed_ms(state.started));
-                    }
-                    append_head(&mut state.head, &bytes);
-                    append_tail(&mut state.tail, &bytes);
-                    if let Some(answer) = state.answer.as_mut() {
-                        let room = CAPTURE_TEXT_BYTES.saturating_sub(answer.len());
-                        answer.extend_from_slice(&bytes[..room.min(bytes.len())]);
-                    }
-                    let Some(active) = state.transform.as_mut() else {
-                        return Some((Ok(bytes), state));
-                    };
-                    let out = active.push(&bytes);
-                    // An empty rewrite is normal (a partial frame) and must not
-                    // be yielded: a zero-length chunk is not worth a frame.
-                    if out.is_empty() {
-                        continue;
-                    }
-                    return Some((Ok(Bytes::from(out)), state));
+                    continue;
                 }
                 // A mid-stream read error is unrecoverable either way; with a
                 // transform active the client is still owed a well-formed tail,
@@ -4371,6 +4350,26 @@ struct StreamState<S> {
 
 fn cutoff_event(message: &str) -> Bytes {
     stall_event(message)
+}
+
+fn push_chunk<S>(state: &mut StreamState<S>, bytes: Bytes) -> Option<Bytes> {
+    if let Some(watchdog) = state.watchdog.as_mut() {
+        watchdog.received_bytes();
+    }
+    if state.ttft_ms.is_none() {
+        state.ttft_ms = Some(crate::utils::time::elapsed_ms(state.started));
+    }
+    append_head(&mut state.head, &bytes);
+    append_tail(&mut state.tail, &bytes);
+    if let Some(answer) = state.answer.as_mut() {
+        let room = CAPTURE_TEXT_BYTES.saturating_sub(answer.len());
+        answer.extend_from_slice(&bytes[..room.min(bytes.len())]);
+    }
+    let Some(active) = state.transform.as_mut() else {
+        return Some(bytes);
+    };
+    let out = active.push(&bytes);
+    (!out.is_empty()).then(|| Bytes::from(out))
 }
 
 fn finish_stream_summary<S>(state: &mut StreamState<S>, tail_bytes: u64) {
