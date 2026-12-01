@@ -52,6 +52,7 @@ pub enum GateReason {
     RequestRejected,
     EmptyOutput,
     ReasoningOnly,
+    IncorrectOutput,
     Crashed,
     Scale10kTimeout,
     Scale20kTimeout,

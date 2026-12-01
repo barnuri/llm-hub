@@ -427,6 +427,7 @@ enum StageFailure {
     Rejected(StatusCode),
     Empty,
     ReasoningOnly,
+    Incorrect,
     Crashed(LoadFailure),
     Transport(String),
 }
@@ -451,8 +452,13 @@ async fn request_stage(
             "during a request",
         ))
     };
+    let task = if prompt_tokens == 1_024 {
+        "Calculate 17 × 23. Reply with only the integer."
+    } else {
+        "Continue this text with one short sentence."
+    };
     let prompt = format!(
-        "gate {} size {prompt_tokens}. {}",
+        "gate {} size {prompt_tokens}. {task} {}",
         nonce(),
         "probe token ".repeat(prompt_tokens)
     );
@@ -600,10 +606,14 @@ fn record_stage_success(
                 stage.finish_reason.as_deref(),
             );
             metrics["truncated_in_reasoning"] = json!(shape == OutputShape::TruncatedInReasoning);
+            metrics["correctness"] = json!(stage.content.trim() == "391");
             return match shape {
-                OutputShape::Content | OutputShape::TruncatedInReasoning => Ok(()),
+                OutputShape::Content if stage.content.trim() == "391" => Ok(()),
+                OutputShape::Content => Err(StageFailure::Incorrect),
                 OutputShape::Empty => Err(StageFailure::Empty),
-                OutputShape::ReasoningOnly => Err(StageFailure::ReasoningOnly),
+                OutputShape::ReasoningOnly | OutputShape::TruncatedInReasoning => {
+                    Err(StageFailure::ReasoningOnly)
+                }
             };
         }
         StageMetric::Scale10k => {
@@ -656,6 +666,12 @@ fn request_result_record(
             Some(GateVerdict::BadConfig),
             GateReason::ReasoningOnly,
             Some("disable reasoning or add a reasoning budget".to_owned()),
+        ),
+        StageFailure::Incorrect => (
+            GateOutcome::Final,
+            Some(GateVerdict::BadConfig),
+            GateReason::IncorrectOutput,
+            Some("use a model that answers the correctness probe".to_owned()),
         ),
         StageFailure::Crashed((outcome, verdict, reason, hint)) => (outcome, verdict, reason, hint),
         StageFailure::Transport(reason) => (
@@ -1194,6 +1210,12 @@ mod tests {
                 Some("reasoning budget"),
             ),
             (
+                StageFailure::Incorrect,
+                "bad_config",
+                "incorrect_output",
+                Some("correctness probe"),
+            ),
+            (
                 StageFailure::Crashed((
                     GateOutcome::Deferred,
                     None,
@@ -1238,11 +1260,12 @@ mod tests {
         record_stage_success(
             &mut metrics,
             &StageMetric::Smoke,
-            Ok(success("answer", "", Some("stop"))),
+            Ok(success("391", "", Some("stop"))),
         )
         .unwrap();
         assert_eq!(metrics["ttft_1k_s"], 0.5);
         assert_eq!(metrics["truncated_in_reasoning"], false);
+        assert_eq!(metrics["correctness"], true);
 
         record_stage_success(
             &mut metrics,
@@ -1263,6 +1286,14 @@ mod tests {
             record_stage_success(
                 &mut json!({}),
                 &StageMetric::Smoke,
+                Ok(success("Tekken is a game", "", Some("stop"))),
+            ),
+            Err(StageFailure::Incorrect)
+        ));
+        assert!(matches!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
                 Ok(success("", "", Some("stop"))),
             ),
             Err(StageFailure::Empty)
@@ -1272,6 +1303,14 @@ mod tests {
                 &mut json!({}),
                 &StageMetric::Smoke,
                 Ok(success("", "thinking", Some("stop"))),
+            ),
+            Err(StageFailure::ReasoningOnly)
+        ));
+        assert!(matches!(
+            record_stage_success(
+                &mut json!({}),
+                &StageMetric::Smoke,
+                Ok(success("", "thinking", Some("length"))),
             ),
             Err(StageFailure::ReasoningOnly)
         ));
