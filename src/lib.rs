@@ -1070,6 +1070,8 @@ mod tests {
                 stage: Some("g3".to_owned()),
                 reason: None,
                 fix_hint: None,
+                recommended: None,
+                excluded_reason: None,
                 fingerprint: Some("fingerprint".to_owned()),
                 gate_version: Some(1),
                 implementation: Some("llm-hub".to_owned()),

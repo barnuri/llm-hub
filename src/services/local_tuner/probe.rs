@@ -2,11 +2,12 @@
 //! It never runs on the request path and never starts a stopped server.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
+use serde::Deserialize;
 
 use super::gate::{FingerprintEngine, fingerprint};
 use super::llama_swap::{self, EffectiveFlags, RunningModel};
@@ -296,6 +297,56 @@ async fn read_store(
     })
 }
 
+#[derive(Debug, Deserialize)]
+struct KeepListRow {
+    hub_model: String,
+    engine: Option<String>,
+    recommended: Option<bool>,
+    excluded_reason: Option<String>,
+}
+
+fn read_excluded(gate_file: &Path) -> Vec<GateRecord> {
+    let Some(directory) = gate_file.parent() else {
+        return Vec::new();
+    };
+    let path = directory.join("keep-list.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    parse_excluded(&text)
+}
+
+fn parse_excluded(text: &str) -> Vec<GateRecord> {
+    let Ok(rows) = serde_json::from_str::<Vec<KeepListRow>>(text) else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .filter(|row| row.recommended == Some(false))
+        .filter_map(|row| {
+            let model = row.hub_model.strip_prefix("local/")?.to_owned();
+            Some(GateRecord {
+                model,
+                verdict: "excluded".to_owned(),
+                path: None,
+                size: None,
+                mtime: None,
+                engine: row.engine,
+                outcome: Some("final".to_owned()),
+                stage: None,
+                reason: Some("keep_list_excluded".to_owned()),
+                fix_hint: None,
+                recommended: Some(false),
+                excluded_reason: row.excluded_reason,
+                fingerprint: None,
+                gate_version: None,
+                implementation: Some("keep-list".to_owned()),
+                metrics: None,
+                started_ms: None,
+            })
+        })
+        .collect()
+}
+
 async fn read_gate_records(profiles: &[&ProfileConfig]) -> HashMap<String, GateRecord> {
     let paths: Vec<_> = profiles
         .iter()
@@ -309,26 +360,30 @@ async fn read_gate_records(profiles: &[&ProfileConfig]) -> HashMap<String, GateR
     tokio::task::spawn_blocking(move || {
         let mut out = HashMap::new();
         for (profile, path) in paths {
-            let text = match std::fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    for line in text.lines() {
+                        let Ok(record) = serde_json::from_str::<GateRecord>(line) else {
+                            continue;
+                        };
+                        let Some(engine) = record
+                            .engine
+                            .as_deref()
+                            .or_else(|| (record.verdict == "pass").then_some("mistralrs"))
+                        else {
+                            continue;
+                        };
+                        out.insert(format!("{profile}/{}/{engine}", record.model), record);
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
                     tracing::debug!(file = %path.display(), "tuner probe cannot read gate records: {error}");
-                    continue;
                 }
-            };
-            for line in text.lines() {
-                let Ok(record) = serde_json::from_str::<GateRecord>(line) else {
-                    continue;
-                };
-                let Some(engine) = record
-                    .engine
-                    .as_deref()
-                    .or_else(|| (record.verdict == "pass").then_some("mistralrs"))
-                else {
-                    continue;
-                };
-                out.insert(format!("{profile}/{}/{engine}", record.model), record);
+            }
+            for excluded in read_excluded(&path) {
+                let key = format!("{profile}/{}/keep-list", excluded.model);
+                out.entry(key).or_insert(excluded);
             }
         }
         out
@@ -1006,6 +1061,24 @@ mod tests {
         );
 
         assert!(run_once(&state, now_ms()).await.is_empty());
+    }
+
+    #[test]
+    fn excluded_keep_list_rows_are_visible_and_legacy_rows_are_ignored() {
+        let records = parse_excluded(
+            r#"[
+                {"hub_model":"local/wrong","recommended":false,"excluded_reason":"off-topic"},
+                {"hub_model":"local/kept","recommended":true},
+                {"hub_model":"local/legacy"}
+            ]"#,
+        );
+
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].model, "wrong");
+        assert_eq!(records[0].verdict, "excluded");
+        assert_eq!(records[0].recommended, Some(false));
+        assert_eq!(records[0].excluded_reason.as_deref(), Some("off-topic"));
+        assert!(parse_excluded("{").is_empty());
     }
 
     #[test]

@@ -925,6 +925,8 @@ fn gate_record(
         stage: Some(enum_name(stage)),
         reason: reason.map(enum_name),
         fix_hint,
+        recommended: None,
+        excluded_reason: None,
         fingerprint: fingerprint.map(str::to_owned),
         gate_version: Some(GATE_VERSION),
         implementation: Some(IMPLEMENTATION.to_owned()),

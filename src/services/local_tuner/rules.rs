@@ -724,6 +724,8 @@ mod tests {
             stage: Some("g3".into()),
             reason: None,
             fix_hint: None,
+            recommended: None,
+            excluded_reason: None,
             fingerprint: Some(fingerprint.into()),
             gate_version: Some(1),
             implementation: Some("llm-hub".into()),

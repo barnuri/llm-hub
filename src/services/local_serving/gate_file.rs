@@ -43,6 +43,12 @@ pub struct GateRecord {
     /// Suggested fix when the record represents a configuration problem.
     #[serde(default)]
     pub fix_hint: Option<String>,
+    /// Whether the benchmark keep-list recommends this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recommended: Option<bool>,
+    /// Benchmark keep-list reason the model was excluded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_reason: Option<String>,
     /// Configuration fingerprint when the writer computed one.
     #[serde(default)]
     pub fingerprint: Option<String>,
@@ -191,6 +197,8 @@ mod tests {
             stage: None,
             reason: None,
             fix_hint: None,
+            recommended: None,
+            excluded_reason: None,
             fingerprint: None,
             gate_version: None,
             implementation: None,
