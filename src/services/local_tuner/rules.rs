@@ -785,13 +785,13 @@ mod tests {
     }
 
     #[test]
-    fn engine_switch_uses_gate_metrics_and_mistralrs_tie_break() {
+    fn engine_switch_prefers_a_correct_llama_pass() {
         let mut input = quiet();
-        input.configured_engine = "llama".into();
+        input.configured_engine = "mistralrs".into();
         let mut llama = gate_record("pass", "llama", "a");
-        llama.metrics = Some(serde_json::json!({"ttft_20k_s": 10.0, "decode_tps_1k": 5.0}));
+        llama.metrics = Some(serde_json::json!({"correctness": true, "ttft_20k_s": 20.0}));
         let mut mistralrs = gate_record("pass", "mistralrs", "b");
-        mistralrs.metrics = Some(serde_json::json!({"ttft_20k_s": 10.0, "decode_tps_1k": 5.0}));
+        mistralrs.metrics = Some(serde_json::json!({"correctness": true, "ttft_20k_s": 10.0}));
         input.gate_records.insert("llama".into(), llama);
         input.gate_records.insert("mistralrs".into(), mistralrs);
         input.gate_fingerprints.insert("llama".into(), "a".into());
@@ -799,7 +799,33 @@ mod tests {
             .gate_fingerprints
             .insert("mistralrs".into(), "b".into());
         let found = evaluate(&input, NOW);
-        assert!(only(&found, RULE_ENGINE_SWITCH).body.contains("mistralrs"));
+        assert!(
+            only(&found, RULE_ENGINE_SWITCH)
+                .body
+                .contains("recommend llama")
+        );
+    }
+
+    #[test]
+    fn engine_switch_uses_mistralrs_only_when_llama_has_no_correct_pass() {
+        let mut input = quiet();
+        input.configured_engine = "llama".into();
+        let mut wrong_llama = gate_record("pass", "llama", "a");
+        wrong_llama.metrics = Some(serde_json::json!({"correctness": false}));
+        let mut mistralrs = gate_record("pass", "mistralrs", "b");
+        mistralrs.metrics = Some(serde_json::json!({"correctness": true}));
+        input.gate_records.insert("llama".into(), wrong_llama);
+        input.gate_records.insert("mistralrs".into(), mistralrs);
+        input.gate_fingerprints.insert("llama".into(), "a".into());
+        input
+            .gate_fingerprints
+            .insert("mistralrs".into(), "b".into());
+        let found = evaluate(&input, NOW);
+        assert!(
+            only(&found, RULE_ENGINE_SWITCH)
+                .body
+                .contains("recommend mistralrs")
+        );
     }
 
     #[test]
