@@ -408,8 +408,9 @@ async fn no_room_when_every_candidate_serves_a_request_answers_503() {
 async fn a_short_idle_timeout_stops_the_model_after_its_last_request() {
     let fx = Fixture::start(&[("a", 1.0)], &[("LLM_HUB_LOCAL_IDLE_MS", "100")]).await;
     assert!(fx.chat("a").await.is_success());
+    // The successful reply proves the process ran; checking it is still alive races the 100 ms idle stop on a slow runner.
+    assert_eq!(fx.spawn_count("a"), 1);
     let pid = fx.pid_of("a");
-    assert!(is_alive(pid));
 
     let stopped = eventually(Duration::from_secs(15), || !is_alive(pid)).await;
 

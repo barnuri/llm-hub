@@ -310,9 +310,8 @@ mod tests {
 
     #[test]
     fn saved_readings_come_back_in_range_and_order_on_sqlite() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quota.db");
-        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        // In memory: the same schema and queries without disk syncs, which took over 1 s on a busy CI runner.
+        let store = Store::open("sqlite", Some(":memory:")).unwrap();
         let mut other = Readings::reading(NOV_10_START_MS + HOUR_MS, "chat", 5.0, Some(0.05));
         other.profile = "other".into();
         QuotaSnapshots::save(
