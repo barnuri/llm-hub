@@ -1160,7 +1160,7 @@ mod tests {
     #[test]
     fn estimated_20k_prefill_over_120_seconds_rejects_agent_use() {
         let input = RuleInput {
-            fit: Some(linear(6.1)),
+            fit: Some(linear(6.001)),
             budget_ms: 120_000,
             ..quiet()
         };
