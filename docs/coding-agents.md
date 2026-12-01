@@ -148,7 +148,7 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 |---|---|---|
 | `claude` | `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | The hub's `/api/claude-code/settings` body, and `env` with `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the other variables `llm-hub claude` sets. |
 | `codex` | `$CODEX_HOME/config.toml`, else `~/.codex/config.toml` | `model_provider = "llm_hub"` and a `[model_providers.llm_hub]` table (`wire_api = "responses"`), each in a block marked `# >>> llm-hub`. A rerun replaces only those blocks and any top-level `model_provider` key. |
-| `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | Saves the hub connection and `small_model` in `opencode.json` when present, otherwise an existing `opencode.jsonc`. Creates `opencode.json` when neither exists. Saves `env.OPENCODE_MODELS_URL` in the shared service's `service.json`. Keeps other settings, enabled providers, comments and symlinks. Stores no model list. |
+| `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | `env.OPENCODE_MODELS_URL` and `env.LLM_HUB_API_KEY` in the shared service's `service.json`, so the service loads the hub catalog. The catalog carries the models and the hub's `/v1` address, so `opencode.json` and `opencode.jsonc` need no `llm-hub` entry: setup removes the `provider.llm-hub` block that earlier versions wrote there and keeps every other setting, comment and symlink. |
 | `copilot-cli` | none | Copilot CLI takes its provider from the environment only. The command prints the `export` lines and writes nothing. |
 | `pi` | `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` | The `llm-hub` provider with every hub model, with the limits the launcher extension uses. |
 
@@ -157,13 +157,16 @@ OpenCode setup accepts JSON with comments and trailing commas. Invalid configura
 OpenCode 2.4.3 or later reads the native catalog at
 `<hub>/api/opencode/experimental/v2.0/api.json`. Its built-in models.dev loader owns caching
 and refreshes about every five minutes. No catalog generator or startup plugin is needed.
+Each model's API entry carries the hub's `/v1` address, built from the host the client used to
+fetch the catalog (`X-Forwarded-Proto` sets the scheme behind a proxy). Pick a default model
+with `model` in your own config, for example `llm-hub/hub/smart-auto-balance`.
 Restart the shared OpenCode service once after setup to load the saved source.
 Setup does not stop active sessions. Standalone launches through `llm-hub opencode` receive
 the source in their environment; a plain `opencode --standalone` needs that variable exported.
 
 The source replaces the built-in provider catalog with the hub's catalog. Other custom
-providers configured in JSONC stay configured. Request keys remain in the connection config,
-not the catalog. OpenCode's catalog loader sends no authentication headers, so setup refuses
+providers configured in JSONC stay configured. The key stays in `service.json` (owner-only),
+never in the catalog. OpenCode's catalog loader sends no authentication headers, so setup refuses
 the change when the hub requires a key to fetch the catalog. It does not weaken hub authentication.
 
 ## A shell wrapper
