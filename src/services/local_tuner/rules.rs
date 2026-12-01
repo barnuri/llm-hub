@@ -314,6 +314,15 @@ fn stream_stall(input: &RuleInput) -> Option<Notification> {
     ))
 }
 
+fn correctness_failed(input: &RuleInput) -> bool {
+    input
+        .gate_records
+        .get(&input.configured_engine)
+        .is_some_and(|record| {
+            record.verdict == "bad_config" && record.reason.as_deref() == Some("incorrect_output")
+        })
+}
+
 fn kv_cache_q8(input: &RuleInput) -> Option<Notification> {
     let k = flag_value(&input.flags, &CACHE_TYPE_K);
     let v = flag_value(&input.flags, &CACHE_TYPE_V);
@@ -366,6 +375,9 @@ fn cache_reuse_unsupported(input: &RuleInput) -> Option<Notification> {
 }
 
 fn ctx_too_large(input: &RuleInput) -> Option<Notification> {
+    if correctness_failed(input) {
+        return None;
+    }
     let ctx = input.ctx?;
     let fit = confident_fit(input.fit.as_ref())?;
     if input.budget_ms == 0 || fit.estimate_ms(ctx) <= input.budget_ms {
@@ -959,6 +971,21 @@ mod tests {
     }
 
     #[test]
+    fn incorrect_output_never_proposes_a_context_change() {
+        let mut input = RuleInput {
+            ctx: Some(131_072),
+            ..quiet()
+        };
+        let mut record = gate_record("bad_config", "llama", "current");
+        record.reason = Some("incorrect_output".into());
+        input.gate_records.insert("llama".into(), record);
+
+        let out = evaluate(&input, NOW);
+
+        assert!(by_rule(&out, RULE_CTX_TOO_LARGE).is_empty());
+    }
+
+    #[test]
     fn ctx_proposal_never_goes_below_the_floor() {
         let input = RuleInput {
             ctx: Some(65_536),
@@ -1143,6 +1170,19 @@ mod tests {
             "big-model does not fit this machine for agent use: a 20,000 token prompt needs \
              ~4.6 min at 73 tok/s. Use it for short chat only, or remove it."
         );
+    }
+
+    #[test]
+    fn estimated_20k_prefill_over_120_seconds_rejects_agent_use() {
+        let input = RuleInput {
+            fit: Some(linear(6.0)),
+            budget_ms: 120_000,
+            ..quiet()
+        };
+
+        let out = evaluate(&input, NOW);
+
+        assert_eq!(by_rule(&out, RULE_DOES_NOT_FIT).len(), 1);
     }
 
     #[test]

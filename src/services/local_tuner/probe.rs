@@ -162,6 +162,38 @@ fn auto_approve_eligible(
         && state.notifier().get(&notification.id).is_some_and(|item| {
             item.status == NotificationStatus::Pending && item.kind == NotificationKind::Proposal
         })
+        && correctness_allows_auto_approval(state, profile, notification)
+}
+
+fn correctness_allows_auto_approval(
+    state: &AppState,
+    profile: &ProfileConfig,
+    notification: &Notification,
+) -> bool {
+    let Some(model) = notification.model.as_deref() else {
+        return false;
+    };
+    let qualified = format!("{}/{model}", profile.name);
+    let current = state.local_tuner().gate_records();
+    let engine = profile
+        .local
+        .as_ref()
+        .and_then(|_| state.local_pool().rows(&profile.name))
+        .and_then(|rows| rows.into_iter().find(|row| row.id == model))
+        .map_or_else(|| "llama".to_owned(), |row| row.engine.as_str().to_owned());
+    gate_allows_auto_approval(current.get(&format!("{qualified}/{engine}")))
+}
+
+fn gate_allows_auto_approval(record: Option<&GateRecord>) -> bool {
+    record.is_none_or(|record| {
+        record.reason.as_deref() != Some("incorrect_output")
+            && record
+                .metrics
+                .as_ref()
+                .and_then(|metrics| metrics.get("correctness"))
+                .and_then(serde_json::Value::as_bool)
+                != Some(false)
+    })
 }
 
 fn diff_touches_only_registry_changes(diff: &FlagDiff) -> bool {
@@ -1133,6 +1165,36 @@ mod tests {
             state.notifier().notify(notification.clone());
             assert!(!auto_approve_eligible(&state, &profile, &notification));
         }
+    }
+
+    #[test]
+    fn incorrect_gate_output_blocks_auto_approval() {
+        let mut record = GateRecord {
+            model: "gemma".into(),
+            verdict: "bad_config".into(),
+            path: None,
+            size: None,
+            mtime: None,
+            engine: Some("llama".into()),
+            outcome: Some("final".into()),
+            stage: Some("g2".into()),
+            reason: Some("incorrect_output".into()),
+            fix_hint: Some("use another model".into()),
+            recommended: None,
+            excluded_reason: None,
+            fingerprint: None,
+            gate_version: Some(1),
+            implementation: Some("llm-hub".into()),
+            metrics: Some(serde_json::json!({"correctness": false})),
+            started_ms: None,
+        };
+
+        assert!(!gate_allows_auto_approval(Some(&record)));
+        record.reason = None;
+        assert!(!gate_allows_auto_approval(Some(&record)));
+        record.metrics = Some(serde_json::json!({"correctness": true}));
+        assert!(gate_allows_auto_approval(Some(&record)));
+        assert!(gate_allows_auto_approval(None));
     }
 
     #[test]
