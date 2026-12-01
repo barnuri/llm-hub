@@ -179,7 +179,7 @@ fn correctness_allows_auto_approval(
         .local
         .as_ref()
         .and_then(|_| state.local_pool().rows(&profile.name))
-        .and_then(|rows| rows.into_iter().find(|row| row.id == model))
+        .and_then(|rows| rows.iter().find(|row| row.id == model))
         .map_or_else(|| "llama".to_owned(), |row| row.engine.as_str().to_owned());
     gate_allows_auto_approval(current.get(&format!("{qualified}/{engine}")))
 }
