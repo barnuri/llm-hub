@@ -251,7 +251,7 @@ fn engine_switch(input: &RuleInput) -> Option<Notification> {
         NotificationSeverity::Info,
         "Gate recommends another engine",
         format!(
-            "Both engines pass for {}, and {recommendation} is recommended. Use PUT /api/local/models/{}/{}/engine to switch from {}.",
+            "Both engines pass for {}, and the gate recommends {recommendation}. Use PUT /api/local/models/{}/{}/engine to switch from {}.",
             input.model, input.profile, input.model, input.configured_engine
         ),
     ))
