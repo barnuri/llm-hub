@@ -60,6 +60,12 @@ impl OpencodeSetup {
         let previous = object
             .to_serde_value()
             .ok_or_else(|| format!("{label} cannot be read as JSON"))?;
+        if previous
+            .get("provider")
+            .is_some_and(|value| !value.is_object())
+        {
+            return Err(format!("{label} provider is not a JSON object"));
+        }
         if previous.get("$schema").is_none() {
             Self::set(&object, "$schema", &json!(Self::SCHEMA));
         }
@@ -342,7 +348,7 @@ mod tests {
         let path = dir.path().join("opencode/opencode.jsonc");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let catalog = [HubModel::new("example/model", None)];
-        for text in ["{ invalid", "[1, 2]"] {
+        for text in ["{ invalid", "[1, 2]", "{\"provider\": false}"] {
             std::fs::write(&path, text).unwrap();
 
             assert!(OpencodeSetup::plan(lookup(dir.path()), &endpoint(), &catalog).is_err());

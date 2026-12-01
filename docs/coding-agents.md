@@ -103,6 +103,10 @@ opencode 2 runs every TUI on one background service, which never reads the launc
 `OPENCODE_CONFIG_CONTENT`, so the command starts a private server instead. Pass `--server <url>`
 or `--standalone` yourself to replace it.
 
+For `opencode run`, the launcher can reuse a shared service that already has a provider for
+this hub. It passes `run -m <provider>/<model>`. Profile filters, non-tier Smart Auto flags,
+or an explicit server keep the private-server path. TUI launches do not use `-m`.
+
 Opencode sends no session id of its own. The server plugin
 `~/.config/opencode/plugins/llm-hub-session.ts` adds `x-llm-hub-session-id: <opencode session
 id>` to every `llm-hub` request. The hub reads it as it reads `x-claude-code-session-id`, so
