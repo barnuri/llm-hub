@@ -122,6 +122,9 @@ async fn approved_stream_stall_restarts_only_its_model() {
         ("LLM_HUB_AUTO_UPDATE", "0".to_owned()),
         ("LLM_HUB_NOTIFY_DESKTOP", "false".to_owned()),
         ("LLM_HUB_NOTIFICATIONS", "true".to_owned()),
+        // The same fast probe and stop timings as tests/support/hub.rs: three starts at the 200 ms default exceed the per-test limit.
+        ("LLM_HUB_READY_POLL_INTERVAL_MS", "20".to_owned()),
+        ("LLM_HUB_MANAGED_STOP_GRACE_MS", "300".to_owned()),
         ("TUNER_SPAWNS", spawns.display().to_string()),
     ]
     .into_iter()
