@@ -428,7 +428,6 @@
         "operationId": "list_cutoffs",
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -441,7 +440,9 @@
             }
           }
         },
-        "security": []
+        "security": [
+          {}
+        ]
       },
       "post": {
         "tags": [
@@ -460,8 +461,7 @@
           "required": true
         },
         "responses": {
-          "201": {
-            "description": "",
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -471,7 +471,6 @@
             }
           },
           "400": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -481,7 +480,9 @@
             }
           }
         },
-        "security": []
+        "security": [
+          {}
+        ]
       }
     },
     "/api/cutoffs/{id}": {
@@ -503,7 +504,6 @@
         ],
         "responses": {
           "200": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -513,7 +513,6 @@
             }
           },
           "404": {
-            "description": "",
             "content": {
               "application/json": {
                 "schema": {
@@ -523,7 +522,9 @@
             }
           }
         },
-        "security": []
+        "security": [
+          {}
+        ]
       }
     },
     "/api/errors": {

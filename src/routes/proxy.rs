@@ -4193,19 +4193,8 @@ where
             let chunk = tokio::select! {
                 chunk = next => chunk,
                 () = cutoff => {
-                    state.upstream_end = UpstreamEnd::Cutoff;
-                    state.ended = true;
-                    if state.is_sse {
-                        let close = if state.trailing_newlines < 2 {
-                            "\n\n"
-                        } else {
-                            ""
-                        };
-                        let event = cutoff_event("cutoff active until removed");
-                        let mut output = Vec::with_capacity(close.len() + event.len());
-                        output.extend_from_slice(close.as_bytes());
-                        output.extend_from_slice(&event);
-                        return Some((Ok(Bytes::from(output)), state));
+                    if let Some(event) = finish_cutoff(&mut state) {
+                        return Some((Ok(event), state));
                     }
                     continue;
                 }
@@ -4293,22 +4282,10 @@ where
         }
 
         let tail_chunk = state.transform.as_mut().map(BodyTransform::finish);
-        if let Some(sender) = state.sender.take() {
-            let tail_bytes = tail_chunk.as_ref().map_or(0, |bytes| bytes.len() as u64);
-            let _ = sender.send(StreamSummary {
-                head: std::mem::take(&mut state.head),
-                tail: std::mem::take(&mut state.tail),
-                observed_usage: state
-                    .transform
-                    .as_ref()
-                    .and_then(BodyTransform::observed_usage),
-                ttft_ms: state.ttft_ms,
-                upstream_end: state.upstream_end,
-                bytes_sent: state.bytes_sent + tail_bytes,
-                answer: state.answer.take().unwrap_or_default(),
-            });
-        }
-        state.transform = None;
+        finish_stream_summary(
+            &mut state,
+            tail_chunk.as_ref().map_or(0, |bytes| bytes.len() as u64),
+        );
         return match tail_chunk {
             Some(bytes) if !bytes.is_empty() => Some((Ok(Bytes::from(bytes)), state)),
             _ => None,
@@ -4394,6 +4371,45 @@ struct StreamState<S> {
 
 fn cutoff_event(message: &str) -> Bytes {
     stall_event(message)
+}
+
+fn finish_stream_summary<S>(state: &mut StreamState<S>, tail_bytes: u64) {
+    if let Some(sender) = state.sender.take() {
+        let _ = sender.send(StreamSummary {
+            head: std::mem::take(&mut state.head),
+            tail: std::mem::take(&mut state.tail),
+            observed_usage: state
+                .transform
+                .as_ref()
+                .and_then(BodyTransform::observed_usage),
+            ttft_ms: state.ttft_ms,
+            upstream_end: state.upstream_end,
+            bytes_sent: state.bytes_sent + tail_bytes,
+            answer: state.answer.take().unwrap_or_default(),
+        });
+    }
+    state.transform = None;
+}
+
+fn finish_cutoff<S>(state: &mut StreamState<S>) -> Option<Bytes>
+where
+    S: futures_util::Stream<Item = reqwest::Result<Bytes>> + Unpin,
+{
+    state.upstream_end = UpstreamEnd::Cutoff;
+    state.ended = true;
+    if !state.is_sse {
+        return None;
+    }
+    let close = if state.trailing_newlines < 2 {
+        "\n\n"
+    } else {
+        ""
+    };
+    let event = cutoff_event("cutoff active until removed");
+    let mut output = Vec::with_capacity(close.len() + event.len());
+    output.extend_from_slice(close.as_bytes());
+    output.extend_from_slice(&event);
+    Some(Bytes::from(output))
 }
 
 /// Clients such as Copilot CLI and Claude Code close the connection as soon as

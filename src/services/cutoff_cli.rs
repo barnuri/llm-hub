@@ -26,7 +26,7 @@ pub async fn run(args: &[String]) -> Result<(), String> {
                 .send()
                 .await
                 .map_err(|error| error.to_string())?;
-            let cutoff: Cutoff = decode(response, StatusCode::CREATED).await?;
+            let cutoff: Cutoff = decode(response, StatusCode::OK).await?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&cutoff).map_err(|error| error.to_string())?

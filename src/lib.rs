@@ -908,7 +908,7 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(created.status(), reqwest::StatusCode::CREATED);
+        assert_eq!(created.status(), reqwest::StatusCode::OK);
         let cutoff = created.json::<Value>().await.unwrap();
         let id = cutoff["id"].as_str().unwrap();
 
@@ -939,7 +939,7 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+        assert_eq!(response.status(), reqwest::StatusCode::OK);
     }
 
     #[tokio::test]

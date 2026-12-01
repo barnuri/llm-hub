@@ -18,7 +18,7 @@ use crate::schemas::cutoff_input::CutoffInput;
     request_body = CutoffInput,
     security(()),
     responses(
-        (status = 201, body = Cutoff),
+        (status = 200, body = Cutoff),
         (status = 400, body = crate::schemas::error_body::ErrorBody),
     )
 )]
@@ -31,7 +31,7 @@ pub async fn add(
         .cutoffs()
         .add(&input.scope, at)
         .map_err(AppError::BadRequest)?;
-    Ok((StatusCode::CREATED, Json(cutoff)))
+    Ok((StatusCode::OK, Json(cutoff)))
 }
 
 #[utoipa::path(
