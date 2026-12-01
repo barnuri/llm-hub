@@ -69,12 +69,6 @@ impl Cutoffs {
         Ok(cutoff)
     }
 
-    /// Returns whether the all-scope cutoff has fired.
-    #[must_use]
-    pub fn shutdown_requested(&self) -> bool {
-        self.active(ALL_SCOPE)
-    }
-
     /// Waits until the all-scope cutoff fires.
     pub async fn wait_for_shutdown(&self) {
         self.wait_for_active(ALL_SCOPE).await;
