@@ -92,7 +92,7 @@ mod tests {
 
     use super::*;
 
-    fn lookup<'a>(url: &'a str) -> impl Fn(&str) -> Option<String> + 'a {
+    fn lookup(url: &str) -> impl Fn(&str) -> Option<String> + '_ {
         move |name| match name {
             "LLM_HUB_URL" => Some(url.to_owned()),
             "LLM_HUB_API_KEY" => Some("key-1".to_owned()),
