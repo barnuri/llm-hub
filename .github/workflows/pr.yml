@@ -104,7 +104,8 @@ jobs:
   test-macos:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
+    # The hosted arm64 pool (macos-latest) often queues 10+ minutes; release builds already use the Intel pool.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
