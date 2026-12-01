@@ -11,7 +11,14 @@ const USAGE: &str = "usage: llm-hub cutoff <add --scope NAME --at TIME|list|remo
 /// # Errors
 /// Returns an error when arguments, transport, or the API response are invalid.
 pub async fn run(args: &[String]) -> Result<(), String> {
-    let endpoint = HubEndpoint::from_lookup(|name| std::env::var(name).ok());
+    run_with_lookup(args, |name| std::env::var(name).ok()).await
+}
+
+async fn run_with_lookup(
+    args: &[String],
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<(), String> {
+    let endpoint = HubEndpoint::from_lookup(lookup);
     let client = crate::services::http_client::builder()
         .build()
         .map_err(|error| error.to_string())?;
@@ -80,12 +87,112 @@ where
 
 #[cfg(test)]
 mod tests {
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
     use super::*;
+
+    fn lookup<'a>(url: &'a str) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| match name {
+            "LLM_HUB_URL" => Some(url.to_owned()),
+            "LLM_HUB_API_KEY" => Some("key-1".to_owned()),
+            _ => None,
+        }
+    }
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    fn cutoff() -> Value {
+        json!({
+            "id": "cutoff-1",
+            "scope": "copilot",
+            "at": "2026-12-01T01:00:00Z",
+            "active": false
+        })
+    }
 
     #[test]
     fn usage_names_all_commands() {
         assert!(USAGE.contains("add --scope"));
         assert!(USAGE.contains("list"));
         assert!(USAGE.contains("remove ID"));
+    }
+
+    #[tokio::test]
+    async fn add_sends_scope_and_time() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/cutoffs"))
+            .and(header("authorization", "Bearer key-1"))
+            .and(body_json(json!({"scope": "copilot", "at": "+1h"})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(cutoff()))
+            .mount(&server)
+            .await;
+
+        run_with_lookup(
+            &args(&["add", "--scope", "copilot", "--at", "+1h"]),
+            lookup(&server.uri()),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_and_remove_use_the_cutoff_api() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/cutoffs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([cutoff()])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/cutoffs/cutoff-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"removed": "cutoff-1"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        run_with_lookup(&args(&["list"]), lookup(&server.uri()))
+            .await
+            .unwrap();
+        run_with_lookup(&args(&["remove", "cutoff-1"]), lookup(&server.uri()))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn command_reports_usage_and_api_errors() {
+        let error = run_with_lookup(&args(&["unknown"]), |_| None)
+            .await
+            .unwrap_err();
+        assert_eq!(error, USAGE);
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("nope"))
+            .mount(&server)
+            .await;
+        let error = run_with_lookup(&args(&["list"]), lookup(&server.uri()))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "hub returned 500 Internal Server Error: nope");
+    }
+
+    #[tokio::test]
+    async fn command_rejects_invalid_json() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not-json"))
+            .mount(&server)
+            .await;
+
+        assert!(
+            run_with_lookup(&args(&["list"]), lookup(&server.uri()))
+                .await
+                .is_err()
+        );
     }
 }
