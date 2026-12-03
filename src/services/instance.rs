@@ -348,6 +348,8 @@ mod tests {
         let _ = std::fs::remove_file(pid_file(bind));
     }
 
+    // Windows reports no process from `pid_alive`, so only Unix can see its own pid as running.
+    #[cfg(unix)]
     #[test]
     fn own_pid_is_a_running_server() {
         let bind = "127.0.0.1:3";
