@@ -434,6 +434,7 @@ Server:
   llm-hub serve                   run the hub in the foreground
   llm-hub service install         install or reload the background service (macOS LaunchAgent)
   llm-hub service handover        replace the running service with this binary, dropping no request
+  llm-hub service restart         restart the background service through its service manager
   llm-hub service uninstall       remove the background service
   llm-hub service status          show the background service status
   llm-hub update                  update to the latest version (git pull + build for a source checkout)
@@ -703,10 +704,11 @@ async fn run_service_command() {
     let result = match action.as_str() {
         "install" => services::service_manager::install(),
         "handover" => services::handover::handover().await,
+        "restart" => services::service_manager::restart(),
         "uninstall" => services::service_manager::uninstall(),
         "status" => services::service_manager::status(),
         _ => {
-            eprintln!("usage: llm-hub service <install|handover|uninstall|status>");
+            eprintln!("usage: llm-hub service <install|handover|restart|uninstall|status>");
             std::process::exit(1);
         }
     };

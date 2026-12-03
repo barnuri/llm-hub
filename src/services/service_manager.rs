@@ -27,6 +27,16 @@ pub fn status() -> Result<(), String> {
     platform::status()
 }
 
+/// `llm-hub service restart`: restarts the installed service through its service manager. The
+/// running process stops and a new one starts, so requests in flight may fail. Use
+/// `service handover` to keep them.
+pub fn restart() -> Result<(), String> {
+    if !platform::installed()? {
+        return Err("service is not installed; run `llm-hub service install`".to_string());
+    }
+    platform::restart()
+}
+
 pub async fn ensure_installed_service() -> Result<bool, String> {
     if !platform::installed()? {
         return Ok(false);
@@ -241,6 +251,29 @@ RestartSec=2
 WantedBy=default.target
 "#
     )
+}
+
+/// Restarts a loaded launchd job in place: `kickstart -k` stops its process and starts it again.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "Only the macOS service manager uses it")
+)]
+fn kickstart_launchd_agent(
+    target: &str,
+    mut run: impl FnMut(&str, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    run("launchctl", &["kickstart", "-k", target])
+}
+
+/// Restarts the user unit through `run`.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Only the Linux service manager uses it")
+)]
+fn restart_systemd_unit(
+    mut run: impl FnMut(&str, &[&str]) -> Result<(), String>,
+) -> Result<(), String> {
+    run("systemctl", &["--user", "restart", SERVICE_NAME])
 }
 
 /// Writes the unit to `unit` and (re)starts it through `run`.
@@ -562,6 +595,16 @@ mod platform {
         run("launchctl", &["print", &target])
     }
 
+    /// A loaded job restarts in place. An unloaded one is bootstrapped by `start`.
+    pub fn restart() -> Result<(), String> {
+        let target = format!("gui/{}/{SERVICE_LABEL}", uid()?);
+        if is_loaded(&target) {
+            super::kickstart_launchd_agent(&target, run)
+        } else {
+            start()
+        }
+    }
+
     pub fn installed() -> Result<bool, String> {
         plist_path()?
             .try_exists()
@@ -660,6 +703,10 @@ mod platform {
         run("systemctl", &["--user", "status", SERVICE_NAME])
     }
 
+    pub fn restart() -> Result<(), String> {
+        super::restart_systemd_unit(run)
+    }
+
     pub fn installed() -> Result<bool, String> {
         unit_path()?.try_exists().map_err(|error| error.to_string())
     }
@@ -748,6 +795,14 @@ mod platform {
         )
     }
 
+    /// Ends the running instance, then runs the task again. A failed end means nothing ran.
+    pub fn restart() -> Result<(), String> {
+        if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
+            println!("note: {e} (service may not be running)");
+        }
+        run("schtasks", &["/Run", "/TN", SERVICE_NAME])
+    }
+
     pub fn installed() -> Result<bool, String> {
         launcher_path()?
             .try_exists()
@@ -807,6 +862,10 @@ mod platform {
     }
 
     pub fn status() -> Result<(), String> {
+        Err(UNSUPPORTED.to_string())
+    }
+
+    pub fn restart() -> Result<(), String> {
         Err(UNSUPPORTED.to_string())
     }
 
@@ -1451,6 +1510,43 @@ mod tests {
             !uid.is_empty() && uid.chars().all(|c| c.is_ascii_digit()),
             "{uid}"
         );
+    }
+
+    #[test]
+    fn launchd_restart_kickstarts_the_loaded_job_in_place() {
+        let target = format!("gui/501/{SERVICE_LABEL}");
+        let mut runner = FakeRunner::default();
+
+        kickstart_launchd_agent(&target, |p, a| runner.run(p, a)).unwrap();
+
+        assert_eq!(runner.calls, vec![launchctl(&format!("kickstart -k {target}"))]);
+    }
+
+    #[test]
+    fn launchd_restart_reports_a_failed_kickstart() {
+        let mut runner = FakeRunner::failing_on(&["kickstart"]);
+
+        let result = kickstart_launchd_agent("gui/501/x", |p, a| runner.run(p, a));
+
+        assert_eq!(result, Err("launchctl exited with exit status: 1".into()));
+    }
+
+    #[test]
+    fn systemd_restart_restarts_the_user_unit() {
+        let mut runner = FakeRunner::default();
+
+        restart_systemd_unit(|p, a| runner.run(p, a)).unwrap();
+
+        assert_eq!(runner.calls, vec![systemctl(&format!("restart {SERVICE_NAME}"))]);
+    }
+
+    #[test]
+    fn systemd_restart_reports_a_failed_restart() {
+        let mut runner = FakeRunner::failing_on(&["restart"]);
+
+        let result = restart_systemd_unit(|p, a| runner.run(p, a));
+
+        assert_eq!(result, Err("systemctl exited with exit status: 1".into()));
     }
 
     #[test]
