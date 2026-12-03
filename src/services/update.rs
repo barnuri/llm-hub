@@ -1407,10 +1407,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_patch_and_minor_levels_install_the_newest_release_they_allow() {
-        for (level, installed) in [
-            (UpdateLevel::Patch, "patch"),
-            (UpdateLevel::Minor, "minor"),
-        ] {
+        for (level, installed) in [(UpdateLevel::Patch, "patch"), (UpdateLevel::Minor, "minor")] {
             let server = MockServer::start().await;
             serve_level_releases(&server).await;
             let dir = tempfile::tempdir().unwrap();
