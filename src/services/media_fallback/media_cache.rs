@@ -22,7 +22,7 @@ pub(crate) fn media_key(kind: MediaKind, model: &str, data: &str) -> String {
 
 /// How long a failed conversion is remembered. An agent resends the same media every turn, so
 /// without this a refusing model is called again on every request.
-const FAILURE_TTL: Duration = Duration::from_secs(60);
+const FAILURE_TTL: Duration = Duration::from_mins(1);
 
 /// A bounded least-recently-used map from media key to text.
 #[derive(Debug)]
