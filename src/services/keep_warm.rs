@@ -1240,6 +1240,8 @@ mod tests {
                         last_user: t0 + Duration::from_secs(index),
                         last_ping: None,
                         ping_in_flight: false,
+                        pings: 0,
+                        ping_cost_usd: 0.0,
                         used,
                         cached_tokens: 4096,
                         card: PriceCard::default(),
