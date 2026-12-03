@@ -45,7 +45,12 @@ or patch, reproduce it first with `curl -si` against the hub, using the same end
    - `launchctl print gui/$(id -u)/com.barnuri.llm-hub | head -40`
 2. Test each enabled profile: `curl -s -X POST http://127.0.0.1:8888/api/profiles/<name>/test`.
    Managed profiles start on demand. The test starts them first.
-3. Read the DB for the full picture (read-only). Only rows in the open set from step 1 are current:
+3. Count by volume before you group. The feed returns at most 200 rows, so a flood hides behind
+   it. Find the biggest sources in the DB, by client and by routing, for the last 7 days:
+   `sqlite3 -readonly llm-hub.db "select client, routed_by, model, status, count(*), datetime(max(ts_ms)/1000,'unixepoch') from requests where status>=400 and ts_ms>(strftime('%s','now')-604800)*1000 group by 1,2,3,4 order by 5 desc limit 15;"`
+   A `client` of `llm-hub/media-fallback` is the hub's own caption call. A `routed_by` of
+   `smart-auto:*` is a Smart Auto request. `pinned` is a client that named the model.
+   Read the DB for the full picture (read-only). Only rows in the open set from step 1 are current:
    `sqlite3 -readonly llm-hub.db "select datetime(ts_ms/1000,'unixepoch','localtime'), profile, model, status, substr(error,1,160) from requests where status>=400 order by ts_ms desc limit 200;"`
 4. Read the process logs: `logs/<profile>.log` and `logs/auto-reinstall.log`. Take the last 50
    lines of each. Strip ANSI codes first. Also tail the launchd stderr log named in the plist.
@@ -58,11 +63,15 @@ or patch, reproduce it first with `curl -si` against the hub, using the same end
      the last 24 hours still show it. Old rows are history.
    - `local`: the hub rejected the request itself (see "Two error sources"). Treat it as `code`
      when the rejection is wrong for a valid request.
-6. Fix each `code` group with a test next to the code. Run the targeted test first:
-   `cargo test --lib <test_name>`. Then run `cargo test` in full. Follow "Fix rules" below.
-7. Rebuild and reinstall (required after Rust or UI changes, per the repo `CLAUDE.md`):
-   `npm run build:ui` (only when `ui-src/` changed), `cargo build --release`,
-   `./target/release/llm-hub service install`, then `curl -s http://127.0.0.1:8888/healthz` must print `ok`.
+6. Fix each `code` group with a test next to the code. Follow "Fix rules" below. Read
+   `CLAUDE.local.md` first. When it forbids local Rust builds and tests, do not run `cargo`:
+   open a PR with auto-merge and let CI test it.
+7. Ship. With local builds allowed: `npm run build:ui` (only when `ui-src/` changed),
+   `cargo build --release`, `./target/release/llm-hub service install`. With CI only: wait for
+   the release, then `llm-hub update` and `llm-hub service handover`. Then
+   `curl -s http://127.0.0.1:8888/healthz` must print `ok` and `llm-hub --version` must show the
+   new version. A running process keeps its old code: compare the process start time with the
+   binary time (`ps -o lstart -p <pid>`, `ls -l ~/.local/bin/llm-hub`).
 8. Verify. Re-run steps 1 and 2. Every profile that was failing must show `healthy: true`, or a
    stated reason in step 5. Count the open rows from the last 24 hours in the feed. Expect zero from fixed causes.
 9. Mark solved. Always do this once verify passes. Do not ask. Mark every group you fixed in
@@ -81,6 +90,9 @@ or patch, reproduce it first with `curl -si` against the hub, using the same end
 | `"thinking.type.enabled" is not supported` (400, copilot native) | Haiku 5.5 wants adaptive thinking | fixed: native body rewrites enabled to adaptive |
 | `The use of the web search tool is not supported` (400) | server tools sent to Copilot native | fixed: `drop_server_tools` |
 | `404 page not found` on `copilot/gpt-*-terra` | model is Responses-only | check bridged route still serves it |
+| `no model endpoints available given user constraints` (400, copilot) with client `llm-hub/media-fallback` | the media fallback caption model (`LLM_HUB_MEDIA_FALLBACK_VISION_MODEL`) is refused by Copilot, and a failed caption was not cached, so every turn that resent the image called it again (4,988 calls in one case) | fixed: a failure is remembered for 60 seconds per image. If it persists, config: pick another vision model |
+| `updated to vX, but service handover failed: service disappeared before update handover` | the updater runs inside the hub, and the handover skipped the current pid, so it saw no hub | fixed: handover counts the current process |
+| `429` / `503` / `402 out of credits` on `smart-auto:*` rows with "retried on the next fallback" | the first candidate failed and the next served the request | upstream or config (402: top up that gateway account). Report only |
 | `429 too many requests` bursts | Copilot rate limit | upstream, report only |
 | `599 connect error ... githubcopilot.com` | network or Copilot outage | upstream, report only |
 | `408 Timed out reading request body` | very large request on Copilot | upstream or client, report only |
