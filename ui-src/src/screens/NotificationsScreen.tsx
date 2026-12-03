@@ -216,6 +216,24 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
       .finally(() => setBusy(false));
   };
 
+  const dismissAll = (targets: readonly HubNotification[]) => {
+    setBusy(true);
+    Promise.allSettled(
+      targets.map((item) =>
+        api<HubNotification>(`/api/notifications/${encodeURIComponent(item.id)}/dismiss`, { method: "POST" }),
+      ),
+    )
+      .then((results) => {
+        const failed = results.filter((result) => result.status === "rejected").length;
+        onToast(
+          failed === 0 ? `Dismissed ${targets.length}` : `Dismissed ${targets.length - failed}, ${failed} failed`,
+          failed > 0,
+        );
+        reload();
+      })
+      .finally(() => setBusy(false));
+  };
+
   const addMute = (matcher: NotificationMatcher, untilMs: number | null, scope: NotificationMuteScope) => {
     setBusy(true);
     api<NotificationMute>("/api/notifications/mutes", {
@@ -277,6 +295,7 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
       (severity === ALL || item.severity === severity) &&
       (status === ALL || item.status === status),
   );
+  const dismissable = shown.filter((item) => item.status === "pending" && item.actions.includes("dismiss"));
 
   return (
     <section className="tab active notifications" aria-busy={items === null}>
@@ -306,6 +325,14 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
           onClick={() => setShowMuted((current) => !current)}
         >
           {showMuted ? "Hide muted" : "Show muted"}
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          disabled={busy || dismissable.length === 0}
+          onClick={() => dismissAll(dismissable)}
+        >
+          Dismiss All
         </button>
         <span className="dim">
           {items === null ? "Loading…" : `${formatNumber(shown.length)} of ${formatNumber(all.length)} shown`}
