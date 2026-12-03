@@ -1,13 +1,21 @@
 // The backend sends UTC. The browser shows the local time zone, 24-hour, and the user's date order.
 // Israel uses en-GB because he-IL prints dots (03.12.2026); en-GB prints DD/MM/YYYY.
 const ISRAEL_REGION = /-IL\b/i;
+const ISRAEL_ZONES = new Set(["Asia/Jerusalem", "Asia/Tel_Aviv", "Israel"]);
 
-/** The Intl locale for a browser language tag. Israel gets en-GB, the only Intl locale that prints DD/MM/YYYY. */
-export function displayLocaleFor(language: string | undefined): string | undefined {
-  return language && ISRAEL_REGION.test(language) ? "en-GB" : undefined;
+/**
+ * The Intl locale for a browser. Israel gets en-GB, the only Intl locale that prints DD/MM/YYYY.
+ * An Israeli browser often has an en-US language, so the time zone also counts.
+ */
+export function displayLocaleFor(language: string | undefined, timeZone?: string): string | undefined {
+  const israeliLanguage = language !== undefined && ISRAEL_REGION.test(language);
+  return israeliLanguage || (timeZone !== undefined && ISRAEL_ZONES.has(timeZone)) ? "en-GB" : undefined;
 }
 
-const LOCALE = displayLocaleFor(typeof navigator === "undefined" ? undefined : navigator.language);
+const LOCALE = displayLocaleFor(
+  typeof navigator === "undefined" ? undefined : navigator.language,
+  Intl.DateTimeFormat().resolvedOptions().timeZone,
+);
 const TIME_FORMAT = new Intl.DateTimeFormat(LOCALE, {
   hour: "2-digit",
   minute: "2-digit",

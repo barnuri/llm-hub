@@ -14,6 +14,12 @@ test("Israeli browsers format dates as DD/MM/YYYY in 24-hour time", () => {
   );
 });
 
+test("an en-US browser in the Israel time zone also gets DD/MM/YYYY", () => {
+  assert.equal(displayLocaleFor("en-US", "Asia/Jerusalem"), "en-GB");
+  assert.equal(displayLocaleFor("en-US", "Asia/Tel_Aviv"), "en-GB");
+  assert.equal(displayLocaleFor("en-US", "America/New_York"), undefined);
+});
+
 test("other browsers keep their own locale", () => {
   assert.equal(displayLocaleFor("en-US"), undefined);
   assert.equal(displayLocaleFor(undefined), undefined);
