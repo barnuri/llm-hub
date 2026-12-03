@@ -814,7 +814,9 @@ impl KeepWarm {
 fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 impl State {
@@ -1380,10 +1382,7 @@ mod tests {
         assert_eq!(snapshot.pings, 1);
         assert_eq!(snapshot.streams.len(), 1);
         let stream = &snapshot.streams[0];
-        assert_eq!(
-            (stream.worker.as_str(), stream.stream.as_str()),
-            ("w", "s")
-        );
+        assert_eq!((stream.worker.as_str(), stream.stream.as_str()), ("w", "s"));
         assert_eq!(stream.model, model().qualified());
         assert_eq!((stream.pings, stream.ping_cost_usd), (1, 0.5));
         assert_eq!(stream.idle_secs, 300);
@@ -1413,7 +1412,14 @@ mod tests {
         let registry = Arc::new(KeepWarm::default());
         let t0 = Instant::now();
         registry.touch(key("w", "s"), &request_body(10), &model(), t0, 4096, None);
-        registry.touch(key("w", "other"), &request_body(10), &model(), t0, 4096, None);
+        registry.touch(
+            key("w", "other"),
+            &request_body(10),
+            &model(),
+            t0,
+            4096,
+            None,
+        );
 
         assert!(registry.kill("w", "s"));
         assert!(!registry.kill("w", "s"));
