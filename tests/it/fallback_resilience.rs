@@ -260,7 +260,7 @@ async fn out_of_credits_moves_on_and_cools_the_profile() {
 
 #[tokio::test]
 async fn the_deadline_skips_the_remaining_fallbacks_with_a_504() {
-    let failing = upstream(ResponseTemplate::new(503).set_delay(Duration::from_millis(250))).await;
+    let failing = upstream(ResponseTemplate::new(503).set_delay(Duration::from_millis(400))).await;
     let never = upstream(ok_completion()).await;
     let (_hub, base) = two_profile_hub(&failing, &never, &[]).await;
 
