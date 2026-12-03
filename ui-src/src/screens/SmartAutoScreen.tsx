@@ -736,7 +736,7 @@ function GlobList({ label, globs, disabled, onChange }: GlobListProps) {
  * The Smart Auto rules from `GET /api/smart-auto/rules`: global include and exclude globs, and one
  * row per profile. Edits stay in the draft until Save PUTs the whole document.
  */
-export function SmartAutoRulesPanel({
+function SmartAutoRulesPanel({
   profiles,
   prices,
 }: {

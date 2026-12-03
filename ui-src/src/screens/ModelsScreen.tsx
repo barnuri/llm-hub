@@ -12,7 +12,7 @@ import { Pill, type PillTone } from "../components/Pill";
 import { formatNumber } from "../lib/format";
 import { formatPrice, longContextLabel, longContextTitle, parsePriceSort, sortByPrice } from "../lib/pricing";
 import { setQueryParam, useRoute } from "../lib/router";
-import type { HubMeta, HubModel, HubModelPrice, ProfileRow } from "../lib/types";
+import type { HubMeta, HubModel, ProfileRow } from "../lib/types";
 import "../styles/screens/models.css";
 
 import { ModelExclusions } from "./ModelExclusions";
@@ -33,7 +33,6 @@ interface ModelsScreenProps {
   readonly models: readonly HubModel[];
   readonly profiles: readonly ProfileRow[];
   readonly meta: HubMeta | null;
-  readonly prices: ReadonlyMap<string, HubModelPrice>;
   readonly onCopy: (id: string) => void;
   readonly onSaved: () => void;
   readonly onToast: (message: string, isError?: boolean) => void;
@@ -61,7 +60,7 @@ function upstreamState(profile: ProfileRow): UpstreamState {
   return profile.healthy === false ? { tone: "danger", label: "down" } : { tone: "neutral", label: "unknown" };
 }
 
-export function ModelsScreen({ models, profiles, meta, prices, onCopy, onSaved, onToast }: ModelsScreenProps) {
+export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast }: ModelsScreenProps) {
   const route = useRoute();
   const view = modelsView(route.query.get("view"));
   const activeProfile = route.query.get("profile") ?? "";
@@ -168,7 +167,7 @@ export function ModelsScreen({ models, profiles, meta, prices, onCopy, onSaved, 
       </div>
 
       {view === "rules" ? (
-        <ModelExclusions profiles={profiles} models={models} prices={prices} />
+        <ModelExclusions profiles={profiles} models={models} />
       ) : (
         <div className="models-grid">
         <Panel className="models-list">

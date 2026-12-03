@@ -4,8 +4,7 @@ import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { Segmented } from "../components/Segmented";
 import { globMatches } from "../lib/glob";
-import type { HubModel, HubModelPrice, ProfileRow } from "../lib/types";
-import { SmartAutoRulesPanel } from "./SmartAutoScreen";
+import type { HubModel, ProfileRow } from "../lib/types";
 
 type ResultFilter = "all" | "excluded" | "available";
 
@@ -30,10 +29,9 @@ interface ResultRow {
 interface ModelExclusionsProps {
   readonly profiles: readonly ProfileRow[];
   readonly models: readonly HubModel[];
-  readonly prices: ReadonlyMap<string, HubModelPrice>;
 }
 
-export function ModelExclusions({ profiles, models, prices }: ModelExclusionsProps) {
+export function ModelExclusions({ profiles, models }: ModelExclusionsProps) {
   const [filter, setFilter] = useState<ResultFilter>("all");
   const { rules, results } = useMemo(() => {
     const names = new Map(profiles.map((profile) => [profile.name, profile]));
@@ -114,7 +112,6 @@ export function ModelExclusions({ profiles, models, prices }: ModelExclusionsPro
           </div>
         )}
       </Panel>
-      <SmartAutoRulesPanel profiles={profiles} prices={prices} />
     </div>
   );
 }
