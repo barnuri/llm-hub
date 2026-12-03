@@ -163,8 +163,16 @@ mod tests {
 
     #[test]
     fn unparsable_versions_are_never_allowed() {
-        for (current, candidate) in [("dev", "1.2.3"), ("1.2.3", "latest"), ("1.2", "1.2.3"), ("1.2.3", "1.2.3.4")] {
-            assert!(!UpdateLevel::Major.allows(current, candidate), "{current} {candidate}");
+        for (current, candidate) in [
+            ("dev", "1.2.3"),
+            ("1.2.3", "latest"),
+            ("1.2", "1.2.3"),
+            ("1.2.3", "1.2.3.4"),
+        ] {
+            assert!(
+                !UpdateLevel::Major.allows(current, candidate),
+                "{current} {candidate}"
+            );
         }
     }
 
@@ -184,7 +192,10 @@ mod tests {
 
     #[test]
     fn newest_is_none_without_an_allowed_tag() {
-        assert_eq!(UpdateLevel::Patch.newest("1.0.2", ["v2.0.0", "v1.1.0"]), None);
+        assert_eq!(
+            UpdateLevel::Patch.newest("1.0.2", ["v2.0.0", "v1.1.0"]),
+            None
+        );
         assert_eq!(UpdateLevel::Major.newest("1.0.2", Vec::<&str>::new()), None);
     }
 }

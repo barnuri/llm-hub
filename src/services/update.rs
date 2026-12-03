@@ -294,7 +294,10 @@ impl<C: RepoCommands> Updater<C> {
             if self.release_stream == ReleaseStream::Mistralrs {
                 println!("no mistral.rs release found yet; waiting");
             } else {
-                println!("no release inside the {} update level; waiting", self.level.as_str());
+                println!(
+                    "no release inside the {} update level; waiting",
+                    self.level.as_str()
+                );
             }
             return Ok(UpdateOutcome::AlreadyUpToDate);
         };
@@ -1349,7 +1352,9 @@ mod tests {
     }
 
     fn running_parts() -> (u64, u64, u64) {
-        let mut parts = release_version().split('.').map(|part| part.parse::<u64>().unwrap());
+        let mut parts = release_version()
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap());
         (
             parts.next().unwrap(),
             parts.next().unwrap(),
@@ -1456,7 +1461,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let updater = level_updater(dir.path(), &server, UpdateLevel::Minor);
 
-        assert_eq!(updater.self_update().await, Ok(UpdateOutcome::AlreadyUpToDate));
+        assert_eq!(
+            updater.self_update().await,
+            Ok(UpdateOutcome::AlreadyUpToDate)
+        );
     }
 
     #[test]
