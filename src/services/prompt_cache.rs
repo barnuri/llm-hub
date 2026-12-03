@@ -22,6 +22,8 @@ pub enum CacheHint {
     Anthropic,
     /// Chat completions to a Copilot Claude model: `copilot_cache_control` on messages.
     CopilotChat,
+    /// Chat completions to Bedrock Claude: `cache_control` on content blocks.
+    BedrockChat,
     /// `OpenAI`-style body: a `prompt_cache_key` that routes the request to the same cache.
     PromptKey(String),
 }
@@ -32,6 +34,7 @@ impl CacheHint {
         match self {
             CacheHint::Anthropic => mark_anthropic(body),
             CacheHint::CopilotChat => mark_copilot_chat(body),
+            CacheHint::BedrockChat => mark_bedrock_chat(body),
             CacheHint::PromptKey(key) => set_prompt_key(body, key),
         }
     }
@@ -180,19 +183,36 @@ fn mark_copilot_chat(body: &mut Value) {
     if carried || messages.iter().any(|m| m.get(COPILOT_MARK).is_some()) {
         return;
     }
+    mark_chat_breakpoints(messages, |message| mark_block(message, COPILOT_MARK));
+}
+
+fn mark_bedrock_chat(body: &mut Value) {
+    if count_marks(body, ANTHROPIC_MARK) > 0 {
+        return;
+    }
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        mark_chat_breakpoints(messages, |message| {
+            message
+                .get_mut("content")
+                .is_some_and(|content| mark_content(content, ANTHROPIC_MARK))
+        });
+    }
+}
+
+fn mark_chat_breakpoints(messages: &mut [Value], mut mark_message: impl FnMut(&mut Value) -> bool) {
     let mut budget = MAX_BREAKPOINTS;
     if let Some(system) = messages.iter_mut().find(|m| {
         matches!(
             m.get("role").and_then(Value::as_str),
             Some("system" | "developer")
         )
-    }) && mark_block(system, COPILOT_MARK)
+    }) && mark_message(system)
     {
         budget -= 1;
     }
     let tail = messages.len().saturating_sub(TAIL_MESSAGES.min(budget));
     for message in &mut messages[tail..] {
-        mark_block(message, COPILOT_MARK);
+        mark_message(message);
     }
 }
 
@@ -349,6 +369,75 @@ mod tests {
         let mut odd = json!({"messages": ["x", {"role": "user", "content": "q"}]});
         CacheHint::CopilotChat.apply(&mut odd);
         assert_eq!(marks(&odd), 1);
+    }
+
+    #[test]
+    fn bedrock_chat_marks_system_and_tail_content() {
+        let system = "  Preserve\nπ and \"quotes\"  ";
+        let mut body = json!({"messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": "earlier"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": [
+                {"type": "text", "text": "first part"},
+                {"type": "text", "text": "last part"}
+            ]}
+        ]});
+
+        CacheHint::BedrockChat.apply(&mut body);
+
+        assert_eq!(count_marks(&body, ANTHROPIC_MARK), 3);
+        assert_eq!(count_marks(&body, COPILOT_MARK), 0);
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "system", "content": [
+                    {"type": "text", "text": system, "cache_control": ephemeral()}
+                ]},
+                {"role": "user", "content": "earlier"},
+                {"role": "assistant", "content": [
+                    {"type": "text", "text": "answer", "cache_control": ephemeral()}
+                ]},
+                {"role": "user", "content": [
+                    {"type": "text", "text": "first part"},
+                    {"type": "text", "text": "last part", "cache_control": ephemeral()}
+                ]}
+            ])
+        );
+    }
+
+    #[test]
+    fn bedrock_chat_keeps_caller_breakpoints_without_adding_any() {
+        let marked = json!({"type": "text", "text": "prefix", "cache_control": {
+            "type": "ephemeral", "ttl": "1h"
+        }});
+        for count in [1, MAX_BREAKPOINTS] {
+            let mut body = json!({"messages": [
+                {"role": "system", "content": vec![marked.clone(); count]},
+                {"role": "user", "content": "keep as a string"}
+            ]});
+            let before = body.clone();
+
+            CacheHint::BedrockChat.apply(&mut body);
+
+            assert_eq!(body, before);
+        }
+    }
+
+    #[test]
+    fn bedrock_chat_skips_empty_and_missing_content() {
+        for mut body in [
+            json!({"messages": [
+                {"role": "developer", "content": ""},
+                {"role": "assistant", "tool_calls": []},
+                {"role": "user", "content": [1]}
+            ]}),
+            json!({"model": "m"}),
+        ] {
+            let before = body.clone();
+            CacheHint::BedrockChat.apply(&mut body);
+            assert_eq!(body, before);
+        }
     }
 
     #[test]

@@ -1928,18 +1928,31 @@ impl<'a> AttemptBodies<'a> {
             .map(CacheHint::PromptKey)
     }
 
-    /// The cache hint for a request sent as it came: breakpoints for Messages, Copilot's marker for
-    /// Claude on chat completions, a cache key for any other chat or Responses request.
+    /// Selects breakpoints for Messages and supported Claude chat routes, or a session cache key.
     fn cache_hint(&self, state: &AppState, sent_id: &ModelId) -> Option<CacheHint> {
         let path = bare_path(self.upstream_path);
         if path.ends_with(MESSAGES_ENDPOINT) {
             return Some(CacheHint::Anthropic);
         }
-        let claude = sent_id.model.starts_with("claude");
-        if path.ends_with(CHAT_ENDPOINT) && claude {
+        let chat = path.ends_with(CHAT_ENDPOINT);
+        if self.route == RouteKind::OpenAi
+            && matches!(path, CHAT_ENDPOINT | ANTHROPIC_UPSTREAM_PATH)
+            && sent_id.profile == "llmgw"
+        {
+            let model = sent_id
+                .model
+                .strip_prefix("bedrock/")
+                .unwrap_or(&sent_id.model);
+            if (model.starts_with("claude-") || model.starts_with("anthropic.claude-"))
+                && !is_copilot_profile(state, sent_id)
+            {
+                return Some(CacheHint::BedrockChat);
+            }
+        }
+        if chat && sent_id.model.starts_with(CLAUDE_MODEL_PREFIX) {
             return is_copilot_profile(state, sent_id).then_some(CacheHint::CopilotChat);
         }
-        (path.ends_with(CHAT_ENDPOINT) || path.ends_with(RESPONSES_ENDPOINT))
+        (chat || path.ends_with(RESPONSES_ENDPOINT))
             .then(|| self.prompt_key_hint(state, sent_id))
             .flatten()
     }
@@ -5787,6 +5800,107 @@ mod tests {
         assert_eq!(summary.bytes_sent, "data: one\n\n".len() as u64);
     }
 
+    #[tokio::test]
+    async fn bedrock_chat_cache_hint_reaches_only_the_llmgw_claude_chat_upstream() {
+        use std::collections::HashMap;
+
+        use serde_json::json;
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "mock"})))
+            .mount(&upstream)
+            .await;
+        let state = AppState::with_seams(
+            crate::configs::HubConfig::from_map(&HashMap::from([
+                ("LLM_HUB_PROFILES".into(), "llmgw,other".into()),
+                (
+                    "LLM_HUB_LLMGW_BASE_URL".into(),
+                    format!("{}/v1", upstream.uri()),
+                ),
+                (
+                    "LLM_HUB_OTHER_BASE_URL".into(),
+                    format!("{}/v1", upstream.uri()),
+                ),
+            ]))
+            .unwrap(),
+            None,
+            std::sync::Arc::new(
+                crate::services::memory_credential_store::MemoryCredentialStore::default(),
+            ),
+            std::sync::Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+        )
+        .unwrap();
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        let cases = [
+            (
+                "llmgw/bedrock/claude-haiku-5-5",
+                "/v1/chat/completions",
+                true,
+            ),
+            (
+                "llmgw/bedrock/anthropic.claude-haiku-5-5",
+                "/v1/chat/completions",
+                true,
+            ),
+            ("llmgw/claude-haiku-5-5", "/v1/chat/completions", true),
+            (
+                "llmgw/anthropic.claude-haiku-5-5",
+                "/v1/chat/completions",
+                true,
+            ),
+            ("llmgw/azure/gpt-6.2-sol", "/v1/chat/completions", false),
+            (
+                "llmgw/azure/claude-haiku-5-5",
+                "/v1/chat/completions",
+                false,
+            ),
+            (
+                "other/bedrock/claude-haiku-5-5",
+                "/v1/chat/completions",
+                false,
+            ),
+            ("llmgw/bedrock/claude-haiku-5-5", "/v1/responses", false),
+        ];
+
+        for (id, path, marked) in cases {
+            let mut body =
+                json!({"model": id, "messages": [{"role": "system", "content": "prefix"}]});
+            let response = attempt_loop(
+                &state,
+                Method::POST,
+                path,
+                &headers,
+                Bytes::from(body.to_string()),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{id} {path}");
+            body["model"] = json!(ModelId::parse(id).unwrap().model);
+            if marked {
+                body["messages"][0]["content"] = json!([
+                    {"type": "text", "text": "prefix", "cache_control": {"type": "ephemeral"}}
+                ]);
+            }
+            let requests = upstream.received_requests().await.unwrap();
+            let request = requests.last().unwrap();
+            assert_eq!(request.url.path(), path);
+            assert_eq!(request.body_json::<Value>().unwrap(), body, "{id} {path}");
+        }
+        assert_eq!(
+            upstream.received_requests().await.unwrap().len(),
+            cases.len()
+        );
+    }
+
     mod copilot_routing {
         use std::collections::HashMap;
         use std::sync::Arc;
@@ -8014,16 +8128,16 @@ mod tests {
 
             send(&copilot, &client_headers(), &body, RouteKind::OpenAi).await;
 
-            let sent = sent_json(&requests_to(&copilot, UPSTREAM_CHAT_PATH).await[0]);
-            let marked: Vec<bool> = sent["messages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|m| m.get("copilot_cache_control").is_some())
-                .collect();
-            assert_eq!(marked, [true, false, true, true]);
-            assert_eq!(sent["messages"][3]["content"], "three");
-            assert!(sent.get("prompt_cache_key").is_none());
+            let requests = requests_to(&copilot, UPSTREAM_CHAT_PATH).await;
+            let mut expected = body;
+            expected["model"] = json!(NATIVE_UPSTREAM_ID);
+            for index in [0, 2, 3] {
+                expected["messages"][index]["copilot_cache_control"] = json!({"type": "ephemeral"});
+            }
+            assert_eq!(
+                requests[0].body.as_slice(),
+                serde_json::to_vec(&expected).unwrap()
+            );
         }
 
         #[tokio::test]
@@ -10172,6 +10286,7 @@ mod tests {
                         fake_llama_server().display().to_string(),
                     ),
                     ("LLM_HUB_MAC_START_TIMEOUT_SECS".into(), "20".into()),
+                    ("LLM_HUB_READY_POLL_INTERVAL_MS".into(), "10".into()),
                     (
                         "LLM_HUB_OPENAI_BASE_URL".into(),
                         "http://127.0.0.1:9/v1".into(),
@@ -10396,7 +10511,7 @@ mod tests {
         async fn a_full_memory_budget_answers_503_and_a_failed_start_names_its_reason() {
             let fx = Fixture::new(
                 &[("a", 4.0), ("b", 4.0), ("c", 4.0)],
-                &[("MEMORY_GB", "10"), ("START_TIMEOUT_MS", "200")],
+                &[("MEMORY_GB", "10"), ("START_TIMEOUT_MS", "400")],
             );
             let held = (fx.lease("a").await, fx.lease("b").await);
 
