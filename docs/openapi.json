@@ -86,6 +86,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_excluded",
+            "in": "query",
+            "description": "`true` keeps the models a profile excludes, tagged `llm_hub_excluded`. Only `/v1/models` reads it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2580,6 +2589,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_excluded",
+            "in": "query",
+            "description": "`true` keeps the models a profile excludes, tagged `llm_hub_excluded`. Only `/v1/models` reads it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -2631,6 +2649,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "include_excluded",
+            "in": "query",
+            "description": "`true` keeps the models a profile excludes, tagged `llm_hub_excluded`. Only `/v1/models` reads it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4136,6 +4163,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_excluded",
+            "in": "query",
+            "description": "`true` keeps the models a profile excludes, tagged `llm_hub_excluded`. Only `/v1/models` reads it.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -5564,6 +5600,16 @@
               "boolean",
               "null"
             ]
+          },
+          "exclude_models": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Globs over bare model ids to exclude from everywhere. Omitted on update => keep the current list."
           },
           "headers": {
             "type": [
