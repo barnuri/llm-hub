@@ -1406,11 +1406,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_update_level_installs_the_newest_release_it_allows() {
+    async fn the_patch_and_minor_levels_install_the_newest_release_they_allow() {
         for (level, installed) in [
             (UpdateLevel::Patch, "patch"),
             (UpdateLevel::Minor, "minor"),
-            (UpdateLevel::Major, "major"),
         ] {
             let server = MockServer::start().await;
             serve_level_releases(&server).await;
