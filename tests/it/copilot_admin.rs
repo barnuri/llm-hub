@@ -9,9 +9,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::hub::{HubProcess, free_port, start_hub_in};
+use crate::hub::{InProcessHub, free_port, start_hub_with_dir};
 
-async fn start_copilot_hub(dir: &Path) -> (HubProcess, String) {
+async fn start_copilot_hub(dir: &Path) -> (InProcessHub, String) {
     let unreachable_api = format!("http://127.0.0.1:{}", free_port());
     let vars = HashMap::from([
         ("LLM_HUB_PROFILES".to_owned(), "copilot".to_owned()),
@@ -33,7 +33,7 @@ async fn start_copilot_hub(dir: &Path) -> (HubProcess, String) {
         ),
         ("LLM_HUB_COPILOT_GITHUB_API_URL".to_owned(), unreachable_api),
     ]);
-    start_hub_in(dir, vars, &["GH_TOKEN", "GH_ENTERPRISE_TOKEN"]).await
+    start_hub_with_dir(dir, vars).await
 }
 
 #[tokio::test]
