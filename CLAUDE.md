@@ -33,6 +33,8 @@ Every change to `src/` comes with unit tests in the same change. The `coverage` 
 
 Run `scripts/check.sh` before you report a change as done, and fix every failure. It runs what CI runs: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and the tests with the 80% per-file coverage gate. `scripts/check.sh fast` runs only format and lint. There are no git hooks: the GitHub checks on the PR are the gate.
 
+Unit tests aim to run in about 0.1 s or less each, always. The hard gate is 1 s per test. A new or changed test that takes longer than 0.1 s needs a reason: shorten its timers, use `#[tokio::test(start_paused = true)]` for pure-timer waits, avoid real processes and sleeps, and share setup. `scripts/test-speed.ts` prints the slowest 10 tests and the count over 100 ms at the end of the coverage gate. Use that list to pick the next test to speed up.
+
 Never raise, loosen or suggest raising a CI gate (`TEST_TOTAL_MAX_S`, the 1000 ms slowest-test limit, `COVERAGE_MIN`, in `scripts/test-speed.ts` or the workflows). Each gate exists for a reason. When one fails, fix the tests or code that cause it. A re-run of a flaky gate is a diagnosis step, not a fix. Do not offer "raise the gate" as an option.
 
 Clippy enforces these rules, so do not spend review on them. The `[lints]` table in `Cargo.toml` and `clippy.toml` hold the full list:

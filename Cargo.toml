@@ -109,5 +109,6 @@ strip = true
 panic = "unwind"
 
 [dev-dependencies]
+tokio = { version = "1.53.1", features = ["test-util"] }
 tempfile = "3.27.0"
 wiremock = "0.6.5"

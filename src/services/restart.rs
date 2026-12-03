@@ -257,7 +257,8 @@ mod tests {
         assert!(started.elapsed() >= RESPONSE_FLUSH_DELAY);
     }
 
-    #[tokio::test]
+    // Paused time: the 300 ms flush delay and the wait below run on the virtual clock.
+    #[tokio::test(start_paused = true)]
     async fn a_failed_handover_keeps_serving_and_clears_the_request() {
         let requested: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
         let notify = Arc::new(Notify::new());
