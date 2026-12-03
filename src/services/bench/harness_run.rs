@@ -323,6 +323,7 @@ async fn execute(spec: HarnessSpec, cwd: &Path, home: &Path, timeout: Duration) 
             timeout: false,
         },
         Err(_) => {
+            #[cfg(unix)]
             let pid = child.id();
             let _ = child.kill().await;
             #[cfg(unix)]
