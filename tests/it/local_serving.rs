@@ -13,19 +13,26 @@ use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::hub::{self, HubProcess};
+use crate::hub::{self, HubProcess, InProcessHub};
+
+/// The hub under test. Most tests use the in-process hub, which starts in milliseconds. The tests of
+/// signals use the real binary.
+enum RunningHub {
+    InProcess(#[allow(dead_code, reason = "Dropping it stops the hub")] InProcessHub),
+    Process(HubProcess),
+}
 
 /// Owns one test's hub, temp dir, fake server and spawn log. Dropping it stops every child.
 struct Fixture {
     dir: tempfile::TempDir,
-    hub: Option<HubProcess>,
+    hub: Option<RunningHub>,
     base: String,
     client: reqwest::Client,
 }
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if let Some(mut hub) = self.hub.take() {
+        if let Some(RunningHub::Process(mut hub)) = self.hub.take() {
             hub.stop_gracefully(Duration::from_secs(10));
         }
         for pid in self.spawned_pids() {
@@ -42,6 +49,15 @@ impl Fixture {
             vars.insert((*key).to_owned(), (*value).to_owned());
         }
         fixture.launch(&vars).await;
+        fixture
+    }
+
+    /// Like [`Fixture::start`], with the real binary, for the test of signals.
+    async fn start_process(rows: &[(&str, f64)]) -> Fixture {
+        let (mut fixture, vars) = Fixture::prepare(rows);
+        let (hub, base) = hub::start_hub_in(fixture.dir.path(), vars, &[]).await;
+        fixture.hub = Some(RunningHub::Process(hub));
+        fixture.base = base;
         fixture
     }
 
@@ -105,14 +121,14 @@ impl Fixture {
     }
 
     async fn launch(&mut self, vars: &HashMap<String, String>) {
-        let (hub, base) = hub::start_hub_in(self.dir.path(), vars.clone(), &[]).await;
-        self.hub = Some(hub);
+        let (hub, base) = hub::start_hub_with_dir(self.dir.path(), vars.clone()).await;
+        self.hub = Some(RunningHub::InProcess(hub));
         self.base = base;
     }
 
     /// Stops the hub with SIGTERM, so its graceful shutdown stops the children.
     fn stop_hub(&mut self) {
-        if let Some(mut hub) = self.hub.take() {
+        if let Some(RunningHub::Process(mut hub)) = self.hub.take() {
             terminate_hub(&mut hub);
         }
     }
@@ -360,7 +376,7 @@ async fn no_room_when_every_candidate_serves_a_request_answers_503() {
         &[("slow-a", 4.0), ("slow-b", 4.0), ("c", 4.0)],
         &[
             ("LLM_HUB_LOCAL_MEMORY_GB", "10"),
-            ("LLM_HUB_LOCAL_START_TIMEOUT_MS", "500"),
+            ("LLM_HUB_LOCAL_START_TIMEOUT_MS", "200"),
         ],
     )
     .await;
@@ -419,7 +435,7 @@ async fn a_short_idle_timeout_stops_the_model_after_its_last_request() {
 
 #[tokio::test]
 async fn sigterm_to_the_hub_stops_every_child() {
-    let mut fx = Fixture::start(&[("a", 1.0), ("b", 1.0)], &[]).await;
+    let mut fx = Fixture::start_process(&[("a", 1.0), ("b", 1.0)]).await;
     assert!(fx.chat("a").await.is_success());
     assert!(fx.chat("b").await.is_success());
     let pids = fx.spawned_pids();

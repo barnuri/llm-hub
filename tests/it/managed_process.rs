@@ -50,19 +50,9 @@ class Server(http.server.ThreadingHTTPServer):
 Server(("127.0.0.1", port), Handler).serve_forever()
 "#;
 
-/// Stops the hub gracefully (it closes the hub's stdin) so its shutdown path stops the managed
-/// processes, then kills it if it is still running.
-struct HubProcess(hub::HubProcess);
-
-impl Drop for HubProcess {
-    fn drop(&mut self) {
-        self.0.stop_gracefully(Duration::from_secs(10));
-    }
-}
-
-async fn start_hub(dir: &Path, vars: HashMap<String, String>) -> (HubProcess, String) {
-    let (hub, base) = hub::start_hub_in(dir, vars, &[]).await;
-    (HubProcess(hub), base)
+/// Starts an in-process hub in `dir`. Dropping it asks the hub to shut down, which stops its managed processes.
+async fn start_hub(dir: &Path, vars: HashMap<String, String>) -> (hub::InProcessHub, String) {
+    hub::start_hub_with_dir(dir, vars).await
 }
 
 fn managed_profile(
@@ -272,7 +262,7 @@ async fn start_timeout_fails_the_attempt_and_names_profile_and_log() {
         managed_profile(
             server_port,
             &format!(r#"{PYTHON} -c "import time; time.sleep(30)""#),
-            &[("START_TIMEOUT_MS", "300")],
+            &[("START_TIMEOUT_MS", "100")],
         ),
     )
     .await;
@@ -284,7 +274,7 @@ async fn start_timeout_fails_the_attempt_and_names_profile_and_log() {
     let message = body["error"]["message"].as_str().unwrap();
     assert!(message.contains("profile whisper"), "{message}");
     assert!(message.contains("whisper.log"), "{message}");
-    assert!(message.contains("within 300ms"), "{message}");
+    assert!(message.contains("within 100ms"), "{message}");
     drop(hub);
 }
 

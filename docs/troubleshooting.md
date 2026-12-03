@@ -51,7 +51,7 @@ Copilot serves it only through the Responses API. Use `/v1/responses` (`llm-hub 
 
 ## The UI shows no usage, errors or insights
 
-Set `LLM_HUB_PERSISTENT=true`.
+Persistence is on by default. Remove `LLM_HUB_PERSISTENT=false` from `.env`.
 
 ## An unknown command prints the help
 

@@ -669,13 +669,14 @@ fn running_local_models(state: &AppState, profile: &str) -> Vec<String> {
 #[derive(Debug, Deserialize, Default, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RestartQuery {
-    /// Restart even while inference requests are in flight. Those requests are cut.
+    /// Restart through the service manager even while inference requests are in flight. Those requests are cut.
     #[serde(default)]
     pub force: bool,
 }
 
 /// Starts a successor hub and stops this one once the successor serves. Refuses with 409 while
-/// inference requests are in flight, so open chats are not cut.
+/// inference requests are in flight, so open chats are not cut. With `force=true` it runs the
+/// service manager restart (`llm-hub service restart`) and cuts requests in flight.
 #[utoipa::path(post, path = "/api/restart", tag = "system", summary = "Restart the hub", params(RestartQuery), responses((status = 200, description = "Restart requested", body = Object), (status = 409, description = "Inference requests are in flight; retry when idle or pass force=true.", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn restart_server(
     State(state): State<AppState>,
@@ -686,7 +687,11 @@ pub async fn restart_server(
         let body = json!({ "ok": false, "restarting": false, "active_inference": active });
         return (StatusCode::CONFLICT, Json(body)).into_response();
     }
-    crate::services::restart::request_restart(state.restart_notify());
+    if query.force {
+        crate::services::restart::request_force_restart(state.restart_notify());
+    } else {
+        crate::services::restart::request_restart(state.restart_notify());
+    }
     Json(json!({ "ok": true, "restarting": true, "active_inference": active })).into_response()
 }
 

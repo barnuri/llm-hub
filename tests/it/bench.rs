@@ -33,7 +33,9 @@ fn command(base: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_llm-hub"));
     command
         .env("LLM_HUB_URL", base)
-        .env("LLM_HUB_API_KEY", "test-key");
+        .env("LLM_HUB_API_KEY", "test-key")
+        // No harness is on the path, so the run skips it instead of starting a real agent.
+        .env("PATH", "");
     command
 }
 
