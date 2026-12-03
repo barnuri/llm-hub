@@ -388,6 +388,7 @@ export function UsageScreen({ period }: UsageScreenProps) {
   const [copilot, setCopilot] = useState<CopilotUsageReport | null>(null);
   const [gateways, setGateways] = useState<readonly GatewayQuota[]>([]);
   const [quotaHistory, setQuotaHistory] = useState<QuotaHistory | null>(null);
+  const [openErrors, setOpenErrors] = useState<{ today: number; week: number } | null>(null);
   const [weekErrors, setWeekErrors] = useState<readonly UsageRow[] | null>(null);
   const [cacheToday, setCacheToday] = useState<CacheStats | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
@@ -406,13 +407,14 @@ export function UsageScreen({ period }: UsageScreenProps) {
     let cancelled = false;
 
     const load = async () => {
-      const [todayResult, weekResult, usageResult, copilotResult, errorsResult, quotaResult, gatewayResult, cacheTodayResult] =
+      const [todayResult, weekResult, usageResult, copilotResult, errorsResult, errorsTodayResult, quotaResult, gatewayResult, cacheTodayResult] =
         await Promise.allSettled([
           api<StatsSnapshot>("/api/stats?range=1d"),
           api<StatsSnapshot>("/api/stats?range=7d"),
           api<UsageReport>("/api/usage"),
           api<CopilotUsageReport>("/api/copilot/usage"),
           api<ErrorsReport>("/api/errors?range=7d"),
+          api<ErrorsReport>("/api/errors?range=1d"),
           api<QuotaHistory>("/api/copilot/usage/history?range=7d"),
           loadGatewayQuotas(),
           api<CacheStats>("/api/cache?range=1d"),
@@ -436,6 +438,9 @@ export function UsageScreen({ period }: UsageScreenProps) {
       }
       if (errorsResult.status === "fulfilled") {
         setWeekErrors(errorsResult.value.recent);
+        if (errorsTodayResult.status === "fulfilled") {
+          setOpenErrors({ today: errorsTodayResult.value.open_errors, week: errorsResult.value.open_errors });
+        }
       }
       if (quotaResult.status === "fulfilled") {
         setQuotaHistory(quotaResult.value);
@@ -563,10 +568,10 @@ export function UsageScreen({ period }: UsageScreenProps) {
           />
           <KpiCard
             label="Errors"
-            value={formatNumber(snapshot.overview.errors)}
+            value={formatNumber(openErrors ? (isWeek ? openErrors.week : openErrors.today) : snapshot.overview.errors)}
             sub={
               snapshot.overview.requests > 0
-                ? `${formatPct((snapshot.overview.errors / snapshot.overview.requests) * 100)} of requests`
+                ? `${formatPct((snapshot.overview.errors / snapshot.overview.requests) * 100)} of requests failed (incl. solved)`
                 : "No requests yet"
             }
             series={errorSeries}

@@ -136,7 +136,7 @@ export function App() {
       try {
         const report = await api<ErrorsReport>("/api/errors?range=1d");
         if (!cancelled) {
-          setErrorsToday(report.total_errors);
+          setErrorsToday(report.open_errors);
         }
       } catch (err) {
         if (cancelled) {
@@ -249,7 +249,7 @@ export function App() {
                 >
                   {navTab.label}
                   {target.id === "errors" && errorsToday !== null && errorsToday > 0 ? (
-                    <Pill tone="danger" title="Errors today">
+                    <Pill tone="danger" title="Open errors today">
                       {formatNumber(errorsToday)}
                       <span className="sr-only"> today</span>
                     </Pill>
