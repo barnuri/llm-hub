@@ -881,9 +881,9 @@ mod tests {
             )
             .unwrap();
             let pgid = pgid_of(&child);
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
 
-            terminate_within(child, Duration::from_millis(200)).await;
+            terminate_within(child, Duration::from_millis(100)).await;
 
             assert!(wait_until_group_gone(pgid).await);
         }
