@@ -1519,7 +1519,10 @@ mod tests {
 
         kickstart_launchd_agent(&target, |p, a| runner.run(p, a)).unwrap();
 
-        assert_eq!(runner.calls, vec![launchctl(&format!("kickstart -k {target}"))]);
+        assert_eq!(
+            runner.calls,
+            vec![launchctl(&format!("kickstart -k {target}"))]
+        );
     }
 
     #[test]
@@ -1537,7 +1540,10 @@ mod tests {
 
         restart_systemd_unit(|p, a| runner.run(p, a)).unwrap();
 
-        assert_eq!(runner.calls, vec![systemctl(&format!("restart {SERVICE_NAME}"))]);
+        assert_eq!(
+            runner.calls,
+            vec![systemctl(&format!("restart {SERVICE_NAME}"))]
+        );
     }
 
     #[test]
