@@ -178,6 +178,7 @@ mod tests {
             start_timeout: Duration::from_secs(1),
             stream_idle_timeout: Duration::from_secs(1),
             llama_bin: PathBuf::from("/Users/me/.local/bin/llama"),
+            mistralrs_bin: PathBuf::from("mistralrs"),
             models_dir: PathBuf::from("/Users/me/models"),
             hf_cache: PathBuf::from("/Users/me/hf"),
             gate_file: PathBuf::from("/Users/me/gates.jsonl"),

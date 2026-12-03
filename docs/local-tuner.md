@@ -35,7 +35,7 @@ curl -H 'Content-Type: application/json' \
   <hub-url>/v1/chat/completions
 ```
 
-For a mistral.rs row, use `--reasoning off` when the worker returns no stream data. The native worker supports context size, temperature, top-p, top-k, min-p, reasoning, multimodal projector and tokenizer model flags in `extra_flags`.
+For a mistral.rs row, `extra_flags` maps `--ctx-size`/`-c` to `--max-model-len`, and `--mmproj` and `--tok-model-id` to the same server flags. `mistralrs serve` has no flag for `--temp`, `--top-p`, `--top-k`, `--min-p` or `--reasoning`. The hub accepts and drops them, so requests and the chat template set sampling and thinking. Any other flag is refused.
 
 ### Apply native registry changes
 

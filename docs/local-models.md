@@ -15,7 +15,7 @@ Use a pipe-delimited registry row with this shape:
 id|repo|file|size_gb|ctx|quant|extra_flags|bin_override|engine
 ```
 
-The engine is `llama` or `mistralrs`. Empty or `llama` in column 9 uses llama.cpp through `llama-server`. `mistralrs` starts the hub's `local-worker` in the current binary. That row needs the `mistralrs` cargo feature.
+The engine is `llama` or `mistralrs`. Empty or `llama` in column 9 uses llama.cpp through `llama-server`. `mistralrs` starts an external mistral.rs server binary (`mistralrs serve`, v0.9.5 CLI), the same way llama rows start `llama-server`. llm-hub does not embed mistral.rs. Install the `mistralrs` binary yourself. The hub runs `mistralrs` from PATH, or the path in `LLM_HUB_<NAME>_MISTRALRS_BIN`, or the row's column 8 `bin_override`. It runs `serve --host 127.0.0.1 --port <port> --no-ui -m <model dir> -f <file> --max-model-len <ctx>`, adds `--mmproj` and `--tok-model-id` from `extra_flags`, and waits for `GET /health` like a llama row. The gate check runs before the launch.
 
 The pool checks `<LLM_HUB_<NAME>_MODELS_DIR>/<id>.gguf` first. It then searches the first snapshot of the row's repository in `LLM_HUB_<NAME>_HF_CACHE` for the row's `file` value.
 
