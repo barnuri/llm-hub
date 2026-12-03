@@ -114,7 +114,7 @@ async fn handover_to(
     let client = health_client()?;
     // A hub that answers /healthz wrote the PID file, so the PID names that hub.
     let serving = endpoint_healthy(&client, &target.health_url).await;
-    let Some(old) = instance::live_server(&target.bind).filter(|_| serving) else {
+    let Some(old) = instance::running_server(&target.bind).filter(|_| serving) else {
         install()?;
         return Ok(Outcome::Installed);
     };

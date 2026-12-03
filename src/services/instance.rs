@@ -209,8 +209,13 @@ pub fn pid_alive(_pid: u32) -> bool {
 
 /// The PID of a live hub other than this process, serving `bind`.
 pub fn live_server(bind: &str) -> Option<u32> {
-    let pid = read_pid(bind)?;
-    (pid != std::process::id() && pid_alive(pid)).then_some(pid)
+    running_server(bind).filter(|pid| *pid != std::process::id())
+}
+
+/// The PID of the live hub serving `bind`, including this process. An update that runs inside
+/// the hub hands over from its own process.
+pub fn running_server(bind: &str) -> Option<u32> {
+    read_pid(bind).filter(|pid| pid_alive(*pid))
 }
 
 /// Waits while a live hub serves `bind`. Under a supervisor, the caller exits after this returns,
@@ -340,6 +345,14 @@ mod tests {
         write_pid(bind).expect("write the pid file");
         assert_eq!(read_pid(bind), Some(std::process::id()));
         assert_eq!(live_server(bind), None);
+        let _ = std::fs::remove_file(pid_file(bind));
+    }
+
+    #[test]
+    fn own_pid_is_a_running_server() {
+        let bind = "127.0.0.1:3";
+        write_pid(bind).expect("write the pid file");
+        assert_eq!(running_server(bind), Some(std::process::id()));
         let _ = std::fs::remove_file(pid_file(bind));
     }
 
