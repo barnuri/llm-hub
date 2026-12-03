@@ -6,13 +6,14 @@ use crate::utils::atomic_write::write_atomically_private;
 const PREFIX: &str = "LLM_HUB_";
 /// Profile keys only an operator may set (they run a program or pick the
 /// upstream credential); upsert keeps them as written and never writes them itself.
-const OPERATOR_ONLY_KEYS: [&str; 26] = [
+const OPERATOR_ONLY_KEYS: [&str; 27] = [
     "COMMAND",
     "KIND",
     "REGISTRY",
     "MEMORY_GB",
     "MODEL_TTL_SECS",
     "LLAMA_BIN",
+    "MISTRALRS_BIN",
     "MODELS_DIR",
     "HF_CACHE",
     "ALLOW_UNGATED",

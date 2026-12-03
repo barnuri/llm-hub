@@ -216,6 +216,7 @@ mod tests {
             start_timeout: Duration::from_secs(1),
             stream_idle_timeout: Duration::from_secs(1),
             llama_bin: PathBuf::from("llama"),
+            mistralrs_bin: PathBuf::from("mistralrs"),
             models_dir: dir.to_path_buf(),
             hf_cache: dir.to_path_buf(),
             gate_file: dir.join("gates.jsonl"),

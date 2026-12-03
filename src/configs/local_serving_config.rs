@@ -7,7 +7,8 @@ use super::managed_command::ManagedCommand;
 use crate::consts::{
     DEFAULT_LOCAL_GATE_FILE, DEFAULT_LOCAL_HF_CACHE, DEFAULT_LOCAL_IDLE_SECS,
     DEFAULT_LOCAL_LLAMA_BIN, DEFAULT_LOCAL_MODELS_DIR, DEFAULT_LOCAL_START_TIMEOUT_SECS,
-    DEFAULT_LOCAL_STREAM_IDLE_SECS, LOCAL_LLAMA_BIN_ON_PATH, LOCAL_PROFILE_KIND,
+    DEFAULT_LOCAL_STREAM_IDLE_SECS, LOCAL_LLAMA_BIN_ON_PATH, LOCAL_MISTRALRS_BIN_ON_PATH,
+    LOCAL_PROFILE_KIND,
 };
 
 /// Settings of a profile with `LLM_HUB_<P>_KIND=local`, where the hub serves registry models
@@ -32,6 +33,8 @@ pub struct LocalServingConfig {
     pub stream_idle_timeout: Duration,
     /// `LLM_HUB_<P>_LLAMA_BIN`, else `~/.local/bin/llama` when executable, else `llama` on PATH.
     pub llama_bin: PathBuf,
+    /// `LLM_HUB_<P>_MISTRALRS_BIN`, else `mistralrs` on PATH: the external mistral.rs server.
+    pub mistralrs_bin: PathBuf,
     /// `LLM_HUB_<P>_MODELS_DIR`: the folder of pinned `<id>.gguf` files.
     pub models_dir: PathBuf,
     /// `LLM_HUB_<P>_HF_CACHE`: the Hugging Face hub cache searched for a row's file.
@@ -107,6 +110,8 @@ impl LocalServingConfig {
             start_timeout,
             stream_idle_timeout,
             llama_bin: present("LLAMA_BIN").map_or_else(|| Self::default_llama_bin(home), expand),
+            mistralrs_bin: present("MISTRALRS_BIN")
+                .map_or_else(|| PathBuf::from(LOCAL_MISTRALRS_BIN_ON_PATH), expand),
             models_dir: expand(
                 present("MODELS_DIR").unwrap_or_else(|| DEFAULT_LOCAL_MODELS_DIR.into()),
             ),
@@ -249,6 +254,7 @@ mod tests {
         assert!(config.model_idle_timeouts.is_empty());
         assert_eq!(config.start_timeout, Duration::from_mins(10));
         assert_eq!(config.llama_bin, PathBuf::from("llama"));
+        assert_eq!(config.mistralrs_bin, PathBuf::from("mistralrs"));
         assert_eq!(config.models_dir, PathBuf::from("/home/op/models"));
         assert_eq!(
             config.hf_cache,
@@ -298,6 +304,7 @@ mod tests {
             ("MODEL_TTL_SECS", " small=0 , big=120 ,"),
             ("START_TIMEOUT_SECS", "30"),
             ("LLAMA_BIN", "~/bin/llama-dev"),
+            ("MISTRALRS_BIN", "~/bin/mistralrs-dev"),
             ("MODELS_DIR", "~/gguf"),
             ("HF_CACHE", "/data/hf"),
             ("GATE_FILE", "/etc/gates.jsonl"),
@@ -318,6 +325,10 @@ mod tests {
         );
         assert_eq!(config.start_timeout, Duration::from_secs(30));
         assert_eq!(config.llama_bin, PathBuf::from("/home/op/bin/llama-dev"));
+        assert_eq!(
+            config.mistralrs_bin,
+            PathBuf::from("/home/op/bin/mistralrs-dev")
+        );
         assert_eq!(config.models_dir, PathBuf::from("/home/op/gguf"));
         assert_eq!(config.hf_cache, PathBuf::from("/data/hf"));
         assert_eq!(config.gate_file, PathBuf::from("/etc/gates.jsonl"));

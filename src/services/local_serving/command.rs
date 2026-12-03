@@ -5,11 +5,12 @@ use std::path::Path;
 use super::gate_file::check_gate;
 use super::mistralrs_flags::{self, MistralrsOptions};
 use super::registry_rows::{Engine, RegistryRow};
-use super::worker::MISTRALRS_NOT_BUILT;
 use crate::configs::{LocalServingConfig, ManagedCommand};
 
 /// The `llama` wrapper's subcommand that runs `llama-server`.
 const LLAMA_SERVE: &str = "serve";
+/// The subcommand of the external mistral.rs binary that starts the HTTP server.
+const MISTRALRS_SERVE: &str = "serve";
 /// The shared full Metal offload, skipped when a row sets its own GPU layer count.
 const SHARED_GPU_LAYERS: [&str; 2] = ["--gpu-layers", "99"];
 /// Flags of `llama-server` that set the GPU layer count.
@@ -41,10 +42,6 @@ const SHARED_AFTER_GPU: [&str; 11] = [
     "--repeat-penalty",
     "1.0",
 ];
-/// True when this binary embeds the mistral.rs worker (cargo feature `mistralrs`).
-const MISTRALRS_BUILT: bool = cfg!(feature = "mistralrs");
-/// The worker subcommand of this binary that serves a `mistralrs` row.
-const WORKER_SUBCOMMAND: &str = "local-worker";
 
 /// Builds the argv (program first, no shell) that serves `row` from `model_path` on `port`.
 /// `home` expands a leading `~` in `bin_override` and in `extra_flags` words.
@@ -52,8 +49,7 @@ const WORKER_SUBCOMMAND: &str = "local-worker";
 /// # Errors
 ///
 /// Returns a message when `extra_flags` has unbalanced quotes or an unsupported flag, when the
-/// binary or model path is not valid UTF-8, when a `mistralrs` row has no passed gate, or when
-/// this binary lacks the `mistralrs` feature.
+/// binary or model path is not valid UTF-8, or when a `mistralrs` row has no passed gate.
 pub fn build_argv(
     row: &RegistryRow,
     config: &LocalServingConfig,
@@ -63,44 +59,44 @@ pub fn build_argv(
 ) -> Result<Vec<String>, String> {
     match row.engine {
         Engine::Llama => llama_argv(row, &config.llama_bin, model_path, port, home),
-        Engine::Mistralrs => {
-            let exe = std::env::current_exe().map_err(|err| {
-                format!("model {}: cannot find the llm-hub binary: {err}", row.id)
-            })?;
-            mistralrs_argv(row, config, model_path, port, home, &exe, MISTRALRS_BUILT)
-        }
+        Engine::Mistralrs => mistralrs_argv(row, config, model_path, port, home),
     }
 }
 
-/// The `local-worker` command of this binary for a `mistralrs` row. `built` says whether the
-/// worker is compiled in. Flags are checked first, so a bad row reports its flag, then the
-/// feature, then the gate.
+/// The `mistralrs serve` command for a `mistralrs` row, bound to loopback. Flags are checked
+/// first, so a bad row reports its flag before the gate. The model loads from its folder with `-f`.
 fn mistralrs_argv(
     row: &RegistryRow,
     config: &LocalServingConfig,
     model_path: &Path,
     port: u16,
     home: Option<&str>,
-    exe: &Path,
-    built: bool,
 ) -> Result<Vec<String>, String> {
     let extra = extra_flags(row, home)?;
     let opts: MistralrsOptions = mistralrs_flags::parse(&row.id, row.ctx, &extra)?;
-    if !built {
-        return Err(MISTRALRS_NOT_BUILT.to_owned());
-    }
     check_gate(config, &row.id, model_path)?;
-    let mut argv = vec![
-        utf8(exe, row, "llm-hub binary")?,
-        WORKER_SUBCOMMAND.to_owned(),
-        "--id".to_owned(),
-        row.id.clone(),
-        "--model".to_owned(),
-        utf8(model_path, row, "model path")?,
+    let file = model_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("model {}: the model path has no UTF-8 file name", row.id))?;
+    let dir = model_path.parent().unwrap_or(Path::new("."));
+    let mut argv = match &row.bin_override {
+        Some(bin) => vec![ManagedCommand::expand_home(bin.clone(), home)],
+        None => vec![utf8(&config.mistralrs_bin, row, "mistralrs binary")?],
+    };
+    argv.extend([
+        MISTRALRS_SERVE.to_owned(),
+        "--host".to_owned(),
+        "127.0.0.1".to_owned(),
         "--port".to_owned(),
         port.to_string(),
-    ];
-    argv.extend(opts.worker_args());
+        "--no-ui".to_owned(),
+        "-m".to_owned(),
+        utf8(dir, row, "model folder")?,
+        "-f".to_owned(),
+        file.to_owned(),
+    ]);
+    argv.extend(opts.cli_args());
     Ok(argv)
 }
 
@@ -365,8 +361,12 @@ mod tests {
         }
     }
 
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace().map(str::to_owned).collect()
+    }
+
     #[test]
-    fn mistralrs_argv_runs_the_worker_of_this_binary() {
+    fn mistralrs_argv_serves_the_gguf_on_loopback() {
         let model = PathBuf::from("/models/m.gguf");
         let cfg = mistral_config(Path::new("/none.jsonl"), true);
         let built = mistralrs_argv(
@@ -375,52 +375,52 @@ mod tests {
             &model,
             5801,
             Some(HOME),
-            Path::new("/bin/llm-hub"),
-            true,
         )
         .unwrap();
-        let mut expected =
-            words("/bin/llm-hub local-worker --id m --model /models/m.gguf --port 5801");
-        expected.extend(words(
-            "--ctx-size 131072 --temp 1.0 --top-p 0.95 --top-k 40 --min-p 0.01 \
-             --reasoning off --mmproj /m/proj.gguf --tok-model-id org/x",
-        ));
-        assert_eq!(built, expected);
-    }
-
-    fn words(text: &str) -> Vec<String> {
-        text.split_whitespace().map(str::to_owned).collect()
+        assert_eq!(
+            built,
+            words(
+                "mistralrs serve --host 127.0.0.1 --port 5801 --no-ui -m /models -f m.gguf \
+                 --max-model-len 131072 --mmproj /m/proj.gguf --tok-model-id org/x"
+            )
+        );
     }
 
     #[test]
-    fn mistralrs_row_without_the_feature_names_it_after_the_flags() {
+    fn mistralrs_bin_override_and_config_pick_the_program() {
         let model = PathBuf::from("/models/m.gguf");
-        let cfg = mistral_config(Path::new("/none.jsonl"), true);
+        let mut cfg = mistral_config(Path::new("/none.jsonl"), true);
+        cfg.mistralrs_bin = PathBuf::from("/opt/mrs");
+        let plain = mistralrs_argv(&mistral_row(""), &cfg, &model, 1, Some(HOME)).unwrap();
+        assert_eq!(plain[0], "/opt/mrs");
+        let over = RegistryRow {
+            bin_override: Some("~/bin/mrs-dev".to_owned()),
+            ..mistral_row("")
+        };
+        let argv = mistralrs_argv(&over, &cfg, &model, 1, Some(HOME)).unwrap();
+        assert_eq!(argv[..2], ["/Users/me/bin/mrs-dev", "serve"]);
+    }
+
+    #[test]
+    fn mistralrs_row_with_a_bad_flag_names_it_before_the_gate() {
+        let model = PathBuf::from("/models/m.gguf");
+        let cfg = mistral_config(Path::new("/none.jsonl"), false);
         let err = mistralrs_argv(
-            &mistral_row(""),
-            &cfg,
-            &model,
-            1,
-            None,
-            Path::new("/bin/llm-hub"),
-            false,
-        )
-        .unwrap_err();
-        assert_eq!(err, MISTRALRS_NOT_BUILT);
-        let flag_err = mistralrs_argv(
             &mistral_row("--spec-type ngram-cache"),
             &cfg,
             &model,
             1,
             None,
-            Path::new("/bin/llm-hub"),
-            false,
         )
         .unwrap_err();
-        assert!(
-            flag_err.contains("--spec-type is not supported"),
-            "{flag_err}"
-        );
+        assert!(err.contains("--spec-type is not supported"), "{err}");
+    }
+
+    #[test]
+    fn mistralrs_row_without_a_file_name_is_an_error() {
+        let cfg = mistral_config(Path::new("/none.jsonl"), true);
+        let err = mistralrs_argv(&mistral_row(""), &cfg, Path::new("/"), 1, None).unwrap_err();
+        assert!(err.contains("no UTF-8 file name"), "{err}");
     }
 
     #[test]
@@ -429,16 +429,7 @@ mod tests {
         let model = dir.path().join("m.gguf");
         std::fs::write(&model, b"x").unwrap();
         let cfg = mistral_config(&dir.path().join("gates.jsonl"), false);
-        let err = mistralrs_argv(
-            &mistral_row(""),
-            &cfg,
-            &model,
-            1,
-            None,
-            Path::new("/bin/llm-hub"),
-            true,
-        )
-        .unwrap_err();
+        let err = mistralrs_argv(&mistral_row(""), &cfg, &model, 1, None).unwrap_err();
         assert!(
             err.starts_with("model m: the mistralrs engine refuses to start"),
             "{err}"
@@ -471,29 +462,17 @@ mod tests {
         )
         .unwrap();
         let cfg = mistral_config(&gate, false);
-        let built = mistralrs_argv(
-            &mistral_row(""),
-            &cfg,
-            &model,
-            7,
-            None,
-            Path::new("/bin/llm-hub"),
-            true,
-        )
-        .unwrap();
-        assert_eq!(built[1], WORKER_SUBCOMMAND);
+        let built = mistralrs_argv(&mistral_row(""), &cfg, &model, 7, None).unwrap();
+        assert_eq!(built[0], "mistralrs");
+        assert_eq!(built[1], "serve");
     }
 
     #[test]
     fn build_argv_dispatches_mistralrs_rows() {
         let model = PathBuf::from("/models/m.gguf");
         let cfg = mistral_config(Path::new("/none.jsonl"), true);
-        let result = build_argv(&mistral_row(""), &cfg, &model, 1, None);
-        // The test binary has no worker, so the feature check decides the outcome.
-        match result {
-            Ok(argv) => assert_eq!(argv[1], WORKER_SUBCOMMAND),
-            Err(err) => assert_eq!(err, MISTRALRS_NOT_BUILT),
-        }
+        let argv = build_argv(&mistral_row(""), &cfg, &model, 1, None).unwrap();
+        assert_eq!(argv[..2], ["mistralrs", "serve"]);
     }
 
     #[cfg(unix)]

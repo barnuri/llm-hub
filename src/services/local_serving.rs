@@ -7,4 +7,3 @@ pub mod mistralrs_flags;
 pub mod pool;
 pub mod registry_rows;
 pub mod watchdog;
-pub mod worker;

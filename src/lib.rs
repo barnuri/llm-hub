@@ -63,9 +63,6 @@ async fn serve(hub: Hub) {
     if run_smart_auto_command().await {
         return;
     }
-    if run_local_worker_command().await {
-        return;
-    }
     if run_setup_command().await {
         return;
     }
@@ -467,9 +464,6 @@ Other:
   llm-hub smart-auto export --workflow <id> --out <path>
                                   write a workflow's Smart Auto history into the generated
                                   block of a Markdown file (git-tracked files are refused)
-  llm-hub local-worker --id <id> --model <gguf> --port <port> [flags]
-                                  serve one local model with mistral.rs (needs the `mistralrs`
-                                  build); the hub starts it for `mistralrs` registry rows
 
 Bench:
   llm-hub local bench --keep-list <path> [--suite <list>] [--model <id>]
@@ -539,20 +533,6 @@ async fn run_cli_command() -> bool {
             std::process::exit(2);
         }
     }
-}
-
-/// `llm-hub local-worker --id … --model … --port … [mapped flags]` serves one local model. It runs
-/// before tracing starts. Returns true when the command was handled.
-async fn run_local_worker_command() -> bool {
-    if std::env::args().nth(1).as_deref() != Some("local-worker") {
-        return false;
-    }
-    let words: Vec<String> = std::env::args().skip(2).collect();
-    if let Err(message) = services::local_serving::worker::run(&words).await {
-        eprintln!("llm-hub local-worker: {message}");
-        std::process::exit(1);
-    }
-    true
 }
 
 /// `llm-hub smart-auto export --workflow <id> --out <path>`. It runs before tracing starts, so no

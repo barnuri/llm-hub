@@ -47,6 +47,8 @@ pub const TUNER_AUTO_APPROVE_DEFAULT_RULES: [&str; 1] = ["cache_reuse_unsupporte
 pub const DEFAULT_LOCAL_LLAMA_BIN: &str = "~/.local/bin/llama";
 /// Program name the hub resolves on PATH when `DEFAULT_LOCAL_LLAMA_BIN` is not executable.
 pub const LOCAL_LLAMA_BIN_ON_PATH: &str = "llama";
+/// Program name of the external mistral.rs server the hub resolves on PATH.
+pub const LOCAL_MISTRALRS_BIN_ON_PATH: &str = "mistralrs";
 pub const DEFAULT_LOCAL_MODELS_DIR: &str = "~/models";
 pub const DEFAULT_LOCAL_HF_CACHE: &str = "~/.cache/huggingface/hub";
 /// JSONL file of mistral.rs gate records (one JSON object per line) that `LOCAL_GATE_FILE` reads.

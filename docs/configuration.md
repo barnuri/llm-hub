@@ -83,6 +83,7 @@ A native profile sets `LLM_HUB_<NAME>_KIND=local`. The hub serves each model fro
 | `LLM_HUB_<NAME>_START_TIMEOUT_SECS` | `600` | Longest startup and health wait for one model. |
 | `LLM_HUB_<NAME>_STREAM_IDLE_TIMEOUT_SECS` (or `_MS`) | `600` | Longest silence from a local model before the hub calls it stalled and restarts it. Counts from the last byte the model sent. A long prompt prefills without output, so keep it above the longest expected prefill. |
 | `LLM_HUB_<NAME>_LLAMA_BIN` | `~/.local/bin/llama` or `llama` on PATH | llama.cpp server binary. |
+| `LLM_HUB_<NAME>_MISTRALRS_BIN` | `mistralrs` on PATH | External mistral.rs server binary that `mistralrs` rows launch. A row's `bin_override` wins. |
 | `LLM_HUB_<NAME>_MODELS_DIR` | `~/models` | Folder that contains pinned `<id>.gguf` files. |
 | `LLM_HUB_<NAME>_HF_CACHE` | `~/.cache/huggingface/hub` | Hugging Face cache searched for registry files. |
 | `LLM_HUB_<NAME>_GATE_FILE` | `~/.config/llama/mistralrs-gates.jsonl` | JSONL pass records for mistral.rs model files. |
