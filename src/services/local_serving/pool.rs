@@ -1958,17 +1958,19 @@ mod tests {
         let local = dir.path().join("local");
         std::fs::create_dir_all(&local).unwrap();
         std::fs::write(local.join(PID_FILE), serde_json::to_vec(&records).unwrap()).unwrap();
-        let pool = LocalPool::new(&no_local_config(), dir.path());
+        let mut config = no_local_config();
+        config.timings.managed_stop_grace = Duration::from_millis(100);
+        let pool = LocalPool::new(&config, dir.path());
 
         pool.kill_orphans();
 
         let mut exited = None;
-        for _ in 0..80 {
+        for _ in 0..400 {
             exited = orphan.try_wait().unwrap();
             if exited.is_some() {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert!(exited.is_some(), "the orphan still runs");
         assert!(

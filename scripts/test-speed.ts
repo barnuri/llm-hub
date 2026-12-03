@@ -55,6 +55,11 @@ for (const testcaseMatch of xml.matchAll(testcasePattern)) {
   }
 }
 
+const SLOWEST_SHOWN = 10;
+const slowestTests = [...testResults]
+  .sort((left, right) => right.milliseconds - left.milliseconds)
+  .slice(0, SLOWEST_SHOWN);
+
 const slowTests = testResults
   .filter((test) => test.milliseconds > testMaxMilliseconds)
   .sort((left, right) => right.milliseconds - left.milliseconds);
@@ -69,6 +74,11 @@ const failureCount = attributeValue("failures");
 const skippedCount = attributeValue("skipped");
 const passedCount = testCount - failureCount - skippedCount;
 console.log(`Test results: ${passedCount} passed, ${failureCount} failed, ${skippedCount} skipped (${testCount} total)`);
+
+console.log(`Slowest ${slowestTests.length} tests:`);
+for (const test of slowestTests) {
+  console.log(`- ${test.milliseconds.toFixed(0)} ms ${test.name}`);
+}
 
 if (runExitCode !== 0) {
   process.exit(runExitCode);

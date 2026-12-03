@@ -564,7 +564,7 @@ mod tests {
 
     #[tokio::test]
     async fn request_timeout_becomes_a_timeout_record() {
-        let url = stub_with_delay(|_| vec![], Duration::from_millis(300)).await;
+        let url = stub_with_delay(|_| vec![], Duration::from_millis(100)).await;
         let limits = Limits {
             request_timeout: Duration::from_millis(20),
             retry_backoff: Duration::ZERO,

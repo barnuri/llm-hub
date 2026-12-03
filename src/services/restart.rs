@@ -265,7 +265,7 @@ mod tests {
         flag_restart(requested, Arc::clone(&notify), async {
             Err("no successor".to_owned())
         });
-        let notified = tokio::time::timeout(Duration::from_millis(800), notify.notified()).await;
+        let notified = tokio::time::timeout(Duration::from_millis(400), notify.notified()).await;
 
         assert!(
             notified.is_err(),
