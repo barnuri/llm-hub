@@ -75,8 +75,11 @@ or patch, reproduce it first with `curl -si` against the hub, using the same end
 8. Verify. Re-run steps 1 and 2. Every profile that was failing must show `healthy: true`, or a
    stated reason in step 5. Count the open rows from the last 24 hours in the feed. Expect zero from fixed causes.
 9. Mark solved. Always do this once verify passes. Do not ask. Mark every group you fixed in
-   this run, and only those. Leave `config` and `upstream` groups open. For the open rows of the
-   fixed groups with a non-null `id`, run
+   this run, and only those. Leave `config` groups open. Leave an `upstream` group open while the last
+   24 hours still show it. When an `upstream` (third party) group has no rows in the last 24 hours
+   and the profile test passes, suggest marking it solved and ask once with a question that lists
+   the groups. Mark them only on a yes. A newer occurrence reopens the reason, so nothing is lost.
+   For the open rows of the groups to mark with a non-null `id`, run
    `curl -s -X POST http://127.0.0.1:8888/api/errors/resolve -H 'Content-Type: application/json' -d '{"ids":[...],"solved":true}'`
    (max 500 ids per call). Marking a reason also covers its older occurrences. A newer occurrence
    of a solved reason shows as open again. Use `"solved":false` only to reopen rows the user names.
