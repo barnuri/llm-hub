@@ -22,11 +22,14 @@ jobs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - name: Compute version (Cargo.toml patch = run number)
+        with:
+          fetch-depth: 0
+      # The commit count is the same for a commit in every run, so versions follow merge order, not run order.
+      - name: Compute version (Cargo.toml major.minor + commit count)
         id: version
         run: |
           base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1-2)
-          echo "version=${base}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "version=${base}.$(git rev-list --count "${{ github.sha }}")" >> "$GITHUB_OUTPUT"
 
   # One row per runner pool. Rows with the same asset race: the first success wins (.github/actions/runner-race).
   build:
@@ -135,7 +138,12 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.tag.outputs.version }}
-        run: >
-          gh release create "$TAG" assets/*
-          --repo "${{ github.repository }}" --target "${{ github.sha }}"
-          --title "$TAG" --generate-notes
+        # A late run for an older commit must not take the Latest label that the updater follows.
+        run: |
+          gh release create "$TAG" assets/* \
+            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "$TAG" --generate-notes --latest=false
+          head=$(gh api "repos/${{ github.repository }}/commits/master" --jq .sha)
+          if [ "$head" = "${{ github.sha }}" ]; then
+            gh release edit "$TAG" --repo "${{ github.repository }}" --latest
+          fi
