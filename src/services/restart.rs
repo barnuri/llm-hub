@@ -101,6 +101,31 @@ fn flag_restart(
     });
 }
 
+/// Force restart: runs the service manager restart (`llm-hub service restart`) once the response
+/// has flushed. Without an installed service it falls back to the handover restart.
+pub fn request_force_restart(restart_notify: Arc<Notify>) {
+    force_restart(crate::services::service_manager::restart, move || {
+        request_restart(restart_notify);
+    });
+}
+
+fn force_restart(
+    service_restart: impl FnOnce() -> Result<(), String> + Send + 'static,
+    fallback: impl FnOnce() + Send + 'static,
+) {
+    tokio::spawn(async move {
+        tokio::time::sleep(RESPONSE_FLUSH_DELAY).await;
+        let outcome = tokio::task::spawn_blocking(service_restart)
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|result| result);
+        if let Err(error) = outcome {
+            tracing::warn!(%error, "service restart failed: restarting through a handover");
+            fallback();
+        }
+    });
+}
+
 /// Starts the successor of this process with the same executable and arguments.
 async fn hand_over() -> Result<u32, String> {
     let bind = instance::bind().ok_or("the hub has not started serving")?;
@@ -155,6 +180,38 @@ mod tests {
 
     fn unexpected_spawn(_: &Path, _: Vec<String>) -> std::io::Result<()> {
         panic!("nothing must be spawned")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_force_restart_runs_the_service_restart_and_skips_the_fallback() {
+        let (ran, ran_rx) = tokio::sync::oneshot::channel();
+        let fell_back = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&fell_back);
+
+        force_restart(
+            move || {
+                let _ = ran.send(());
+                Ok(())
+            },
+            move || flag.store(true, Ordering::SeqCst),
+        );
+
+        ran_rx.await.unwrap();
+        assert!(!fell_back.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_service_restart_falls_back_to_the_handover() {
+        let (done, done_rx) = tokio::sync::oneshot::channel();
+
+        force_restart(
+            || Err("service is not installed".to_string()),
+            move || {
+                let _ = done.send(());
+            },
+        );
+
+        done_rx.await.unwrap();
     }
 
     #[test]

@@ -138,7 +138,7 @@ The cache watch runs every five minutes over the last hour. `cache_miss_burst` w
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_HUB_PERSISTENT` | `false` | Keep usage history, errors, hub API keys, learned Copilot limits, learned rejected fields, notifications and the mute rules added in the UI. |
+| `LLM_HUB_PERSISTENT` | `true` | Keep usage history, errors, hub API keys, learned Copilot limits, learned rejected fields, notifications and the mute rules added in the UI. |
 | `LLM_HUB_STORE` | `sqlite` | `sqlite` keeps every request. `json` keeps a recent window. |
 | `LLM_HUB_STORE_PATH` | `llm-hub.db` (sqlite), `llm-hub-stats.json` (json) | Store file. |
 
