@@ -186,6 +186,9 @@ profiles too, except where marked.
 - All pings share one budget of 10 per minute. A ping that gets a non-2xx reply drops its stream until
   the next user request.
 - Pings are recorded as `llm-hub/keep-warm` requests. They add to cost, but not to request counts.
+- The Overview "Keep-warm pings" card opens a page with the live streams (session, model, idle time, next ping,
+  pings and cost) and the last 200 pings since the hub started. Kill stops one stream. It is pinged again after its
+  session sends the next request. The same data is at `GET /api/keep-warm/streams` and `POST /api/keep-warm/kill`.
 
 The cost break-even depends on the model. An idle stream costs less to keep warm than to rewrite
 only up to the break-even idle time. On Haiku that is about 46 minutes at the listed prices, so the

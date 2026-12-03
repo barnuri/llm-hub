@@ -1505,6 +1505,98 @@
         }
       }
     },
+    "/api/keep-warm/kill": {
+      "post": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "Stop pinging one stream",
+        "operationId": "kill_keep_warm_stream",
+        "parameters": [
+          {
+            "name": "worker",
+            "in": "query",
+            "description": "Worker key of the stream.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "description": "Stream key of the stream.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stream dropped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/keep-warm/streams": {
+      "get": {
+        "tags": [
+          "profiles"
+        ],
+        "summary": "List keep-warm streams and recent pings",
+        "operationId": "keep_warm_streams",
+        "responses": {
+          "200": {
+            "description": "Live streams and the recent pings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/keys": {
       "get": {
         "tags": [

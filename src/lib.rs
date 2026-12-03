@@ -765,6 +765,8 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::set_default_fallbacks))
         .routes(routes!(admin::set_copilot_prices))
         .routes(routes!(admin::set_keep_warm))
+        .routes(routes!(admin::keep_warm_streams))
+        .routes(routes!(admin::kill_keep_warm_stream))
         .routes(routes!(admin::set_media_fallback))
         .routes(routes!(admin::restart_server))
         .routes(routes!(routes::cutoffs::add, routes::cutoffs::list))

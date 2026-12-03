@@ -37,6 +37,8 @@ pub(crate) enum SkipReason {
     DroppedProfileOff,
     /// Keep-warm was switched off.
     DroppedKeepWarmOff,
+    /// The user stopped the stream on the Keep-warm page.
+    DroppedKilled,
     /// A due ping waits for a user request in flight on the same worker.
     HeldBusyWorker,
     /// A due ping waits for the previous ping of the stream.
@@ -62,6 +64,7 @@ impl SkipReason {
             SkipReason::DroppedPingFailed => "dropped_ping_failed",
             SkipReason::DroppedProfileOff => "dropped_profile_off",
             SkipReason::DroppedKeepWarmOff => "dropped_keep_warm_off",
+            SkipReason::DroppedKilled => "dropped_killed",
             SkipReason::HeldBusyWorker => "held_busy_worker",
             SkipReason::HeldPingInFlight => "held_ping_in_flight",
             SkipReason::HeldRateLimit => "held_rate_limit",
@@ -268,6 +271,7 @@ mod tests {
             SkipReason::DroppedPingFailed,
             SkipReason::DroppedProfileOff,
             SkipReason::DroppedKeepWarmOff,
+            SkipReason::DroppedKilled,
             SkipReason::HeldBusyWorker,
             SkipReason::HeldPingInFlight,
             SkipReason::HeldRateLimit,

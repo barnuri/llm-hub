@@ -476,6 +476,38 @@ fn set_keep_warm_apply(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// The stream to stop.
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct KillKeepWarmQuery {
+    /// Worker key of the stream.
+    pub worker: String,
+    /// Stream key of the stream.
+    pub stream: String,
+}
+
+#[utoipa::path(get, path = "/api/keep-warm/streams", tag = "profiles", summary = "List keep-warm streams and recent pings", responses((status = 200, description = "Live streams and the recent pings", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn keep_warm_streams(
+    State(state): State<AppState>,
+) -> Json<crate::services::keep_warm::KeepWarmSnapshot> {
+    Json(state.keep_warm().snapshot(std::time::Instant::now()))
+}
+
+#[utoipa::path(post, path = "/api/keep-warm/kill", tag = "profiles", summary = "Stop pinging one stream", params(KillKeepWarmQuery), responses((status = 200, description = "Stream dropped", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody), (status = 404, description = "Not found.", body = ErrorBody)))]
+pub async fn kill_keep_warm_stream(
+    State(state): State<AppState>,
+    Query(query): Query<KillKeepWarmQuery>,
+) -> Result<Json<Value>, AppError> {
+    if state.keep_warm().kill(&query.worker, &query.stream) {
+        Ok(Json(json!({ "ok": true })))
+    } else {
+        Err(AppError::NotFound(format!(
+            "no kept stream '{}' for session '{}'",
+            query.stream, query.worker
+        )))
+    }
+}
+
 #[utoipa::path(post, path = "/api/media-fallback", tag = "profiles", summary = "Configure media fallback", request_body(content = MediaFallbackInput, description = "Media fallback switch and its models", content_type = "application/json"), responses((status = 200, description = "Saved", body = Object), (status = 400, description = "Invalid request.", body = ErrorBody), (status = 403, description = "Config is read-only (LLM_HUB_CONFIG_READONLY=true).", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn set_media_fallback(
     State(state): State<AppState>,

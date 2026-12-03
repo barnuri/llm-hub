@@ -623,6 +623,7 @@ export function UsageScreen({ period }: UsageScreenProps) {
             label="Keep-warm pings"
             value={formatNumber(snapshot.overview.keepwarm_pings)}
             sub={`${formatUsd(snapshot.overview.keepwarm_cost_usd)} ping cost${snapshot.overview.persisted ? "" : " · not persisted"}`}
+            onClick={() => navigate("/overview/keep-warm")}
           />
           <KpiCard
             label="Write saved (est.)"

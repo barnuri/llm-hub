@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use serde::Serialize;
 
 use crate::configs::{KeepWarmConfig, PriceCard, TokenRates};
 use crate::consts::{
@@ -31,6 +32,8 @@ use skip::SkipLog;
 pub(crate) use skip::{Economics, SkipEvent, SkipReason};
 pub(crate) use warm_request::WarmRequest;
 
+/// Finished pings kept for the Keep-warm page, newest last.
+const KEEP_WARM_HISTORY: usize = 200;
 /// Idle gaps kept per model for the stop rule.
 const KEEP_WARM_MAX_GAPS: usize = 64;
 /// Gaps a model needs before the stop rule applies.
@@ -41,6 +44,49 @@ const KEEP_WARM_MISS_TO_PING_RATIO: f64 = 9.0;
 const PER_MILLION: f64 = 1_000_000.0;
 
 type StreamKey = (String, String);
+
+/// One kept stream, as the Keep-warm page shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StreamView {
+    pub worker: String,
+    pub stream: String,
+    pub profile: String,
+    pub model: String,
+    /// Seconds since the last user request.
+    pub idle_secs: u64,
+    pub last_ping_secs_ago: Option<u64>,
+    /// Seconds until the stream is due, 0 when due now.
+    pub next_ping_in_secs: u64,
+    pub ping_in_flight: bool,
+    pub pings: u64,
+    pub ping_cost_usd: f64,
+    pub cached_tokens: u64,
+    pub body_bytes: usize,
+    /// Why a due ping waits, as a stable reason name.
+    pub held: Option<&'static str>,
+}
+
+/// One finished ping.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PingRecord {
+    pub ts_ms: u64,
+    pub worker: String,
+    pub stream: String,
+    /// Empty when the stream was already gone.
+    pub model: String,
+    pub ok: bool,
+    pub cost_usd: f64,
+}
+
+/// The live streams and the recent pings since startup.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KeepWarmSnapshot {
+    pub streams: Vec<StreamView>,
+    /// Newest first.
+    pub history: Vec<PingRecord>,
+    pub pings: u64,
+    pub ping_cost_usd: f64,
+}
 
 /// The prompt a completed response cached, and the price card it is billed at.
 #[derive(Debug, Clone, Copy)]
@@ -79,6 +125,8 @@ struct State {
     worker_requests: HashMap<String, VecDeque<Instant>>,
     /// Streams not kept, dropped or held back, counted since startup.
     skips: SkipLog,
+    /// The last finished pings, newest last.
+    history: VecDeque<PingRecord>,
 }
 
 struct Stream {
@@ -90,6 +138,9 @@ struct Stream {
     last_user: Instant,
     last_ping: Option<Instant>,
     ping_in_flight: bool,
+    /// Pings sent for this stream and their summed cost in USD.
+    pings: u64,
+    ping_cost_usd: f64,
     /// LRU clock value of the last touch or ping.
     used: u64,
     /// Prompt tokens the last user response cached, for the skip log.
@@ -449,13 +500,15 @@ impl KeepWarm {
         {
             state.record_gap(&model_id.qualified(), gap);
         }
-        let (last_user, last_ping, ping_in_flight, held) =
-            previous.map_or((started, None, false, None), |old| {
+        let (last_user, last_ping, ping_in_flight, held, pings, ping_cost_usd) =
+            previous.map_or((started, None, false, None, 0, 0.0), |old| {
                 (
                     old.last_user.max(started),
                     old.last_ping,
                     old.ping_in_flight,
                     old.held,
+                    old.pings,
+                    old.ping_cost_usd,
                 )
             });
         let used = state.next_clock();
@@ -469,6 +522,8 @@ impl KeepWarm {
                 last_user,
                 last_ping,
                 ping_in_flight,
+                pings,
+                ping_cost_usd,
                 used,
                 cached_tokens,
                 card: prompt.card,
@@ -613,6 +668,26 @@ impl KeepWarm {
         let mut state = self.lock();
         state.pings += 1;
         state.ping_cost_usd += cost_usd;
+        let model = state
+            .streams
+            .get_mut(&key)
+            .map(|stream| {
+                stream.pings += 1;
+                stream.ping_cost_usd += cost_usd;
+                stream.model_id.qualified()
+            })
+            .unwrap_or_default();
+        if state.history.len() >= KEEP_WARM_HISTORY {
+            state.history.pop_front();
+        }
+        state.history.push_back(PingRecord {
+            ts_ms: now_unix_ms(),
+            worker: key.0.clone(),
+            stream: key.1.clone(),
+            model,
+            ok,
+            cost_usd,
+        });
         if !ok {
             state.drop_stream(&key, SkipReason::DroppedPingFailed, None);
             Self::flush(state);
@@ -669,6 +744,54 @@ impl KeepWarm {
         self.lock().skips.counts()
     }
 
+    /// The live streams at `now`, most recently used first, and the recent pings, newest first.
+    pub fn snapshot(&self, now: Instant) -> KeepWarmSnapshot {
+        let state = self.lock();
+        let mut streams: Vec<(u64, StreamView)> = state
+            .streams
+            .iter()
+            .map(|(key, stream)| {
+                let quiet = now.saturating_duration_since(stream.last_touch());
+                let view = StreamView {
+                    worker: key.0.clone(),
+                    stream: key.1.clone(),
+                    profile: stream.model_id.profile.clone(),
+                    model: stream.model_id.qualified(),
+                    idle_secs: now.saturating_duration_since(stream.last_user).as_secs(),
+                    last_ping_secs_ago: stream
+                        .last_ping
+                        .map(|ping| now.saturating_duration_since(ping).as_secs()),
+                    next_ping_in_secs: KEEP_WARM_PING_INTERVAL.saturating_sub(quiet).as_secs(),
+                    ping_in_flight: stream.ping_in_flight,
+                    pings: stream.pings,
+                    ping_cost_usd: stream.ping_cost_usd,
+                    cached_tokens: stream.cached_tokens,
+                    body_bytes: stream.body.len(),
+                    held: stream.held.map(|(reason, _)| reason.as_str()),
+                };
+                (stream.used, view)
+            })
+            .collect();
+        streams.sort_by_key(|(used, _)| std::cmp::Reverse(*used));
+        KeepWarmSnapshot {
+            streams: streams.into_iter().map(|(_, view)| view).collect(),
+            history: state.history.iter().rev().cloned().collect(),
+            pings: state.pings,
+            ping_cost_usd: state.ping_cost_usd,
+        }
+    }
+
+    /// Stops pinging one stream. It comes back with the session's next request. Returns whether
+    /// the stream was kept.
+    pub fn kill(&self, worker: &str, stream: &str) -> bool {
+        let key = (worker.to_string(), stream.to_string());
+        let mut state = self.lock();
+        let found = state.streams.contains_key(&key);
+        state.drop_stream(&key, SkipReason::DroppedKilled, None);
+        Self::flush(state);
+        found
+    }
+
     /// Drops every kept stream, for when keep-warm is switched off.
     pub fn clear(&self) {
         let mut state = self.lock();
@@ -685,6 +808,13 @@ impl KeepWarm {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Milliseconds since the Unix epoch.
+fn now_unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
 impl State {
@@ -1235,6 +1365,61 @@ mod tests {
         }
         let plans = registry.take_due(at + Duration::from_mins(4), IDLE_CAP);
         assert_eq!(plans.len(), 1);
+    }
+
+    #[test]
+    fn the_snapshot_lists_streams_and_the_history_of_finished_pings() {
+        let registry = Arc::new(KeepWarm::default());
+        let t0 = Instant::now();
+        registry.touch(key("w", "s"), &request_body(10), &model(), t0, 4096, None);
+        let _ = registry.take_due(t0 + Duration::from_mins(4), IDLE_CAP);
+        registry.ping_finished("w", "s", true, 0.5);
+
+        let snapshot = registry.snapshot(t0 + Duration::from_mins(5));
+
+        assert_eq!(snapshot.pings, 1);
+        assert_eq!(snapshot.streams.len(), 1);
+        let stream = &snapshot.streams[0];
+        assert_eq!(
+            (stream.worker.as_str(), stream.stream.as_str()),
+            ("w", "s")
+        );
+        assert_eq!(stream.model, model().qualified());
+        assert_eq!((stream.pings, stream.ping_cost_usd), (1, 0.5));
+        assert_eq!(stream.idle_secs, 300);
+        assert_eq!(stream.last_ping_secs_ago, Some(60));
+        assert_eq!(stream.next_ping_in_secs, 180);
+        assert_eq!(snapshot.history.len(), 1);
+        assert_eq!(snapshot.history[0].model, model().qualified());
+        assert!(snapshot.history[0].ok);
+    }
+
+    #[test]
+    fn the_history_keeps_only_the_newest_pings_and_lists_the_newest_first() {
+        let registry = KeepWarm::default();
+        for index in 0..KEEP_WARM_HISTORY + 3 {
+            registry.ping_finished("w", &index.to_string(), true, 0.0);
+        }
+
+        let history = registry.snapshot(Instant::now()).history;
+
+        assert_eq!(history.len(), KEEP_WARM_HISTORY);
+        assert_eq!(history[0].stream, (KEEP_WARM_HISTORY + 2).to_string());
+        assert_eq!(history[0].model, "");
+    }
+
+    #[test]
+    fn kill_drops_one_stream_and_reports_whether_it_was_kept() {
+        let registry = Arc::new(KeepWarm::default());
+        let t0 = Instant::now();
+        registry.touch(key("w", "s"), &request_body(10), &model(), t0, 4096, None);
+        registry.touch(key("w", "other"), &request_body(10), &model(), t0, 4096, None);
+
+        assert!(registry.kill("w", "s"));
+        assert!(!registry.kill("w", "s"));
+
+        assert_eq!(keys(&registry), vec![key("w", "other")]);
+        assert_eq!(registry.skip_counts().get("dropped_killed"), Some(&1));
     }
 
     #[test]

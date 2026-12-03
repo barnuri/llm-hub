@@ -11,6 +11,7 @@ import { nameColor } from "./lib/colors";
 import { formatNumber } from "./lib/format";
 import { pricesById } from "./lib/pricing";
 import { navigate, useRoute } from "./lib/router";
+import { KeepWarmPage } from "./screens/KeepWarmPage";
 import type { ErrorsReport, HubMeta, HubModel, NotificationsResponse } from "./lib/types";
 import { ExtensionsScreen } from "./screens/ExtensionsScreen";
 import { KeysScreen } from "./screens/KeysScreen";
@@ -354,7 +355,10 @@ export function App() {
               />
             ) : null}
             {tab === "stats" ? <StatsScreen onError={(message) => toast(message, true)} /> : null}
-            {tab === "overview" ? <UsageScreen period={overviewPeriod(route.query.get("range"))} /> : null}
+            {tab === "overview" && route.path === "overview/keep-warm" ? <KeepWarmPage /> : null}
+            {tab === "overview" && route.path !== "overview/keep-warm" ? (
+              <UsageScreen period={overviewPeriod(route.query.get("range"))} />
+            ) : null}
             {tab === "errors" ? <ErrorsScreen /> : null}
             {tab === "notifications" ? (
               <NotificationsScreen onCopy={copy} onToast={toast} onPending={setNotificationsPending} />
