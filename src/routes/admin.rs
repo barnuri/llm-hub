@@ -95,6 +95,7 @@ pub async fn list_profiles(State(state): State<AppState>) -> Json<Value> {
                 "enabled": p.enabled,
                 "keep_warm": p.keep_warm,
                 "models": p.static_models,
+                "exclude_models": p.exclude_models,
                 "healthy": health.get(&p.name).copied(),
                 "idle": state.is_upstream_idle(&p.name),
                 "managed": p.managed.is_some(),
@@ -339,6 +340,16 @@ fn upsert_profile_apply(
             .keep_warm
             .or_else(|| existing.map(|p| p.keep_warm))
             .unwrap_or(true),
+        exclude_models: match input.exclude_models {
+            Some(globs) => globs
+                .into_iter()
+                .map(|glob| glob.trim().to_string())
+                .filter(|glob| !glob.is_empty())
+                .collect(),
+            None => existing
+                .map(|p| p.exclude_models.clone())
+                .unwrap_or_default(),
+        },
         first_byte_timeout_ms: existing.and_then(|p| p.first_byte_timeout_ms),
         tuner: existing.map(|p| p.tuner.clone()).unwrap_or_default(),
         local: existing.and_then(|p| p.local.clone()),
@@ -1542,6 +1553,7 @@ mod tests {
             enabled: None,
             keep_warm: None,
             models: None,
+            exclude_models: None,
         }
     }
 
@@ -1919,6 +1931,39 @@ mod tests {
         assert_eq!(groq.display_name, None);
         assert!(!groq.keep_warm);
         assert!(groq.enabled);
+    }
+
+    #[test]
+    fn upsert_profile_saves_exclude_models_and_keeps_them_when_omitted() {
+        let state = state_for(&[]);
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_file(&dir, &[]);
+        let mut created = profile_input("groq", "https://api.groq.test/v1", None);
+        created.exclude_models = Some(vec![" gpt-4* ".into(), "  ".into()]);
+        assert_saved(upsert_profile_in(&state, created, &env, reload_from(&env)));
+        assert_eq!(
+            state.config().profile("groq").unwrap().exclude_models,
+            ["gpt-4*"]
+        );
+
+        let omitted = profile_input("groq", "https://api.groq.test/v1", None);
+        assert_saved(upsert_profile_in(&state, omitted, &env, reload_from(&env)));
+        assert_eq!(
+            state.config().profile("groq").unwrap().exclude_models,
+            ["gpt-4*"]
+        );
+
+        let mut cleared = profile_input("groq", "https://api.groq.test/v1", None);
+        cleared.exclude_models = Some(vec![]);
+        assert_saved(upsert_profile_in(&state, cleared, &env, reload_from(&env)));
+        assert!(
+            state
+                .config()
+                .profile("groq")
+                .unwrap()
+                .exclude_models
+                .is_empty()
+        );
     }
 
     #[test]

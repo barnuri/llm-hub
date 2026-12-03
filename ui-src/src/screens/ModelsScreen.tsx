@@ -65,9 +65,14 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
     [],
   );
 
+  const activeCount = useMemo(() => models.filter((model) => !model.llm_hub_excluded).length, [models]);
+
   const modelCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const { id } of models) {
+    for (const { id, llm_hub_excluded } of models) {
+      if (llm_hub_excluded) {
+        continue;
+      }
       const profile = profileOf(id);
       if (profile !== "") {
         counts.set(profile, (counts.get(profile) ?? 0) + 1);
@@ -131,7 +136,7 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
     <section className="tab active models">
       <div className="models-head">
         <span className="page-sub mono">
-          {formatNumber(models.length)} available · {formatNumber(profileCount)} profile{profileCount === 1 ? "" : "s"}
+          {formatNumber(activeCount)} available · {formatNumber(profileCount)} profile{profileCount === 1 ? "" : "s"}
         </span>
         <span className="dim models-hint">
           ids are what clients send as <code>model</code>
@@ -149,7 +154,7 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
                   aria-pressed={activeProfile === ""}
                   onClick={() => setQueryParam("profile", null)}
                 >
-                  All <span className="seg-count">{formatNumber(models.length)}</span>
+                  All <span className="seg-count">{formatNumber(activeCount)}</span>
                 </button>
                 {profileNames.map((name) => (
                   <button
@@ -193,18 +198,23 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
                   </tr>
                 </thead>
                 <tbody>
-                  {filtered.map(({ id, auto_tier, description, llm_hub_price, engine }) => {
+                  {filtered.map(({ id, auto_tier, description, llm_hub_price, engine, llm_hub_excluded }) => {
                     const profile = profileOf(id);
                     const copied = copiedId === id;
                     const longContext = longContextLabel(llm_hub_price);
                     const longTitle = longContextTitle(llm_hub_price);
                     return (
-                      <tr key={id}>
+                      <tr key={id} className={llm_hub_excluded ? "model-excluded" : undefined}>
                         <td>
                           <span className="model-id">
                             <span className="model-profile-part">{profile}/</span>
                             {id.slice(profile.length + 1)}
                           </span>
+                          {llm_hub_excluded ? (
+                            <Pill tone="neutral" title="The profile excludes this model: the hub hides it and refuses requests for it.">
+                              excluded
+                            </Pill>
+                          ) : null}
                           {auto_tier && description ? <p className="model-description dim">{description}</p> : null}
                         </td>
                         <td className="dim">{labelFor(profile)}</td>
@@ -248,7 +258,7 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
           )}
           <div className="models-foot">
             <span>
-              Showing {formatNumber(filtered.length)} of {formatNumber(models.length)}
+              Showing {formatNumber(filtered.length)} of {formatNumber(models.length)} ({formatNumber(models.length - activeCount)} excluded)
             </span>
             <span>
               Filter and profile stay in the URL{urlQuery ? ": " : ""}
@@ -280,7 +290,7 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
             <MediaFallbackPanel
               key={`${meta.media_fallback.enabled}-${meta.media_fallback.vision_model}-${meta.media_fallback.stt_model}-${meta.media_fallback.overridden_by_env}`}
               settings={meta.media_fallback}
-              modelIds={models.map((model) => model.id)}
+              modelIds={models.filter((model) => !model.llm_hub_excluded).map((model) => model.id)}
               readonly={meta.readonly}
               onSaved={onSaved}
               onToast={onToast}

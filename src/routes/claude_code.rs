@@ -102,6 +102,7 @@ mod tests {
     async fn profiles_query_limits_settings_and_keeps_auto_first() {
         let query = ProfilesQuery {
             profiles: Some("copilot,ivrit".to_string()),
+            include_excluded: None,
         };
 
         let Json(settings) =

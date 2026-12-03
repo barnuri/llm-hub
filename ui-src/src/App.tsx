@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { BugReportLink, RepoLink } from "./components/BugReportLink";
 import { Icon } from "./components/Icon";
@@ -88,7 +88,9 @@ export function App() {
   const [notificationsPending, setNotificationsPending] = useState<number | null>(null);
   const [meta, setMeta] = useState<HubMeta | null>(null);
   const [buildSha, setBuildSha] = useState("");
-  const [modelEntries, setModelEntries] = useState<readonly HubModel[]>([]);
+  // The Models tab also lists the models a profile excludes, greyed. Every other screen drops them.
+  const [listedEntries, setListedEntries] = useState<readonly HubModel[]>([]);
+  const modelEntries = useMemo(() => listedEntries.filter((model) => !model.llm_hub_excluded), [listedEntries]);
   const models = modelEntries.map((model) => model.id);
   const enabledProfiles = (meta?.profiles ?? []).filter((profile) => profile.enabled);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
@@ -121,8 +123,8 @@ export function App() {
     api<{ git_sha: string }>("/api/build")
       .then((build) => setBuildSha(build.git_sha.slice(0, 7)))
       .catch(() => setBuildSha(""));
-    api<ModelsResponse>("/v1/models")
-      .then((body) => setModelEntries(body.data))
+    api<ModelsResponse>("/v1/models?include_excluded=true")
+      .then((body) => setListedEntries(body.data))
       .catch(handleError);
   }, [handleError]);
 
@@ -343,7 +345,7 @@ export function App() {
             ) : null}
             {tab === "models" ? (
               <ModelsScreen
-                models={modelEntries}
+                models={listedEntries}
                 profiles={meta?.profiles ?? []}
                 meta={meta}
                 onCopy={copy}

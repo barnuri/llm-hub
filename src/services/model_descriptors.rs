@@ -210,6 +210,7 @@ mod tests {
             managed: None,
             copilot,
             keep_warm: true,
+            exclude_models: Vec::new(),
             first_byte_timeout_ms: None,
             tuner: crate::configs::LocalTunerConfig::default(),
             local: None,

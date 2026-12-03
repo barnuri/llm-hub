@@ -23,6 +23,9 @@ pub struct ProfileConfig {
     /// Keep this profile's idle prompt caches warm with pings. `LLM_HUB_<NAME>_KEEP_WARM`, on by
     /// default. The global `LLM_HUB_KEEP_WARM` switch still has the last word.
     pub keep_warm: bool,
+    /// Globs over this profile's bare model ids (`*` matches any run of characters). A match is removed from
+    /// routing, fallbacks, Smart Auto and every model list but the UI's. `LLM_HUB_<NAME>_EXCLUDE_MODELS`, comma-separated.
+    pub exclude_models: Vec<String>,
     /// Longest wait for the first byte of a streamed Smart Auto attempt on this profile.
     /// `LLM_HUB_<NAME>_FIRST_BYTE_TIMEOUT_MS`, env-only. It beats the global limit and applies to
     /// a local server too; `0` turns the limit off for this profile. `None` uses the global rule.
@@ -40,6 +43,14 @@ pub struct ProfileConfig {
 }
 
 impl ProfileConfig {
+    /// True when `model` (a bare id; a `[1m]` window alias is ignored) matches an `exclude_models` glob.
+    pub fn excludes_model(&self, model: &str) -> bool {
+        let bare = crate::schemas::model_context::strip_window_suffix(model).0;
+        self.exclude_models
+            .iter()
+            .any(|glob| crate::utils::glob::glob_matches(glob, bare))
+    }
+
     /// Label shown in the UI — `display_name` when set, otherwise `name`.
     pub fn label(&self) -> &str {
         self.display_name
@@ -87,12 +98,26 @@ mod tests {
             managed: None,
             copilot: None,
             keep_warm: true,
+            exclude_models: Vec::new(),
             first_byte_timeout_ms: None,
             tuner: crate::configs::LocalTunerConfig::default(),
             local: None,
             budget_monthly_usd: None,
             quota_cooldown: None,
         }
+    }
+
+    #[test]
+    fn excludes_model_matches_globs_and_ignores_a_window_alias() {
+        let mut p = profile("http://x");
+        assert!(!p.excludes_model("gpt-4o"));
+
+        p.exclude_models = vec!["gpt-4*".into(), "exact".into()];
+        assert!(p.excludes_model("gpt-4o"));
+        assert!(p.excludes_model("gpt-4o[1m]"));
+        assert!(p.excludes_model("exact"));
+        assert!(!p.excludes_model("exact-not"));
+        assert!(!p.excludes_model("llama"));
     }
 
     #[test]

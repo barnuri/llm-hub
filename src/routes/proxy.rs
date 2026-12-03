@@ -232,6 +232,9 @@ pub async fn get_model_by_id(
     let id = ModelId::parse(path).ok_or_else(|| {
         AppError::BadRequest(format!("model id must be <profile>/<model>, got: {path}"))
     })?;
+    if state.config().excludes_qualified(&id.qualified()) {
+        return Err(AppError::NotFound(format!("model \"{path}\" is excluded")));
+    }
     let target = format!("/v1/models/{}", id.model);
     let changed =
         headers_only_request_phase(&state, &Method::GET, parts.uri.path(), &parts.headers).await?;
@@ -302,7 +305,9 @@ pub(crate) async fn attempt_loop(
 
     let mut chain: Vec<ModelId> = vec![primary_id];
     for fallback in fallbacks {
-        if let Some(id) = ModelId::parse(&fallback) {
+        if let Some(id) =
+            ModelId::parse(&fallback).filter(|id| !config.excludes_qualified(&id.qualified()))
+        {
             chain.push(id);
         }
     }
@@ -2617,6 +2622,12 @@ fn parse_model_or_400(config: &crate::configs::HubConfig, raw: &str) -> Result<M
             profiles.join(", ")
         )));
     };
+    if config.excludes_qualified(&id.qualified()) {
+        return Err(AppError::NotFound(format!(
+            "model \"{}\" is excluded from profile {}",
+            id.model, id.profile
+        )));
+    }
     Ok(id)
 }
 
@@ -5147,6 +5158,28 @@ fn headermap_from_reqwest(headers: &reqwest::header::HeaderMap) -> HeaderMap {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_model_its_profile_excludes_is_not_found() {
+        let vars = std::collections::HashMap::from([
+            ("LLM_HUB_PROFILES".to_string(), "groq".to_string()),
+            (
+                "LLM_HUB_GROQ_BASE_URL".to_string(),
+                "https://api.groq.com/openai/v1".to_string(),
+            ),
+            (
+                "LLM_HUB_GROQ_EXCLUDE_MODELS".to_string(),
+                "gpt-4*".to_string(),
+            ),
+        ]);
+        let config = crate::configs::HubConfig::from_map(&vars).unwrap();
+
+        let err = super::parse_model_or_400(&config, "groq/gpt-4o").unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+        let err = super::parse_model_or_400(&config, "groq/gpt-4o[1m]").unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+        assert!(super::parse_model_or_400(&config, "groq/llama-3").is_ok());
+    }
+
     use std::collections::{BTreeMap, BTreeSet};
     use std::time::Duration;
 

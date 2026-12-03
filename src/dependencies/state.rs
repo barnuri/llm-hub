@@ -466,7 +466,10 @@ impl AppState {
 
     /// Swaps in the descriptors a model refresh built, and the cost scores they price to.
     /// Readers keep the snapshot they loaded.
-    pub fn set_model_descriptors(&self, descriptors: Vec<ModelDescriptor>) {
+    /// A model its profile excludes (`exclude_models`) is dropped, so no pool sees it.
+    pub fn set_model_descriptors(&self, mut descriptors: Vec<ModelDescriptor>) {
+        let config = self.config();
+        descriptors.retain(|descriptor| !config.excludes_qualified(&descriptor.qualified_id));
         let book = self.pricing_book();
         let ids = || {
             descriptors

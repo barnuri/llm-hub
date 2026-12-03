@@ -25,6 +25,8 @@ export interface HubModel {
   readonly auto_tier?: AutoTier;
   readonly llm_hub_price?: HubModelPrice;
   readonly engine?: LocalEngine;
+  /** The model's profile excludes it (`exclude_models`). Only `/v1/models?include_excluded=true` lists it. */
+  readonly llm_hub_excluded?: boolean;
 }
 
 export interface ProfileRow {
@@ -41,6 +43,8 @@ export interface ProfileRow {
   /** Keep this profile's idle prompt caches warm with pings (`LLM_HUB_<NAME>_KEEP_WARM`, on by default). */
   readonly keep_warm: boolean;
   readonly models: readonly string[];
+  /** Globs over bare model ids that the hub hides and refuses everywhere (`LLM_HUB_<NAME>_EXCLUDE_MODELS`). */
+  readonly exclude_models: readonly string[];
   readonly healthy: boolean | null;
   /** True for a managed profile whose local server is stopped on purpose and starts on the next request. */
   readonly idle?: boolean;

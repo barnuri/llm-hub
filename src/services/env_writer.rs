@@ -102,6 +102,12 @@ pub fn upsert_profile(
     if !profile.static_models.is_empty() {
         new_vars.push((format!("{upper}_MODELS"), profile.static_models.join(",")));
     }
+    if !profile.exclude_models.is_empty() {
+        new_vars.push((
+            format!("{upper}_EXCLUDE_MODELS"),
+            profile.exclude_models.join(","),
+        ));
+    }
     for (key, value) in new_vars {
         lines.push(format!("{PREFIX}{key}={value}"));
     }
@@ -285,6 +291,7 @@ mod tests {
             managed: None,
             copilot: None,
             keep_warm: true,
+            exclude_models: Vec::new(),
             first_byte_timeout_ms: None,
             tuner: crate::configs::LocalTunerConfig::default(),
             local: None,
@@ -491,6 +498,36 @@ mod tests {
             );
         }
         assert!(!content.contains("https://old"));
+    }
+
+    #[test]
+    fn upsert_writes_exclude_models_only_when_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(".env");
+        let mut profile = sample_profile();
+
+        upsert_profile(&path, &profile, &["groq".to_string()]).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("EXCLUDE_MODELS")
+        );
+
+        profile.exclude_models = vec!["gpt-4*".into(), "*-preview".into()];
+        upsert_profile(&path, &profile, &["groq".to_string()]).unwrap();
+        let set = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            set.contains("LLM_HUB_GROQ_EXCLUDE_MODELS=gpt-4*,*-preview"),
+            "{set}"
+        );
+
+        profile.exclude_models.clear();
+        upsert_profile(&path, &profile, &["groq".to_string()]).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("EXCLUDE_MODELS")
+        );
     }
 
     #[test]

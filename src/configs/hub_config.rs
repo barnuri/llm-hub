@@ -122,6 +122,14 @@ impl HubConfig {
         self.profiles.iter().find(|p| p.name == name)
     }
 
+    /// True when `qualified_id` (`<profile>/<model>`) matches its profile's `exclude_models`.
+    pub fn excludes_qualified(&self, qualified_id: &str) -> bool {
+        qualified_id
+            .split_once('/')
+            .and_then(|(profile, model)| Some((self.profile(profile)?, model)))
+            .is_some_and(|(profile, model)| profile.excludes_model(model))
+    }
+
     pub fn usage_source(&self, profile: &str) -> Option<UsageSource> {
         self.usage_sources.get(profile).copied()
     }
@@ -436,6 +444,12 @@ impl HubConfig {
             managed,
             copilot,
             keep_warm: get("KEEP_WARM").is_none_or(|v| !is_falsy(&v)),
+            exclude_models: get("EXCLUDE_MODELS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect(),
             first_byte_timeout_ms,
             tuner,
             local,
@@ -891,6 +905,39 @@ mod tests {
         let mut vars = base_vars();
         vars.remove("LLM_HUB_GROQ_BASE_URL");
         assert!(HubConfig::from_map(&vars).is_err());
+    }
+
+    #[test]
+    fn exclude_models_parse_and_match_globs_per_profile() {
+        let mut vars = base_vars();
+        vars.insert(
+            "LLM_HUB_GROQ_EXCLUDE_MODELS".into(),
+            " gpt-4*, *-preview ,".into(),
+        );
+        let cfg = HubConfig::from_map(&vars).unwrap();
+
+        assert_eq!(
+            cfg.profile("groq").unwrap().exclude_models,
+            vec!["gpt-4*", "*-preview"]
+        );
+        assert!(cfg.excludes_qualified("groq/gpt-4o"));
+        assert!(cfg.excludes_qualified("groq/gpt-4o[1m]"));
+        assert!(cfg.excludes_qualified("groq/x-preview"));
+        assert!(!cfg.excludes_qualified("groq/llama-3"));
+        assert!(
+            !cfg.excludes_qualified("openai/gpt-4o"),
+            "other profiles keep their models"
+        );
+        assert!(!cfg.excludes_qualified("hub/smart-auto-balance"));
+        assert!(!cfg.excludes_qualified("no-slash"));
+    }
+
+    #[test]
+    fn exclude_models_default_to_empty() {
+        let cfg = HubConfig::from_map(&base_vars()).unwrap();
+
+        assert!(cfg.profiles.iter().all(|p| p.exclude_models.is_empty()));
+        assert!(!cfg.excludes_qualified("groq/gpt-4o"));
     }
 
     #[test]

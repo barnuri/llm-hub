@@ -26,6 +26,8 @@ pub fn reload(state: &AppState) -> Result<ReloadKind, String> {
     }
     state.swap_config(next)?;
     state.clear_model_cache();
+    // Re-applies `exclude_models` to the descriptors Smart Auto reads before the next refresh.
+    state.set_model_descriptors(state.model_descriptors().iter().cloned().collect());
     Ok(ReloadKind::Hot)
 }
 
@@ -117,6 +119,7 @@ mod tests {
                 managed: None,
                 copilot: None,
                 keep_warm: true,
+                exclude_models: Vec::new(),
                 first_byte_timeout_ms: None,
                 tuner: crate::configs::LocalTunerConfig::default(),
                 local: None,

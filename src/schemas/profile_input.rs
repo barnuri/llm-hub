@@ -17,4 +17,6 @@ pub struct ProfileInput {
     /// Omitted on update => keep the profile's current setting; a new profile starts on.
     pub keep_warm: Option<bool>,
     pub models: Option<Vec<String>>,
+    /// Globs over bare model ids to exclude from everywhere. Omitted on update => keep the current list.
+    pub exclude_models: Option<Vec<String>>,
 }

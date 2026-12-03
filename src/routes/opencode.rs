@@ -102,6 +102,7 @@ mod tests {
         ]}));
         let query = ProfilesQuery {
             profiles: Some("one,off".into()),
+            include_excluded: None,
         };
 
         let Json(catalog) = super::catalog(State(state), Query(query), HeaderMap::new()).await;

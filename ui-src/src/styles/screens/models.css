@@ -87,6 +87,14 @@
   line-height: 1.5;
 }
 
+.models .model-excluded td {
+  opacity: 0.5;
+}
+
+.models .model-excluded .pill {
+  margin-left: 8px;
+}
+
 .models .model-profile-part {
   color: var(--muted);
 }

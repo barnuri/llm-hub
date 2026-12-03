@@ -45,6 +45,7 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
   const [baseUrl, setBaseUrl] = useState(existing?.base_url ?? "");
   const [apiKey, setApiKey] = useState("");
   const [staticModels, setStaticModels] = useState(existing?.models.join(",") ?? "");
+  const [excludeModels, setExcludeModels] = useState(existing?.exclude_models.join(",") ?? "");
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [keepWarm, setKeepWarm] = useState(existing?.keep_warm ?? true);
   const [errors, setErrors] = useState<FormErrors>({});
@@ -79,6 +80,7 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
           base_url: baseUrl.trim(),
           api_key: apiKey || undefined,
           models: staticModels.split(",").map((s) => s.trim()).filter(Boolean),
+          exclude_models: excludeModels.split(",").map((s) => s.trim()).filter(Boolean),
           enabled,
           keep_warm: keepWarm,
         }),
@@ -162,6 +164,16 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
             placeholder="empty, discovered from /v1/models"
             value={staticModels}
             onChange={(event) => setStaticModels(event.target.value)}
+          />
+        </div>
+        <div className="field">
+          <label htmlFor="f-exclude">Excluded models (comma list of globs, hidden and refused everywhere)</label>
+          <input
+            id="f-exclude"
+            className="input"
+            placeholder="gpt-4*, *-preview"
+            value={excludeModels}
+            onChange={(event) => setExcludeModels(event.target.value)}
           />
         </div>
         <div className="profile-form-foot">

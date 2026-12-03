@@ -164,6 +164,7 @@ The cache watch runs every five minutes over the last hour. `cache_miss_burst` w
 | `LLM_HUB_<NAME>_TIMEOUT_MS` | none | Deadline per attempt for this profile. |
 | `LLM_HUB_<NAME>_ENABLED` | `true` | `false` turns the profile off without deleting it. |
 | `LLM_HUB_<NAME>_KEEP_WARM` | `true` | `false` stops [keep-warm](#keep-warm) pings for this profile. |
+| `LLM_HUB_<NAME>_EXCLUDE_MODELS` | empty | Comma-separated globs over this profile's bare model ids (`*` matches any run of characters, `gpt-4*`). A match leaves routing, fallbacks, Smart Auto and every model list, and a request for it returns 404. Only the Models page lists it, greyed. The Profiles page edits it. |
 | `LLM_HUB_<NAME>_FIRST_BYTE_TIMEOUT_MS` | none | First-byte limit for a streamed Smart Auto attempt on this profile. It beats `LLM_HUB_FIRST_BYTE_TIMEOUT_MS`, applies to a local server too, and `0` turns the limit off for the profile. Env-only. |
 | `LLM_HUB_<NAME>_MODELS` | none | Comma-separated static models, for upstreams without `/v1/models` or while a managed process is stopped. |
 | `LLM_HUB_<NAME>_INPUT_USD_PER_1M` | global | Input price. |

@@ -55,6 +55,8 @@ const CONFIDENCE_SCALE: f64 = 100.0;
 #[into_params(parameter_in = Query)]
 pub struct ProfilesQuery {
     pub profiles: Option<String>,
+    /// `true` keeps the models a profile excludes, tagged `llm_hub_excluded`. Only `/v1/models` reads it.
+    pub include_excluded: Option<bool>,
 }
 
 #[utoipa::path(get, path = "/v1/models", tag = "models", summary = "List models", params(ProfilesQuery), responses((status = 200, description = "Merged model list with <profile>/<model> ids. Local entries include an `engine` field: `llama` or `mistralrs`.", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
@@ -63,7 +65,7 @@ pub async fn list_models(
     Query(query): Query<ProfilesQuery>,
     headers: HeaderMap,
 ) -> Json<Value> {
-    let mut payload = enabled_models(&state).await;
+    let mut payload = listed_models(&state, query.include_excluded.unwrap_or(false)).await;
     ProfileFilter::from_request(query.profiles.as_deref(), &headers).retain_models(&mut payload);
     crate::services::model_picker::sort_models(&mut payload, &state);
     if headers.contains_key(ANTHROPIC_VERSION_HEADER) {
@@ -75,12 +77,17 @@ pub async fn list_models(
 /// The cached model list, whatever its age, limited to enabled profiles.
 /// The background loop keeps it fresh, so only an empty cache fans out.
 pub async fn enabled_models(state: &AppState) -> Value {
+    listed_models(state, false).await
+}
+
+/// `enabled_models`, optionally keeping the models a profile excludes with `llm_hub_excluded: true`.
+async fn listed_models(state: &AppState, keep_excluded: bool) -> Value {
     let mut payload = match state.model_cache() {
         Some(cached) => cached.payload.clone(),
         None => refresh_models(state).await,
     };
     let config = state.config();
-    filter_enabled_models(&mut payload, &config.profiles);
+    filter_models(&mut payload, &config.profiles, keep_excluded);
     payload
 }
 
@@ -583,18 +590,44 @@ fn static_models(profile: &ProfileConfig) -> Vec<Value> {
 }
 
 fn filter_enabled_models(payload: &mut Value, profiles: &[ProfileConfig]) {
+    filter_models(payload, profiles, false);
+}
+
+/// Drops the models of disabled or unknown profiles. A model its profile excludes is dropped too,
+/// or kept with `llm_hub_excluded: true` when `keep_excluded` is set.
+fn filter_models(payload: &mut Value, profiles: &[ProfileConfig], keep_excluded: bool) {
     let Some(models) = payload.get_mut("data").and_then(Value::as_array_mut) else {
         return;
     };
 
-    models.retain(|model| {
+    models.retain_mut(|model| {
         let Some(owner) = model.get("owned_by").and_then(Value::as_str) else {
             return false;
         };
-        owner == HubSelector::NAMESPACE
-            || profiles
-                .iter()
-                .any(|profile| profile.enabled && profile.name == owner)
+        if owner == HubSelector::NAMESPACE {
+            return true;
+        }
+        let Some(profile) = profiles
+            .iter()
+            .find(|profile| profile.enabled && profile.name == owner)
+        else {
+            return false;
+        };
+        let id = model.get("id").and_then(Value::as_str).unwrap_or_default();
+        let bare = id
+            .strip_prefix(owner)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(id);
+        if !profile.excludes_model(bare) {
+            return true;
+        }
+        if !keep_excluded {
+            return false;
+        }
+        if let Some(entry) = model.as_object_mut() {
+            entry.insert("llm_hub_excluded".into(), json!(true));
+        }
+        true
     });
 }
 
@@ -1651,6 +1684,7 @@ mod tests {
     async fn profiles_query_limits_the_list() {
         let query = ProfilesQuery {
             profiles: Some("local".to_string()),
+            include_excluded: None,
         };
 
         let Json(payload) =
@@ -1689,6 +1723,7 @@ mod tests {
             managed: None,
             copilot: None,
             keep_warm: true,
+            exclude_models: Vec::new(),
             first_byte_timeout_ms: None,
             budget_monthly_usd: None,
             quota_cooldown: None,
@@ -1922,6 +1957,42 @@ mod tests {
         let models = static_models(&profile("llmgw", &["bedrock/anthropic.claude-sonnet-5"]));
         assert_eq!(models[0]["id"], "llmgw/bedrock/anthropic.claude-sonnet-5");
         assert!(models[0].get("max_input_tokens").is_none());
+    }
+
+    #[test]
+    fn excluded_models_are_dropped_or_kept_tagged_for_the_ui() {
+        let mut groq = profile("groq", &[]);
+        groq.exclude_models = vec!["gpt-4*".into()];
+        let profiles = vec![groq, profile("other", &[])];
+        let payload = json!({
+            "object": "list",
+            "data": [
+                {"id": "groq/gpt-4o", "owned_by": "groq"},
+                {"id": "groq/gpt-4o[1m]", "owned_by": "groq"},
+                {"id": "groq/llama", "owned_by": "groq"},
+                {"id": "other/gpt-4o", "owned_by": "other"},
+                {"id": "hub/smart-auto-balance", "owned_by": "hub"}
+            ]
+        });
+
+        let mut hidden = payload.clone();
+        filter_models(&mut hidden, &profiles, false);
+        assert_eq!(
+            ids(&hidden),
+            ["groq/llama", "other/gpt-4o", "hub/smart-auto-balance"]
+        );
+
+        let mut kept = payload;
+        filter_models(&mut kept, &profiles, true);
+        let tagged: Vec<&str> = kept["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|model| model["llm_hub_excluded"] == true)
+            .filter_map(|model| model["id"].as_str())
+            .collect();
+        assert_eq!(tagged, ["groq/gpt-4o", "groq/gpt-4o[1m]"]);
+        assert_eq!(ids(&kept).len(), 5);
     }
 
     #[test]
