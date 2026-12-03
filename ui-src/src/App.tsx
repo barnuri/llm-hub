@@ -97,6 +97,7 @@ export function App() {
   const [askKey, setAskKey] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
   const [restarting, setRestarting] = useState(false);
+  const [forceRestart, setForceRestart] = useState(false);
   const keyInput = useRef<HTMLInputElement>(null);
   const nextToastId = useRef(1);
 
@@ -187,7 +188,7 @@ export function App() {
   const restart = async () => {
     setConfirmRestart(false);
     try {
-      await api("/api/restart", { method: "POST" });
+      await api(`/api/restart${forceRestart ? "?force=true" : ""}`, { method: "POST" });
     } catch (err) {
       handleError(err);
       return;
@@ -279,7 +280,10 @@ export function App() {
             <BugReportLink />
             <ThemeToggle />
             {meta ? (
-              <button type="button" className="btn small danger" onClick={() => setConfirmRestart(true)}>
+              <button type="button" className="btn small danger" onClick={() => {
+                  setForceRestart(false);
+                  setConfirmRestart(true);
+                }}>
                 <Icon name="restart" />
                 Restart
               </button>
@@ -380,17 +384,31 @@ export function App() {
 
       {confirmRestart ? (
         <Modal
-          title="Restart llm-hub"
-          confirmLabel="Restart now"
+          title={forceRestart ? "Force restart llm-hub" : "Restart llm-hub (handoff)"}
+          confirmLabel={forceRestart ? "Force restart now" : "Hand off now"}
           danger
           onConfirm={restart}
           onCancel={() => setConfirmRestart(false)}
         >
           <p>
-            In-flight requests are drained, then the server restarts. Supervised installs (
-            <span className="mono">llm-hub service install</span>) come back via the supervisor; standalone
-            runs respawn themselves. Expect a few seconds of downtime.
+            {forceRestart ? (
+              <>
+                Runs <span className="mono">llm-hub service restart</span>: the service manager stops the hub
+                and starts it again. Requests still in flight are cut. Without an installed service, it falls
+                back to the handoff.
+              </>
+            ) : (
+              <>
+                Runs <span className="mono">llm-hub service handover</span>: a successor hub starts and takes
+                over once it serves, then this one drains and exits. Refused while inference requests are in
+                flight.
+              </>
+            )}
           </p>
+          <label className="check">
+            <input type="checkbox" checked={forceRestart} onChange={(e) => setForceRestart(e.target.checked)} />{" "}
+            Force restart: restart now and cut requests still in flight
+          </label>
         </Modal>
       ) : null}
 

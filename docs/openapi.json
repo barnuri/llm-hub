@@ -2986,7 +2986,7 @@
           {
             "name": "force",
             "in": "query",
-            "description": "Restart even while inference requests are in flight. Those requests are cut.",
+            "description": "Restart through the service manager even while inference requests are in flight. Those requests are cut.",
             "required": false,
             "schema": {
               "type": "boolean"

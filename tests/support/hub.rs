@@ -54,6 +54,7 @@ pub fn hub_command(dir: &std::path::Path, port: u16) -> Command {
         .current_dir(dir)
         .env("LLM_HUB_PORT", port.to_string())
         .env("LLM_HUB_AUTO_UPDATE", "0")
+        .env("LLM_HUB_PERSISTENT", "false")
         .env("LLM_HUB_NOTIFY_DESKTOP", "false")
         .env("LLM_HUB_EXIT_ON_STDIN_EOF", "1")
         .env("LLM_HUB_MANAGED_IDLE_CHECK_INTERVAL_MS", "50")
@@ -103,6 +104,8 @@ pub async fn start_hub_with_dir(
     let port = listener.local_addr().unwrap().port();
     for (key, value) in [
         ("LLM_HUB_AUTO_UPDATE", "0"),
+        // Persistence is on by default; a test hub must not share a database file unless it asks for one.
+        ("LLM_HUB_PERSISTENT", "false"),
         ("LLM_HUB_NOTIFY_DESKTOP", "false"),
         ("LLM_HUB_MANAGED_IDLE_CHECK_INTERVAL_MS", "50"),
         ("LLM_HUB_ENV_WATCH_INTERVAL_MS", "100"),

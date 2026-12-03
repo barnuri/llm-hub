@@ -5,11 +5,14 @@ use serde::Deserialize;
 use crate::consts::{GITHUB_REPO, VERSION};
 use crate::dependencies::state::AppState;
 use crate::services::source_install;
+use crate::services::update_level::UpdateLevel;
 use crate::services::update_status::{InstallPath, UpdateChange, UpdateResultKind};
 
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
     assets: Vec<Asset>,
 }
 
@@ -58,7 +61,8 @@ pub enum UpdateOutcome {
 /// everything else via the latest GitHub release binary.
 pub async fn self_update() -> Result<UpdateOutcome, String> {
     let current = crate::utils::exe::current_exe_resolved().map_err(|e| e.to_string())?;
-    Updater::system(current).self_update().await
+    let level = crate::services::update_level::UpdateLevel::from_env()?;
+    Updater::system(current, level).self_update().await
 }
 
 /// The report from one update check.
@@ -129,7 +133,7 @@ pub async fn check_now(state: &AppState, apply: bool) -> bool {
     };
     let report = match crate::utils::exe::current_exe_resolved() {
         Ok(current) => {
-            Updater::system(current)
+            Updater::system(current, state.config().update_level)
                 .check_and_maybe_update(apply, state.restart_notify().as_ref())
                 .await
         }
@@ -201,19 +205,25 @@ struct Updater<C> {
     current: PathBuf,
     latest_release_url: String,
     compare_url: String,
+    /// How far the update may move from the running version.
+    level: UpdateLevel,
     commands: C,
     is_supervised: fn() -> bool,
     handover: fn() -> futures_util::future::BoxFuture<'static, Result<(), String>>,
 }
 
 impl Updater<SystemCommands> {
-    fn system(current: PathBuf) -> Self {
+    fn system(current: PathBuf, level: UpdateLevel) -> Self {
         Self {
             current,
-            latest_release_url: format!(
-                "https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-            ),
+            latest_release_url: match level {
+                UpdateLevel::Major => {
+                    format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
+                }
+                _ => format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"),
+            },
             compare_url: format!("https://api.github.com/repos/{GITHUB_REPO}/compare"),
+            level,
             commands: SystemCommands,
             is_supervised: crate::services::restart::is_supervised,
             handover: || Box::pin(crate::services::handover::handover_if_running()),
@@ -241,7 +251,13 @@ impl<C: RepoCommands> Updater<C> {
             return self.update_from_source(&repo).await;
         }
 
-        let release = self.fetch_latest().await?;
+        let Some(release) = self.fetch_latest().await? else {
+            println!(
+                "no release inside the {} update level; waiting",
+                self.level.as_str()
+            );
+            return Ok(UpdateOutcome::AlreadyUpToDate);
+        };
         let latest = release_version_tag(&release.tag_name);
         if latest == release_version() {
             println!("already up to date (v{VERSION})");
@@ -286,9 +302,15 @@ impl<C: RepoCommands> Updater<C> {
                 .await;
         }
 
-        let release = match self.eligible_release().await {
+        let Some(release) = (match self.eligible_release().await {
             Ok(release) => release,
             Err(report) => return report,
+        }) else {
+            return CheckReport::new(
+                None,
+                UpdateResultKind::Skipped,
+                format!("no release inside the {} update level", self.level.as_str()),
+            );
         };
         let latest = release_version_tag(&release.tag_name);
         if latest == release_version() {
@@ -365,7 +387,7 @@ impl<C: RepoCommands> Updater<C> {
         report
     }
 
-    async fn eligible_release(&self) -> Result<Release, CheckReport> {
+    async fn eligible_release(&self) -> Result<Option<Release>, CheckReport> {
         match self.fetch_latest().await {
             Ok(release) => Ok(release),
             Err(error) => {
@@ -522,7 +544,7 @@ impl<C: RepoCommands> Updater<C> {
         Ok(!stdout.trim().is_empty())
     }
 
-    async fn fetch_latest(&self) -> Result<Release, String> {
+    async fn fetch_latest(&self) -> Result<Option<Release>, String> {
         let response = http_client()?
             .get(&self.latest_release_url)
             .send()
@@ -530,7 +552,32 @@ impl<C: RepoCommands> Updater<C> {
             .map_err(|e| e.to_string())?
             .error_for_status()
             .map_err(|e| e.to_string())?;
-        response.json::<Release>().await.map_err(|e| e.to_string())
+        if self.level == UpdateLevel::Major {
+            response
+                .json::<Release>()
+                .await
+                .map(Some)
+                .map_err(|e| e.to_string())
+        } else {
+            response
+                .json::<Vec<Release>>()
+                .await
+                .map(|releases| self.newest_in_level(releases))
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    /// The newest published release inside the update level, which may be the running one.
+    fn newest_in_level(&self, releases: Vec<Release>) -> Option<Release> {
+        let published: Vec<Release> = releases
+            .into_iter()
+            .filter(|release| !release.draft)
+            .collect();
+        let index = self.level.newest(
+            release_version(),
+            published.iter().map(|release| release.tag_name.as_str()),
+        )?;
+        published.into_iter().nth(index)
     }
 
     async fn fetch_changes(&self, latest_tag: &str) -> ChangeInfo {
@@ -919,6 +966,7 @@ mod tests {
                 .map_or_else(String::new, |(base, _)| format!("{base}/compare")),
             current,
             latest_release_url,
+            level: UpdateLevel::Major,
             commands,
             is_supervised,
             handover: || Box::pin(async { Ok(()) }),
@@ -981,6 +1029,15 @@ mod tests {
                     "browser_download_url": format!("{}/download/asset", server.uri()),
                 }],
             })))
+            .mount(server)
+            .await;
+    }
+
+    async fn serve_release_list(server: &MockServer, releases: serde_json::Value) {
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .and(header("user-agent", format!("llm-hub/{VERSION}").as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(releases))
             .mount(server)
             .await;
     }
@@ -1077,6 +1134,133 @@ mod tests {
 
         assert!(error.contains("404"), "{error}");
         assert_eq!(read(&updater.current), b"old binary");
+    }
+
+    fn running_parts() -> (u64, u64, u64) {
+        let mut parts = release_version()
+            .split('.')
+            .map(|part| part.parse::<u64>().unwrap());
+        (
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+            parts.next().unwrap(),
+        )
+    }
+
+    /// Serves one release for the next patch, minor and major version, each with its own binary.
+    async fn serve_level_releases(server: &MockServer) {
+        let (major, minor, patch) = running_parts();
+        let tags = [
+            ("patch", format!("v{major}.{minor}.{}", patch + 5)),
+            ("minor", format!("v{major}.{}.0", minor + 1)),
+            ("major", format!("v{}.0.0", major + 1)),
+        ];
+        let releases: Vec<serde_json::Value> = tags
+            .iter()
+            .map(|(name, tag)| {
+                json!({
+                    "tag_name": tag,
+                    "draft": false,
+                    "assets": [{
+                        "name": expected_asset_name(),
+                        "browser_download_url": format!("{}/download/{name}", server.uri()),
+                    }],
+                })
+            })
+            .collect();
+        serve_release_list(server, json!(releases)).await;
+        for (name, _) in tags {
+            Mock::given(method("GET"))
+                .and(path(format!("/download/{name}")))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(name.as_bytes().to_vec()))
+                .mount(server)
+                .await;
+        }
+    }
+
+    fn level_updater(dir: &Path, server: &MockServer, level: UpdateLevel) -> Updater<FakeCommands> {
+        let mut updater = updater(
+            installed_binary(dir, b"old binary"),
+            format!("{}/releases?per_page=100", server.uri()),
+            FakeCommands::clean(),
+            unsupervised,
+        );
+        updater.level = level;
+        updater
+    }
+
+    #[tokio::test]
+    async fn the_patch_and_minor_levels_install_the_newest_release_they_allow() {
+        for (level, installed) in [(UpdateLevel::Patch, "patch"), (UpdateLevel::Minor, "minor")] {
+            let server = MockServer::start().await;
+            serve_level_releases(&server).await;
+            let dir = tempfile::tempdir().unwrap();
+            let updater = level_updater(dir.path(), &server, level);
+
+            let outcome = updater.self_update().await;
+
+            assert_eq!(outcome, Ok(UpdateOutcome::Applied), "{level:?}");
+            assert_eq!(read(&updater.current), installed.as_bytes(), "{level:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_level_with_no_release_inside_it_keeps_the_running_version() {
+        let (major, minor, _) = running_parts();
+        let server = MockServer::start().await;
+        serve_release_list(
+            &server,
+            json!([
+                {"tag_name": format!("v{}.0.0", major + 1), "draft": false, "assets": []},
+                {"tag_name": format!("v{major}.{}.0", minor + 1), "draft": false, "assets": []},
+            ]),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = level_updater(dir.path(), &server, UpdateLevel::Patch);
+
+        let outcome = updater.self_update().await;
+
+        assert_eq!(outcome, Ok(UpdateOutcome::AlreadyUpToDate));
+        assert_eq!(read(&updater.current), b"old binary");
+    }
+
+    #[tokio::test]
+    async fn a_draft_release_is_never_picked_by_a_level() {
+        let (major, minor, patch) = running_parts();
+        let server = MockServer::start().await;
+        serve_release_list(
+            &server,
+            json!([{
+                "tag_name": format!("v{major}.{minor}.{}", patch + 1),
+                "draft": true,
+                "assets": [],
+            }]),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = level_updater(dir.path(), &server, UpdateLevel::Minor);
+
+        assert_eq!(
+            updater.self_update().await,
+            Ok(UpdateOutcome::AlreadyUpToDate)
+        );
+    }
+
+    #[test]
+    fn a_patch_or_minor_level_lists_releases_and_major_reads_the_latest_one() {
+        for (level, url) in [
+            (UpdateLevel::Major, "releases/latest"),
+            (UpdateLevel::Minor, "releases?per_page=100"),
+            (UpdateLevel::Patch, "releases?per_page=100"),
+        ] {
+            let updater = Updater::system(PathBuf::from("/opt/llm-hub/llm-hub"), level);
+            assert_eq!(
+                updater.latest_release_url,
+                format!("https://api.github.com/repos/{GITHUB_REPO}/{url}"),
+                "{level:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1595,7 +1779,7 @@ mod tests {
 
     #[test]
     fn the_system_updater_reads_the_latest_github_release() {
-        let updater = Updater::system(PathBuf::from("/opt/llm-hub/llm-hub"));
+        let updater = Updater::system(PathBuf::from("/opt/llm-hub/llm-hub"), UpdateLevel::Major);
 
         assert_eq!(
             updater.latest_release_url,

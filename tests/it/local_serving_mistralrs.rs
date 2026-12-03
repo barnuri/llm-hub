@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use hub::{HubProcess, start_process_hub};
+use hub::{InProcessHub, start_hub};
 
 /// The gate refusal prefix, as `command.rs` builds it.
 const REFUSED: &str = "the mistralrs engine refuses to start";
@@ -25,7 +25,7 @@ const REFUSED: &str = "the mistralrs engine refuses to start";
 struct Fixture {
     _dir: tempfile::TempDir,
     _models: Option<tempfile::TempDir>,
-    _hub: HubProcess,
+    _hub: InProcessHub,
     base: String,
 }
 
@@ -76,7 +76,7 @@ impl Fixture {
         for (key, value) in extra {
             vars.insert((*key).to_owned(), (*value).to_owned());
         }
-        let (hub, base) = start_process_hub(vars).await;
+        let (hub, base) = start_hub(vars).await;
         Fixture {
             _dir: dir,
             _models: None,

@@ -59,6 +59,8 @@ pub struct HubConfig {
     pub auto_update: bool,
     /// Validated `LLM_HUB_UPDATE_SCHEDULE` text.
     pub update_schedule: String,
+    /// `LLM_HUB_UPDATE_LEVEL`: how far an update may move. Defaults to major.
+    pub update_level: crate::services::update_level::UpdateLevel,
     /// Startup cutoffs from `LLM_HUB_CUTOFFS`.
     pub cutoffs: Option<String>,
     /// Reject individual Copilot endpoints and require business for native sessions.
@@ -299,7 +301,7 @@ impl HubConfig {
             config_readonly: get("CONFIG_READONLY").is_some_and(|v| is_truthy(&v)),
             bind: get("BIND").unwrap_or_else(|| DEFAULT_BIND.to_string()),
             port,
-            persistent: get("PERSISTENT").is_some_and(|v| is_truthy(&v)),
+            persistent: get("PERSISTENT").is_none_or(|v| !is_falsy(&v)),
             store_kind: get("STORE").unwrap_or_else(|| "sqlite".to_string()),
             store_path: get("STORE_PATH").filter(|v| !v.is_empty()),
             auto_update: get("AUTO_UPDATE").is_none_or(|v| !is_falsy(&v)),
@@ -310,6 +312,13 @@ impl HubConfig {
                     .map_err(|error| format!("LLM_HUB_UPDATE_SCHEDULE {error}"))?;
                 schedule
             },
+            update_level: get("UPDATE_LEVEL").map_or_else(
+                || Ok(crate::services::update_level::UpdateLevel::default()),
+                |level| {
+                    crate::services::update_level::UpdateLevel::parse(&level)
+                        .map_err(|error| format!("LLM_HUB_UPDATE_LEVEL: {error}"))
+                },
+            )?,
             cutoffs: get("CUTOFFS").filter(|value| !value.is_empty()),
             copilot_business_only,
             stream_role_inject: get("STREAM_ROLE").is_none_or(|v| !is_falsy(&v)),
@@ -790,8 +799,18 @@ mod tests {
         assert_eq!(cfg.master_key, None);
         assert!(!cfg.config_readonly);
         assert_eq!(cfg.bind, DEFAULT_BIND);
-        assert!(!cfg.persistent);
+        assert!(cfg.persistent);
         assert_eq!(cfg.store_kind, "sqlite");
+    }
+
+    #[test]
+    fn persistence_turns_off_only_by_an_explicit_falsy_value() {
+        for (value, expected) in [("false", false), ("0", false), ("true", true), ("1", true)] {
+            let mut vars = base_vars();
+            vars.insert("LLM_HUB_PERSISTENT".into(), value.into());
+            let cfg = HubConfig::from_map(&vars).unwrap();
+            assert_eq!(cfg.persistent, expected, "LLM_HUB_PERSISTENT={value}");
+        }
     }
 
     #[test]
@@ -1049,6 +1068,27 @@ mod tests {
     fn auto_update_defaults_on() {
         let cfg = HubConfig::from_map(&base_vars()).unwrap();
         assert!(cfg.auto_update);
+    }
+
+    #[test]
+    fn update_level_defaults_to_major_and_validates_config() {
+        use crate::services::update_level::UpdateLevel;
+        assert_eq!(
+            HubConfig::from_map(&base_vars()).unwrap().update_level,
+            UpdateLevel::Major
+        );
+        let mut vars = base_vars();
+        vars.insert("LLM_HUB_UPDATE_LEVEL".into(), "Minor".into());
+        assert_eq!(
+            HubConfig::from_map(&vars).unwrap().update_level,
+            UpdateLevel::Minor
+        );
+        vars.insert("LLM_HUB_UPDATE_LEVEL".into(), "weekly".into());
+        assert!(
+            HubConfig::from_map(&vars)
+                .unwrap_err()
+                .contains("invalid update level")
+        );
     }
 
     #[test]

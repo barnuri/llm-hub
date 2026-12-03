@@ -142,6 +142,7 @@ mod tests {
             store_path: None,
             auto_update: false,
             update_schedule: crate::services::update_schedule::DEFAULT_SCHEDULE.into(),
+            update_level: crate::services::update_level::UpdateLevel::default(),
             cutoffs: None,
             copilot_business_only: false,
             stream_role_inject: true,
