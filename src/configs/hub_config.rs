@@ -433,23 +433,13 @@ impl HubConfig {
             extra_headers,
             timeout_ms,
             enabled: get("ENABLED").is_none_or(|v| is_truthy(&v)),
-            static_models: get("MODELS")
-                .unwrap_or_default()
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
+            static_models: comma_list(get("MODELS")),
             pricing,
             model_prices,
             managed,
             copilot,
             keep_warm: get("KEEP_WARM").is_none_or(|v| !is_falsy(&v)),
-            exclude_models: get("EXCLUDE_MODELS")
-                .unwrap_or_default()
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect(),
+            exclude_models: comma_list(get("EXCLUDE_MODELS")),
             first_byte_timeout_ms,
             tuner,
             local,
@@ -596,6 +586,15 @@ fn split_list(list: &str) -> Vec<String> {
     list.split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// The trimmed, non-empty items of a comma-separated variable.
+fn comma_list(raw: Option<String>) -> Vec<String> {
+    raw.unwrap_or_default()
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
         .collect()
 }
 

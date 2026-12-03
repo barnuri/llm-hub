@@ -589,10 +589,6 @@ fn static_models(profile: &ProfileConfig) -> Vec<Value> {
         .collect()
 }
 
-fn filter_enabled_models(payload: &mut Value, profiles: &[ProfileConfig]) {
-    filter_models(payload, profiles, false);
-}
-
 /// Drops the models of disabled or unknown profiles. A model its profile excludes is dropped too,
 /// or kept with `llm_hub_excluded: true` when `keep_excluded` is set.
 fn filter_models(payload: &mut Value, profiles: &[ProfileConfig], keep_excluded: bool) {
@@ -1909,7 +1905,7 @@ mod tests {
             {"id": "off/m", "owned_by": "off"},
         ]});
 
-        filter_enabled_models(&mut payload, &[profile("local", &[])]);
+        filter_models(&mut payload, &[profile("local", &[])], false);
 
         assert_eq!(ids(&payload), ["hub/smart-auto-balance"]);
     }
@@ -2010,7 +2006,7 @@ mod tests {
             ]
         });
 
-        filter_enabled_models(&mut payload, &profiles);
+        filter_models(&mut payload, &profiles, false);
 
         assert_eq!(
             payload,
