@@ -248,7 +248,10 @@ impl Converter<'_> {
             match &result {
                 Ok(text) => self.remember(&key, &job, text),
                 Err(reason) => {
-                    tracing::warn!(kind = job.kind().as_str(), "media fallback failed: {reason}");
+                    tracing::warn!(
+                        kind = job.kind().as_str(),
+                        "media fallback failed: {reason}"
+                    );
                     self.state
                         .media_cache()
                         .record_failure(key.clone(), reason.clone());
