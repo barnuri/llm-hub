@@ -214,11 +214,14 @@ impl Converter<'_> {
             if let Plan::Convert { key, job } = plan
                 && seen.insert(key)
             {
-                match cache.get(key) {
-                    Some(text) => {
+                match (cache.get(key), cache.recent_failure(key)) {
+                    (Some(text), _) => {
                         found.insert(key.clone(), Ok(text));
                     }
-                    None => missing.push((key, job)),
+                    (None, Some(reason)) => {
+                        found.insert(key.clone(), Err(reason));
+                    }
+                    (None, None) => missing.push((key, job)),
                 }
             }
         }
@@ -244,10 +247,12 @@ impl Converter<'_> {
         for (key, job, result) in join_all(runs).await {
             match &result {
                 Ok(text) => self.remember(&key, &job, text),
-                Err(reason) => tracing::warn!(
-                    kind = job.kind().as_str(),
-                    "media fallback failed: {reason}"
-                ),
+                Err(reason) => {
+                    tracing::warn!(kind = job.kind().as_str(), "media fallback failed: {reason}");
+                    self.state
+                        .media_cache()
+                        .record_failure(key.clone(), reason.clone());
+                }
             }
             found.insert(key, result);
         }
@@ -548,6 +553,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         panic!("the caption was never saved");
+    }
+
+    #[tokio::test]
+    async fn a_failed_caption_is_not_requested_again_for_the_same_image() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/vision/chat/completions"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let state = state_with(&server, &[], None);
+
+        let first = converted_parts(&state, json!([image(PNG)])).await;
+        let second = converted_parts(&state, json!([image(PNG)])).await;
+
+        assert_eq!(first, second);
+        assert_eq!(first[0]["text"], "[image omitted: HTTP 500]");
     }
 
     #[tokio::test]
