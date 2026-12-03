@@ -348,6 +348,7 @@ mod tests {
         let _ = std::fs::remove_file(pid_file(bind));
     }
 
+    #[cfg(unix)]
     #[test]
     fn own_pid_is_a_running_server() {
         let bind = "127.0.0.1:3";
