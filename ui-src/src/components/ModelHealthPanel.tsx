@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { api } from "../lib/api";
-import { formatMs, formatNumber } from "../lib/format";
+import { formatHourMinute, formatMs, formatNumber } from "../lib/format";
 import { useLive } from "../lib/live";
 import type { ModelHealthRow, ModelHealthSnapshot } from "../lib/types";
 import { ModelName } from "./ModelName";
@@ -21,7 +21,7 @@ function failureText(row: ModelHealthRow): string {
 }
 
 function untilText(untilMs: number | null): string {
-  return untilMs === null ? "" : ` until ${new Date(untilMs).toLocaleTimeString()}`;
+  return untilMs === null ? "" : ` until ${formatHourMinute(untilMs)}`;
 }
 
 function StatusPill({ row }: { readonly row: ModelHealthRow }) {

@@ -1,11 +1,31 @@
-// Local time zone, always 24-hour: the backend sends UTC, and an en-US browser would show 12-hour.
-const TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
+// The backend sends UTC. The browser shows the local time zone, 24-hour, and the user's date order.
+// Israel uses en-GB because he-IL prints dots (03.12.2026); en-GB prints DD/MM/YYYY.
+const ISRAEL_REGION = /-IL\b/i;
+
+/** The Intl locale for a browser language tag. Israel gets en-GB, the only Intl locale that prints DD/MM/YYYY. */
+export function displayLocaleFor(language: string | undefined): string | undefined {
+  return language && ISRAEL_REGION.test(language) ? "en-GB" : undefined;
+}
+
+const LOCALE = displayLocaleFor(typeof navigator === "undefined" ? undefined : navigator.language);
+const TIME_FORMAT = new Intl.DateTimeFormat(LOCALE, {
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
   hourCycle: "h23",
 });
-const DAY_FORMAT = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DAY_FORMAT = new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric" });
+const DATE_FORMAT = new Intl.DateTimeFormat(LOCALE, { day: "2-digit", month: "2-digit", year: "numeric" });
+const HOUR_MINUTE_FORMAT = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const WEEKDAY_DAY_FORMAT = new Intl.DateTimeFormat(LOCALE, { weekday: "short", day: "numeric" });
+
+export function formatHourMinute(tsMs: number): string {
+  return HOUR_MINUTE_FORMAT.format(tsMs);
+}
+
+export function formatWeekdayDay(tsMs: number): string {
+  return WEEKDAY_DAY_FORMAT.format(tsMs);
+}
 
 export function formatTime(tsMs: number): string {
   return TIME_FORMAT.format(tsMs);
@@ -21,7 +41,7 @@ export function formatDateTime(tsMs: number): string {
 }
 
 export function formatDate(tsMs: number): string {
-  return new Date(tsMs).toLocaleDateString();
+  return DATE_FORMAT.format(tsMs);
 }
 
 export function formatNumber(value: number, digits = 0): string {

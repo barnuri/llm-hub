@@ -20,7 +20,7 @@ import {
 } from "../components/UsageModelChart";
 import { api } from "../lib/api";
 import { latencyHeat, ttftHeat } from "../lib/colors";
-import { formatDate, formatDateTime, formatMs, formatNumber, formatPct, formatUsd } from "../lib/format";
+import { formatDate, formatDateTime, formatHourMinute, formatMs, formatNumber, formatPct, formatUsd } from "../lib/format";
 import { useFreshKeys, useLive } from "../lib/live";
 import { navigate, setQueryParam } from "../lib/router";
 import { formatBucket, type SeriesBucket, stackByUpstream, type UpstreamStacks } from "../lib/series";
@@ -183,7 +183,7 @@ function quotaReset(quota: CopilotQuota): string | null {
 }
 
 function formatClock(date: Date): string {
-  return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return formatHourMinute(date.getTime());
 }
 
 function hoverReadout(stacks: UpstreamStacks, index: number | null, bucket: SeriesBucket): string | null {

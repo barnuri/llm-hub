@@ -1,3 +1,4 @@
+import { formatHourMinute, formatWeekdayDay } from "./format";
 import type { SeriesPoint } from "./types";
 
 export type SeriesBucket = "hour" | "day";
@@ -27,11 +28,10 @@ const NAMED_UPSTREAMS = 2;
 const REST_KEY = "__rest__";
 
 export function formatBucket(tsMs: number, bucket: SeriesBucket): string {
-  const date = new Date(tsMs);
   if (bucket === "hour") {
-    return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return formatHourMinute(tsMs);
   }
-  return date.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+  return formatWeekdayDay(tsMs);
 }
 
 export function uniqueTimes(series: readonly SeriesPoint[]): number[] {
