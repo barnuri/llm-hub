@@ -201,10 +201,27 @@ pub fn pid_alive(pid: u32) -> bool {
     rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// Whether process `pid` exists. Windows has no signal 0, so the check reports no process.
-#[cfg(not(unix))]
-pub fn pid_alive(_pid: u32) -> bool {
-    false
+/// Whether process `pid` is still running. Windows opens the process and reads its exit code.
+#[cfg(windows)]
+pub fn pid_alive(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return false;
+    }
+    // SAFETY: opens a query-only handle, reads one exit code into a local, then closes the handle.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return false;
+        }
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(handle, &raw mut code) != 0;
+        CloseHandle(handle);
+        ok && code == STILL_ACTIVE as u32
+    }
 }
 
 /// The PID of a live hub other than this process, serving `bind`.
@@ -348,6 +365,7 @@ mod tests {
         let _ = std::fs::remove_file(pid_file(bind));
     }
 
+    // Windows reports no process from `pid_alive`, so only Unix can see its own pid as running.
     #[cfg(unix)]
     #[test]
     fn own_pid_is_a_running_server() {
@@ -365,7 +383,6 @@ mod tests {
         let _ = std::fs::remove_file(pid_file(bind));
     }
 
-    #[cfg(unix)]
     #[test]
     fn this_process_is_alive() {
         assert!(pid_alive(std::process::id()));

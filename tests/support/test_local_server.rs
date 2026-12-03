@@ -13,6 +13,17 @@ fn argument_value(arguments: &[String], name: &str) -> Option<String> {
     arguments.get(index + 1).cloned()
 }
 
+/// Where a test fixture reads a side file: the variable when set, else `file` in the folder that holds
+/// `models/` and `registry.txt`. The folder fallback lets an in-process hub, which cannot set the
+/// fake server's environment, still log spawns and bodies.
+fn side_file(variable: &str, file: &str, model: Option<&str>) -> Option<PathBuf> {
+    if let Ok(path) = std::env::var(variable) {
+        return Some(PathBuf::from(path));
+    }
+    let root = std::path::Path::new(model?).parent()?.parent()?;
+    root.join("registry.txt").exists().then(|| root.join(file))
+}
+
 fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     let mut bytes = Vec::new();
     let mut buffer = [0; 4096];
@@ -87,7 +98,7 @@ fn main() {
             eprintln!("{message}");
             std::process::exit(4);
         }
-        if let Ok(spawn_log) = std::env::var("SPAWN_LOG") {
+        if let Some(spawn_log) = side_file("SPAWN_LOG", "spawns.txt", Some(model)) {
             let model_name = std::path::Path::new(model)
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -96,7 +107,7 @@ fn main() {
             let _ = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(PathBuf::from(spawn_log))
+                .open(spawn_log)
                 .and_then(|mut file| file.write_all(line.as_bytes()));
         }
         eprintln!("fake llama stderr");
@@ -148,11 +159,11 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
             write_response(&mut stream, "400 Bad Request", None, b"bad template");
             return;
         }
-        if let Ok(body_log) = std::env::var("BODY_LOG") {
+        if let Some(body_log) = side_file("BODY_LOG", "bodies.txt", model) {
             let _ = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)
-                .open(PathBuf::from(body_log))
+                .open(body_log)
                 .and_then(|mut file| file.write_all(format!("{body_text}\n").as_bytes()));
         }
         let slow_at = std::env::var("TEST_LOCAL_GATE_SLOW_AT")
@@ -167,7 +178,7 @@ fn handle(mut stream: TcpStream, model: Option<&str>) {
                     .is_some_and(|name| name.starts_with("slow-"))
             })
         {
-            hold_slow_request();
+            hold_slow_request(model);
         }
         if body_text.contains("\"stream\":true") {
             let stream_body: &[u8] = if env_flag("TEST_LOCAL_GATE_EMPTY") {
@@ -210,12 +221,11 @@ fn gate_failure() -> Option<String> {
 
 /// Holds a request for a `slow` model: until the file named by `SLOW_RELEASE_FILE` exists (at most
 /// 30 s), or for 3 s when it is unset.
-fn hold_slow_request() {
-    let Ok(release) = std::env::var("SLOW_RELEASE_FILE") else {
+fn hold_slow_request(model: Option<&str>) {
+    let Some(release) = side_file("SLOW_RELEASE_FILE", "release-slow", model) else {
         thread::sleep(Duration::from_secs(3));
         return;
     };
-    let release = std::path::PathBuf::from(release);
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while !release.exists() && std::time::Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
