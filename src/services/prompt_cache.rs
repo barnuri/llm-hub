@@ -2,6 +2,8 @@
 //! an existing block or message, or one body field. It never changes the prompt text, the order
 //! of tools, system or messages, so the cached prefix stays the same.
 
+use std::fmt::Write;
+
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -26,6 +28,10 @@ pub enum CacheHint {
     BedrockChat,
     /// `OpenAI`-style body: a `prompt_cache_key` that routes the request to the same cache.
     PromptKey(String),
+    /// `OpenAI`-style body with no client key: a `prompt_cache_key` the hub derives from the caller's
+    /// session and the body's stream key (system prompt and tool names), so one conversation
+    /// stream always reaches the same cache.
+    StreamKey(Option<String>),
 }
 
 impl CacheHint {
@@ -36,6 +42,7 @@ impl CacheHint {
             CacheHint::CopilotChat => mark_copilot_chat(body),
             CacheHint::BedrockChat => mark_bedrock_chat(body),
             CacheHint::PromptKey(key) => set_prompt_key(body, key),
+            CacheHint::StreamKey(session) => set_stream_key(body, session.as_deref()),
         }
     }
 }
@@ -80,6 +87,40 @@ pub fn stream_slot(session: Option<&str>, stream: &str, slots: u64) -> u64 {
     let mut first = [0; 8];
     first.copy_from_slice(&digest[..8]);
     u64::from_be_bytes(first) % slots.max(1)
+}
+
+/// Sets `prompt_cache_key` to `hub-` and 32 hex characters of a SHA-256 over the session and the
+/// stream key. A body with no stream key (no system prompt and no tools) gets no key, because a
+/// key shared by unrelated prompts only spreads them over one cache shard.
+fn set_stream_key(body: &mut Value, session: Option<&str>) {
+    let unset = body
+        .as_object()
+        .is_some_and(|object| object.get(CACHE_KEY).is_none_or(Value::is_null));
+    if !unset {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(body) else {
+        return;
+    };
+    let Some(shape) = PromptShape::from_body(&bytes) else {
+        return;
+    };
+    let Some(stream) = shape
+        .stream_key
+        .filter(|_| shape.system_chars > 0 || shape.tool_count > 0)
+    else {
+        return;
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(session.unwrap_or_default().as_bytes());
+    hasher.update([0]);
+    hasher.update(stream.as_bytes());
+    let digest: [u8; 32] = hasher.finalize().into();
+    let hex = digest[..16].iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    });
+    set_prompt_key(body, &format!("hub-{hex}"));
 }
 
 fn set_prompt_key(body: &mut Value, key: &str) {
@@ -477,6 +518,51 @@ mod tests {
             stream_slot(Some("ses-main"), "main", 8),
             stream_slot(Some("ses-other"), "main", 8)
         );
+    }
+
+    fn azure_body(user: &str) -> Value {
+        json!({"model": "m", "messages": [
+            {"role": "system", "content": "You are a coding agent."},
+            {"role": "user", "content": user}
+        ]})
+    }
+
+    #[test]
+    fn stream_key_is_stable_per_stream_and_changes_with_session() {
+        let key = |session: Option<&str>, user: &str| {
+            let mut body = azure_body(user);
+            CacheHint::StreamKey(session.map(str::to_owned)).apply(&mut body);
+            body["prompt_cache_key"].as_str().map(str::to_owned)
+        };
+        let first = key(Some("s1"), "one").unwrap();
+        assert!(first.starts_with("hub-") && first.len() == 36);
+        assert_eq!(key(Some("s1"), "two"), Some(first.clone()));
+        assert_ne!(key(Some("s2"), "one"), Some(first.clone()));
+        assert_ne!(key(None, "one"), Some(first));
+    }
+
+    #[test]
+    fn stream_key_never_changes_the_prompt_or_a_client_key() {
+        let hint = CacheHint::StreamKey(None);
+        let mut body = azure_body("hi");
+        hint.apply(&mut body);
+        body.as_object_mut().unwrap().remove("prompt_cache_key");
+        assert_eq!(body, azure_body("hi"));
+        let mut own = azure_body("hi");
+        own["prompt_cache_key"] = json!("mine");
+        hint.apply(&mut own);
+        assert_eq!(own["prompt_cache_key"], "mine");
+    }
+
+    #[test]
+    fn stream_key_skips_a_body_with_no_stream_and_non_objects() {
+        let hint = CacheHint::StreamKey(Some("s".into()));
+        let mut bare = json!({"model": "m", "messages": [{"role": "user", "content": "x"}]});
+        hint.apply(&mut bare);
+        assert!(bare.get("prompt_cache_key").is_none());
+        let mut array = json!([]);
+        hint.apply(&mut array);
+        assert_eq!(array, json!([]));
     }
 
     #[test]

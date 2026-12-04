@@ -1949,6 +1949,13 @@ impl<'a> AttemptBodies<'a> {
                 return Some(CacheHint::BedrockChat);
             }
         }
+        if self.route == RouteKind::OpenAi
+            && sent_id.profile == "llmgw"
+            && sent_id.model.starts_with("azure/")
+            && (chat || path.ends_with(RESPONSES_ENDPOINT))
+        {
+            return Some(CacheHint::StreamKey(claude_code_session_id(&self.headers)));
+        }
         if chat && sent_id.model.starts_with(CLAUDE_MODEL_PREFIX) {
             return is_copilot_profile(state, sent_id).then_some(CacheHint::CopilotChat);
         }
@@ -5893,7 +5900,14 @@ mod tests {
             let requests = upstream.received_requests().await.unwrap();
             let request = requests.last().unwrap();
             assert_eq!(request.url.path(), path);
-            assert_eq!(request.body_json::<Value>().unwrap(), body, "{id} {path}");
+            let mut sent = request.body_json::<Value>().unwrap();
+            // Azure models get a hub-derived `prompt_cache_key` and nothing else.
+            if id.starts_with("llmgw/azure/") {
+                let key = sent["prompt_cache_key"].as_str().unwrap_or_default();
+                assert!(key.starts_with("hub-"), "{id} {path}");
+                sent.as_object_mut().unwrap().remove("prompt_cache_key");
+            }
+            assert_eq!(sent, body, "{id} {path}");
         }
         assert_eq!(
             upstream.received_requests().await.unwrap().len(),
