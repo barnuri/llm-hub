@@ -352,6 +352,10 @@ impl HubConfig {
         Ok((config, profile_errors))
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one env var per profile knob, splitting it would scatter the parsing"
+    )]
     fn parse_profile(
         name: &str,
         vars: &HashMap<String, String>,

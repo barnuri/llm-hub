@@ -5818,6 +5818,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "covers three profiles and both cache-hint branches in one readable test"
+    )]
     async fn bedrock_chat_cache_auto_detects_for_any_profile_and_a_pin_overrides_it() {
         use std::collections::HashMap;
 
