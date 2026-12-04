@@ -1723,6 +1723,7 @@ mod tests {
             first_byte_timeout_ms: None,
             budget_monthly_usd: None,
             quota_cooldown: None,
+            bedrock_chat_cache: None,
             local: None,
             tuner: crate::configs::local_tuner_config::LocalTunerConfig::default(),
         }

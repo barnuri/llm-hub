@@ -457,6 +457,16 @@ impl HubConfig {
                 &format!("{upper}_BUDGET_MONTHLY_USD"),
             )?,
             quota_cooldown,
+            bedrock_chat_cache: match get("BEDROCK_CHAT_CACHE").filter(|v| !v.is_empty()) {
+                None => None,
+                Some(v) if is_truthy(&v) => Some(true),
+                Some(v) if is_falsy(&v) => Some(false),
+                Some(v) => {
+                    return Err(format!(
+                        "LLM_HUB_{upper}_BEDROCK_CHAT_CACHE is not true/false: {v}"
+                    ));
+                }
+            },
         })
     }
 }

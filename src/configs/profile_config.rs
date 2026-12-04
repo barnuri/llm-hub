@@ -40,6 +40,11 @@ pub struct ProfileConfig {
     /// How long an out-of-credits response cools this profile. `None` means this profile does not
     /// cool itself. An unset `LLM_HUB_<NAME>_QUOTA_COOLDOWN_SECS` uses the global value.
     pub quota_cooldown: Option<Duration>,
+    /// Whether a Claude chat-completions request on this profile gets Bedrock-style
+    /// `cache_control` breakpoints instead of a `prompt_cache_key`. `LLM_HUB_<NAME>_BEDROCK_CHAT_CACHE`,
+    /// `true`/`false`. `None` auto-detects: on for any non-Copilot profile whenever the sent model
+    /// looks like Bedrock Claude (`bedrock/claude-*` or `anthropic.claude-*`).
+    pub bedrock_chat_cache: Option<bool>,
 }
 
 impl ProfileConfig {
@@ -104,6 +109,7 @@ mod tests {
             local: None,
             budget_monthly_usd: None,
             quota_cooldown: None,
+            bedrock_chat_cache: None,
         }
     }
 

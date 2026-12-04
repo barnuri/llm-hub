@@ -355,6 +355,7 @@ fn upsert_profile_apply(
         local: existing.and_then(|p| p.local.clone()),
         budget_monthly_usd: existing.and_then(|p| p.budget_monthly_usd),
         quota_cooldown: existing.and_then(|p| p.quota_cooldown),
+        bedrock_chat_cache: existing.and_then(|p| p.bedrock_chat_cache),
     };
     if !profile.base_url.starts_with("http://") && !profile.base_url.starts_with("https://") {
         return Err(AppError::BadRequest(

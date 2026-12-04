@@ -744,6 +744,7 @@ mod tests {
             local: None,
             budget_monthly_usd: None,
             quota_cooldown: None,
+            bedrock_chat_cache: None,
         };
         let shared = TokenRates {
             input_per_1m: 5.0,

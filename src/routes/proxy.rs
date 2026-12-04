@@ -1937,7 +1937,7 @@ impl<'a> AttemptBodies<'a> {
         let chat = path.ends_with(CHAT_ENDPOINT);
         if self.route == RouteKind::OpenAi
             && matches!(path, CHAT_ENDPOINT | ANTHROPIC_UPSTREAM_PATH)
-            && sent_id.profile == "llmgw"
+            && bedrock_chat_cache_profile(state, sent_id)
         {
             let model = sent_id
                 .model
@@ -1950,7 +1950,6 @@ impl<'a> AttemptBodies<'a> {
             }
         }
         if self.route == RouteKind::OpenAi
-            && sent_id.profile == "llmgw"
             && sent_id.model.starts_with("azure/")
             && (chat || path.ends_with(RESPONSES_ENDPOINT))
         {
@@ -4761,6 +4760,17 @@ fn is_copilot_profile(state: &AppState, model_id: &ModelId) -> bool {
         .is_some_and(|found| found.copilot.is_some())
 }
 
+/// Whether `model_id`'s profile gets Bedrock-style `cache_control` breakpoints on chat
+/// completions: `LLM_HUB_<NAME>_BEDROCK_CHAT_CACHE` when set, otherwise auto-detected for any
+/// non-Copilot profile (the caller already checks the model id against the Bedrock Claude shape).
+/// Never gated by profile name.
+fn bedrock_chat_cache_profile(state: &AppState, model_id: &ModelId) -> bool {
+    state
+        .config()
+        .profile(&model_id.profile)
+        .is_some_and(|p| p.bedrock_chat_cache.unwrap_or_else(|| p.copilot.is_none()))
+}
+
 /// True when a rejection on `upstream_path` speaks for `upstream_id`'s stored limit: native
 /// `/v1/messages` and `count_tokens` for Claude, `/responses` for any other model.
 fn teaches_stored_limit(upstream_path: &str, upstream_id: &str) -> bool {
@@ -5808,7 +5818,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bedrock_chat_cache_hint_reaches_only_the_llmgw_claude_chat_upstream() {
+    async fn bedrock_chat_cache_auto_detects_for_any_profile_and_a_pin_overrides_it() {
         use std::collections::HashMap;
 
         use serde_json::json;
@@ -5822,7 +5832,7 @@ mod tests {
             .await;
         let state = AppState::with_seams(
             crate::configs::HubConfig::from_map(&HashMap::from([
-                ("LLM_HUB_PROFILES".into(), "llmgw,other".into()),
+                ("LLM_HUB_PROFILES".into(), "llmgw,other,pinned".into()),
                 (
                     "LLM_HUB_LLMGW_BASE_URL".into(),
                     format!("{}/v1", upstream.uri()),
@@ -5831,6 +5841,11 @@ mod tests {
                     "LLM_HUB_OTHER_BASE_URL".into(),
                     format!("{}/v1", upstream.uri()),
                 ),
+                (
+                    "LLM_HUB_PINNED_BASE_URL".into(),
+                    format!("{}/v1", upstream.uri()),
+                ),
+                ("LLM_HUB_PINNED_BEDROCK_CHAT_CACHE".into(), "false".into()),
             ]))
             .unwrap(),
             None,
@@ -5870,7 +5885,14 @@ mod tests {
                 false,
             ),
             (
+                // Not gated on the profile's name: any remote, non-Copilot profile qualifies.
                 "other/bedrock/claude-haiku-5-5",
+                "/v1/chat/completions",
+                true,
+            ),
+            (
+                // A profile pinned off with LLM_HUB_<NAME>_BEDROCK_CHAT_CACHE=false overrides auto-detect.
+                "pinned/bedrock/claude-haiku-5-5",
                 "/v1/chat/completions",
                 false,
             ),

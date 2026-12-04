@@ -127,6 +127,7 @@ mod tests {
                 quota_cooldown: Some(Duration::from_secs(
                     crate::consts::DEFAULT_QUOTA_COOLDOWN_SECS,
                 )),
+                bedrock_chat_cache: None,
             }],
             master_key: None,
             smart_auto_presets: std::collections::BTreeMap::new(),
