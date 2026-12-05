@@ -1,5 +1,11 @@
-target/
-.git/
-.env
-agent-spec/
-.playwright-mcp/
+# Allowlist: the image build reads only these paths (see the Dockerfile COPY lines).
+# Everything else stays out of the build context: .env files, databases, logs, node_modules.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!build.rs
+!src/
+!tests/support/
+!ui-src/
+ui-src/node_modules
