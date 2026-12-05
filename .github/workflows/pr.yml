@@ -56,7 +56,7 @@ jobs:
           shared-key: lint
           cache-on-failure: true
       - run: scripts/check.sh fast
-      - run: bash -n scripts/auto-reinstall.sh && sh -n .github/actions/runner-race/runner-race.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs
+      - run: bash -n scripts/auto-reinstall.sh && sh -n .github/actions/runner-race/runner-race.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs scripts/fetch-benchmarks.test.mjs
 
   # One row per runner pool. Rows with the same group race: the first success wins (.github/actions/runner-race).
   coverage:

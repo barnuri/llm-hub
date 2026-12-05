@@ -128,6 +128,7 @@ See [Notifications](notifications.md). The hub builds the sinks at startup, so a
 | `LLM_HUB_CACHE_MISS_BURST_USD` | `5` | Raises a warning for one worker whose estimated missed-cache cost reaches this amount in the last hour. Zero or a positive number. |
 | `LLM_HUB_CACHE_HIT_LOW_PCT` | `80` | Raises a warning when hub-wide hit rate is below this percentage. A number from 0 to 100. |
 | `LLM_HUB_CACHE_HIT_MIN_REQUESTS` | `20` | Successful non-ping requests required before the hub-wide hit-rate rule may alert. A positive whole number. |
+| `LLM_HUB_SMART_AUTO_EXPLORE_PCT` | `2` | Percent of fresh Smart Auto conversations that try a less-used model of the best pick's quality band. A number from 0 to 100; `0` turns it off. See [Scoring](smart-auto.md#scoring). |
 | `LLM_HUB_BUDGET_MONTHLY_USD` | none | Monthly spend budget in USD for all profiles together, against the hub's measured cost. A number above 0. Needs `LLM_HUB_PERSISTENT=true`. |
 | `LLM_HUB_<NAME>_BUDGET_MONTHLY_USD` | none | Monthly spend budget in USD for one profile. A number above 0. Env-only: a profile save on the Profiles page keeps it. |
 

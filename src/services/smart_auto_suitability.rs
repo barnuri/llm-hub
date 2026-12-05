@@ -3,9 +3,11 @@ use crate::schemas::model_context::strip_window_suffix;
 use crate::schemas::score_parts::ScoreParts;
 use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::work_role::WorkRole;
+use crate::services::smart_auto_benchmarks::SmartAutoBenchmarks;
 
-/// Seed scores per model family from public capability tiers, with no personal telemetry.
-/// Pure and allocation-free: one scan of a const table per model.
+/// Scores per model: quality from public leaderboards (`SmartAutoBenchmarks`), shaped per role
+/// by a seed table that is also the fallback for a model no leaderboard lists, then blended
+/// with the hub's verified outcomes. Pure: it reads only embedded data and the live signal.
 #[derive(Debug)]
 pub struct SmartAutoSuitability;
 
@@ -73,6 +75,7 @@ impl SmartAutoSuitability {
     const QUALITY_COLUMNS: u32 = 6;
     /// Seed quality runs 0-10, so ten points of percentage per step.
     const QUALITY_TO_PCT: f64 = 10.0;
+    const MAX_QUALITY: f64 = 10.0;
     // A family the table does not know is average at every role and earns no cost or speed credit.
     const UNKNOWN: FamilySeed = FamilySeed::contains(&[], [5, 5, 5, 5, 5, 5], 3, 3);
     // Quality columns: planning, investigation, implementation, plan-backed implementation,
@@ -116,10 +119,16 @@ impl SmartAutoSuitability {
     const MEASURED_SPEED_PARTS: u32 = 2;
     const SPEED_BLEND_PARTS: u32 = 3;
 
-    /// The weighted score of `model_id` for one turn: quality from the seed table, cost and
-    /// speed from the live `signal` when it has them (else from the seed), minus a penalty for
-    /// a high error rate and for a profile that is running out of quota. `model_id` may be
-    /// qualified, nested or carry `[1m]`. Capable models add [`Self::CAPABLE_BONUS`].
+    /// Weight of the leaderboard (or seed) quality in the outcome blend, in pseudo-outcomes:
+    /// twenty verified outcomes move the quality halfway to the measured pass rate.
+    const PRIOR_STRENGTH: f64 = 20.0;
+    const TENTHS: u32 = 10;
+
+    /// The weighted score of `model_id` for one turn: quality from the leaderboards and the
+    /// verified outcomes, cost and speed from the live `signal` when it has them (else from the
+    /// seed), minus a penalty for a high error rate and for a profile that is running out of
+    /// quota. `model_id` may be qualified, nested or carry `[1m]`. Capable models add
+    /// [`Self::CAPABLE_BONUS`].
     #[must_use]
     pub fn score(
         model_id: &str,
@@ -141,7 +150,8 @@ impl SmartAutoSuitability {
         signal: ModelSignal,
     ) -> ScoreParts {
         let model_seed = Self::seed(model_id);
-        let quality = model_seed.quality[Self::column(role, plan_backed)];
+        let sourced = SmartAutoBenchmarks::quality(model_id);
+        let quality_tenths = Self::quality_tenths(model_id, role, plan_backed, signal);
         let weights = Self::weights(tier);
         let cost = signal.cost.unwrap_or(model_seed.cheapness);
         let speed = signal
@@ -153,10 +163,11 @@ impl SmartAutoSuitability {
                     + Self::SPEED_BLEND_PARTS / 2)
                     / Self::SPEED_BLEND_PARTS
             });
-        let weighted = weights.quality * u32::from(quality)
-            + weights.cheapness * u32::from(cost)
-            + weights.speed * speed;
-        let capable = quality >= Self::CAPABLE_FLOOR;
+        let weighted = (weights.quality * quality_tenths
+            + Self::TENTHS * (weights.cheapness * u32::from(cost) + weights.speed * speed)
+            + Self::TENTHS / 2)
+            / Self::TENTHS;
+        let capable = quality_tenths >= u32::from(Self::CAPABLE_FLOOR) * Self::TENTHS;
         let weighted = if capable {
             weighted + Self::CAPABLE_BONUS
         } else {
@@ -164,13 +175,53 @@ impl SmartAutoSuitability {
         };
         let penalty = Self::penalty(signal);
         ScoreParts {
-            quality,
+            quality: u8::try_from((quality_tenths + Self::TENTHS / 2) / Self::TENTHS)
+                .unwrap_or(u8::MAX),
             cost,
             speed,
             penalty,
             capable,
             total: weighted.saturating_sub(penalty),
+            sourced: sourced.is_some(),
+            outcomes: signal.passes + signal.fails,
         }
+    }
+
+    /// Role quality in tenths (0 to 100). The leaderboard quality shifts the seed's role shape
+    /// to the leaderboard's level; then a Beta prior at that level, worth
+    /// [`Self::PRIOR_STRENGTH`] outcomes, absorbs the verified passes and fails.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "Clamped to 0..=100 before the cast"
+    )]
+    fn quality_tenths(
+        model_id: &str,
+        role: WorkRole,
+        plan_backed: bool,
+        signal: ModelSignal,
+    ) -> u32 {
+        let prior = Self::prior_quality(model_id, Some((role, plan_backed)));
+        let outcomes = f64::from(signal.passes) + f64::from(signal.fails);
+        let pass_share = prior / Self::MAX_QUALITY;
+        let posterior = (pass_share * Self::PRIOR_STRENGTH + f64::from(signal.passes))
+            / (Self::PRIOR_STRENGTH + outcomes);
+        (posterior * Self::MAX_QUALITY * f64::from(Self::TENTHS))
+            .round()
+            .clamp(0.0, Self::MAX_QUALITY * f64::from(Self::TENTHS)) as u32
+    }
+
+    /// Quality 0 to 10 before outcomes: one role column (or the column mean for `None`),
+    /// moved by the gap between the leaderboard quality and the seed's column mean.
+    fn prior_quality(model_id: &str, role: Option<(WorkRole, bool)>) -> f64 {
+        let quality = &Self::seed(model_id).quality;
+        let mean = f64::from(quality.iter().map(|value| u32::from(*value)).sum::<u32>())
+            / f64::from(Self::QUALITY_COLUMNS);
+        let column = role.map_or(mean, |(role, plan_backed)| {
+            f64::from(quality[Self::column(role, plan_backed)])
+        });
+        let shift = SmartAutoBenchmarks::quality(model_id).map_or(0.0, |sourced| sourced - mean);
+        (column + shift).clamp(0.0, Self::MAX_QUALITY)
     }
 
     /// Points lost to failures and to a nearly empty quota. Unknown signals cost nothing.
@@ -189,19 +240,11 @@ impl SmartAutoSuitability {
         (errors + quota).round() as u32
     }
 
-    /// Seed quality of `model_id` on a 0-100 scale: one role column, or the mean of all six
-    /// columns when `role` is `None`. An unknown family scores 50.
+    /// Quality of `model_id` on a 0-100 scale before outcomes: one role column, or the mean
+    /// of all six columns when `role` is `None`. An unknown, unsourced family scores 50.
     #[must_use]
     pub fn quality_pct(model_id: &str, role: Option<WorkRole>) -> f64 {
-        let quality = &Self::seed(model_id).quality;
-        let (points, columns) = match role {
-            Some(role) => (u32::from(quality[Self::column(role, false)]), 1),
-            None => (
-                quality.iter().map(|value| u32::from(*value)).sum(),
-                Self::QUALITY_COLUMNS,
-            ),
-        };
-        f64::from(points) * Self::QUALITY_TO_PCT / f64::from(columns)
+        Self::prior_quality(model_id, role.map(|role| (role, false))) * Self::QUALITY_TO_PCT
     }
 
     fn seed(model_id: &str) -> &'static FamilySeed {
@@ -482,5 +525,78 @@ mod tests {
             assert!(seed.quality.iter().all(|value| *value <= 10));
             assert!(seed.cheapness <= 10 && seed.speed <= 10);
         }
+    }
+
+    fn parts(model_id: &str, signal: ModelSignal) -> ScoreParts {
+        SmartAutoSuitability::breakdown(
+            model_id,
+            WorkRole::Implementation,
+            false,
+            SmartAutoTier::Balance,
+            signal,
+        )
+    }
+
+    #[test]
+    fn a_leaderboard_score_moves_the_seed_and_is_flagged_sourced() {
+        let sourced = parts(
+            "bedrock/anthropic.claude-opus-4-6-v1",
+            ModelSignal::default(),
+        );
+        let seeded = parts("copilot/claude-opus-5-5", ModelSignal::default());
+        assert!(sourced.sourced);
+        assert!(!seeded.sourced);
+        let expected = SmartAutoBenchmarks::quality("claude-opus-4-6").unwrap();
+        let mean = SmartAutoSuitability::quality_pct("claude-opus-4-6", None) / 10.0;
+        assert!((mean - expected).abs() < 1e-9);
+        assert_ne!(sourced.quality, seeded.quality);
+    }
+
+    #[test]
+    fn few_outcomes_barely_move_the_quality_and_many_do() {
+        let id = "acme/brand-new-model";
+        let base = parts(id, ModelSignal::default()).quality;
+        let two_passes = ModelSignal {
+            passes: 2,
+            ..ModelSignal::default()
+        };
+        assert!(parts(id, two_passes).quality <= base + 1);
+        let many_fails = ModelSignal {
+            fails: 200,
+            ..ModelSignal::default()
+        };
+        assert!(parts(id, many_fails).quality < 2);
+        let many_passes = ModelSignal {
+            passes: 200,
+            ..ModelSignal::default()
+        };
+        let strong = parts(id, many_passes);
+        assert!(strong.quality >= 9);
+        assert_eq!(strong.outcomes, 200);
+    }
+
+    #[test]
+    fn outcomes_can_drop_a_model_below_the_capable_floor() {
+        let id = "copilot/claude-opus-5-5";
+        assert!(parts(id, ModelSignal::default()).capable);
+        let failing = ModelSignal {
+            fails: 100,
+            ..ModelSignal::default()
+        };
+        assert!(!parts(id, failing).capable);
+    }
+
+    #[test]
+    fn price_still_separates_equal_quality() {
+        let id = "acme/brand-new-model";
+        let cheap = ModelSignal {
+            cost: Some(9),
+            ..ModelSignal::default()
+        };
+        let dear = ModelSignal {
+            cost: Some(1),
+            ..ModelSignal::default()
+        };
+        assert!(parts(id, cheap).total > parts(id, dear).total);
     }
 }

@@ -17,18 +17,35 @@ pub struct ModelSignal {
     pub quota_remaining_pct: Option<f64>,
     /// Price-book rates for this request's prompt size, long-context tier included.
     pub rates: Option<TokenRates>,
+    /// Verified solver outcomes of the model that passed (tests, review or the user).
+    pub passes: u32,
+    /// Verified solver outcomes of the model that failed.
+    pub fails: u32,
 }
 
 /// The live signals of every model in one request's pool, keyed by qualified id.
 #[derive(Debug, Default)]
 pub struct LiveSignals {
     by_model: HashMap<String, ModelSignal>,
+    /// Share of fresh conversations, in basis points (1/100 of a percent), that try an
+    /// under-tried model. 0 turns exploration off.
+    pub explore_bp: u32,
 }
 
 impl LiveSignals {
     #[must_use]
     pub fn new(by_model: HashMap<String, ModelSignal>) -> LiveSignals {
-        LiveSignals { by_model }
+        LiveSignals {
+            by_model,
+            explore_bp: 0,
+        }
+    }
+
+    /// These signals with exploration at `explore_bp` basis points of fresh conversations.
+    #[must_use]
+    pub fn with_exploration(mut self, explore_bp: u32) -> LiveSignals {
+        self.explore_bp = explore_bp;
+        self
     }
 
     /// The signal of `qualified_id`, which may carry `[1m]`. Empty when the model has none.

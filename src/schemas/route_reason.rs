@@ -15,6 +15,8 @@ pub enum RouteReason {
     UserDirective,
     /// An earlier user directive pinned the model, and the turn stays on it.
     UserPinned,
+    /// A fresh conversation tried an under-tried model of the best model's quality band.
+    Exploration,
 }
 
 impl RouteReason {
@@ -29,6 +31,7 @@ impl RouteReason {
             RouteReason::Fresh => "fresh",
             RouteReason::UserDirective => "user_directive",
             RouteReason::UserPinned => "user_pinned",
+            RouteReason::Exploration => "exploration",
         }
     }
 }
@@ -50,6 +53,7 @@ mod tests {
             (RouteReason::Fresh, "fresh"),
             (RouteReason::UserDirective, "user_directive"),
             (RouteReason::UserPinned, "user_pinned"),
+            (RouteReason::Exploration, "exploration"),
         ];
 
         for (reason, code) in cases {

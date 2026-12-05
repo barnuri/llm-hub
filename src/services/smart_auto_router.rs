@@ -63,6 +63,9 @@ impl<'a> Choice<'a> {
 impl SmartAutoRouter {
     const USAGE_BITS_PER_POINT: u32 = 8;
     const MAX_USAGE_POINTS: u32 = 2;
+    const BASIS_POINTS: u32 = 10_000;
+    /// Exploration stays within this many quality points (0 to 10) of the best model.
+    const EXPLORE_BAND: u8 = 1;
     /// A conversation turn this short is an approval that continues the kept model's work.
     const APPROVAL_MAX_WORDS: usize = 3;
     /// How many other models a selection reason lists.
@@ -250,7 +253,17 @@ impl SmartAutoRouter {
                 let incumbent = Self::incumbent(pool, anchor, turn.role, now);
                 let (model, reason) =
                     Self::pick(pool, tier, turn, incumbent, usage, live, RouteReason::Fresh)?;
-                let pin_miss = (reason == RouteReason::Fresh).then_some(miss);
+                let (model, reason) = if reason == RouteReason::Fresh
+                    && Self::starts_conversation(signals)
+                    && Self::draw(live.explore_bp, rand::random::<u32>())
+                {
+                    Self::explore(pool, tier, turn, model, usage, live)
+                        .map_or((model, reason), |other| (other, RouteReason::Exploration))
+                } else {
+                    (model, reason)
+                };
+                let pin_miss =
+                    matches!(reason, RouteReason::Fresh | RouteReason::Exploration).then_some(miss);
                 return Some(Choice::routed(model, turn, reason, pin_miss));
             }
         };
@@ -402,6 +415,53 @@ impl SmartAutoRouter {
         Self::best(pool, tier, turn, usage, live).map(|model| (model, otherwise))
     }
 
+    /// A first user turn with no tool loop: switching model here costs no warm prompt cache.
+    fn starts_conversation(signals: &TurnSignals) -> bool {
+        !signals.tool_continuation && signals.user_turns <= 1
+    }
+
+    /// `true` for `explore_bp` of every 10,000 values of `roll`.
+    fn draw(explore_bp: u32, roll: u32) -> bool {
+        explore_bp > 0 && roll % Self::BASIS_POINTS < explore_bp
+    }
+
+    /// The least-used other model whose role quality is within [`Self::EXPLORE_BAND`] of
+    /// `best`'s and above the capable floor, so exploration never trades away the tier's
+    /// quality. Among equally used ones, the higher score (quality, then price) wins.
+    fn explore<'a>(
+        pool: &[&'a ModelDescriptor],
+        tier: SmartAutoTier,
+        turn: RoleDecision,
+        best: &ModelDescriptor,
+        usage: &HashMap<String, u64>,
+        live: &LiveSignals,
+    ) -> Option<&'a ModelDescriptor> {
+        let quality = |model: &ModelDescriptor| {
+            SmartAutoSuitability::breakdown(
+                &model.qualified_id,
+                turn.role,
+                turn.plan_backed,
+                tier,
+                live.get(&model.qualified_id),
+            )
+        };
+        let best_parts = quality(best);
+        let floor = best_parts.quality.saturating_sub(Self::EXPLORE_BAND);
+        pool.iter()
+            .copied()
+            .filter(|model| !std::ptr::eq(*model, best))
+            .filter(|model| {
+                let parts = quality(model);
+                parts.capable == best_parts.capable && parts.quality >= floor
+            })
+            .max_by_key(|model| {
+                (
+                    Reverse(Self::requests(model, usage)),
+                    Self::rank(model, tier, turn, usage, live),
+                )
+            })
+    }
+
     /// The models to try after the pick fails, best first, by the same score as the pick.
     /// `taken` (the pick and any explicit fallbacks) is skipped. The first one comes from another
     /// profile when the pool has one, because a gateway that hangs usually hangs for all of its
@@ -441,7 +501,7 @@ impl SmartAutoRouter {
             .collect()
     }
 
-    /// The highest seed score, then the most usage points, then the lowest qualified id.
+    /// The highest score, then the fewest usage points, then the lowest qualified id.
     fn best<'a>(
         pool: &[&'a ModelDescriptor],
         tier: SmartAutoTier,
@@ -454,14 +514,15 @@ impl SmartAutoRouter {
             .max_by_key(|model| Self::rank(model, tier, turn, usage, live))
     }
 
-    /// The ranking key: the score, then the usage points, then the lowest qualified id.
+    /// The ranking key: the score, then the fewest usage points (a tie goes to the less-tried
+    /// model, so its outcomes get measured), then the lowest qualified id.
     fn rank<'m>(
         model: &'m ModelDescriptor,
         tier: SmartAutoTier,
         turn: RoleDecision,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
-    ) -> (u32, u32, Reverse<&'m str>) {
+    ) -> (u32, Reverse<u32>, Reverse<&'m str>) {
         (
             SmartAutoSuitability::score(
                 &model.qualified_id,
@@ -470,19 +531,23 @@ impl SmartAutoRouter {
                 tier,
                 live.get(&model.qualified_id),
             ),
-            Self::usage_points(model, usage),
+            Reverse(Self::usage_points(model, usage)),
             Reverse(model.qualified_id.as_str()),
         )
     }
 
     /// 0 below 128 requests, 1 below 32,768, else 2: usage separates only near ties.
     fn usage_points(model: &ModelDescriptor, usage: &HashMap<String, u64>) -> u32 {
-        let requests = usage
-            .get(strip_window_suffix(&model.qualified_id).0)
-            .copied()
-            .unwrap_or(0);
+        let requests = Self::requests(model, usage);
         ((u64::BITS - requests.leading_zeros()) / Self::USAGE_BITS_PER_POINT)
             .min(Self::MAX_USAGE_POINTS)
+    }
+
+    fn requests(model: &ModelDescriptor, usage: &HashMap<String, u64>) -> u64 {
+        usage
+            .get(strip_window_suffix(&model.qualified_id).0)
+            .copied()
+            .unwrap_or(0)
     }
 
     fn find<'a>(pool: &[&'a ModelDescriptor], qualified_id: &str) -> Option<&'a ModelDescriptor> {
@@ -506,9 +571,9 @@ mod tests {
     use crate::services::smart_auto_pool::SmartAutoPool;
 
     const MESSAGES: &str = "/v1/messages";
-    const OPUS: &str = "copilot/claude-opus-4.6";
-    const SONNET: &str = "copilot/claude-sonnet-4.6";
-    const HAIKU: &str = "copilot/claude-haiku-4.5";
+    const OPUS: &str = "copilot/claude-opus-5-5";
+    const SONNET: &str = "copilot/claude-sonnet-5-5";
+    const HAIKU: &str = "copilot/claude-haiku-5-5";
     const LOCAL_CODER: &str = "llama_swap/qwen3-coder-30b";
     const PLANNING_TEXT: &str = "plan the storage layer for the new service";
     const SCOPED_TEXT: &str = "implement task 2 from agent-spec/storage/plan.md";
@@ -915,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn ties_break_by_usage_then_by_qualified_id() {
+    fn ties_break_to_the_less_tried_model_then_by_qualified_id() {
         let owned = models(&["acme/model-b", "acme/model-a"]);
         let pool: Vec<&ModelDescriptor> = owned.iter().collect();
         let first = route_fresh(&pool, SmartAutoTier::Balance, PLANNING_TEXT);
@@ -923,7 +988,7 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.model.qualified_id, "acme/model-a");
 
-        let usage = HashMap::from([("acme/model-b".to_owned(), 300)]);
+        let usage = HashMap::from([("acme/model-a".to_owned(), 300)]);
         let used = SmartAutoRouter::route(
             &pool,
             &policy(SmartAutoTier::Balance),
@@ -936,6 +1001,77 @@ mod tests {
         )
         .unwrap();
         assert_eq!(used.model.qualified_id, "acme/model-b");
+    }
+
+    fn route_exploring<'a>(
+        pool: &[&'a ModelDescriptor],
+        signals: &TurnSignals,
+        usage: &HashMap<String, u64>,
+        explore_bp: u32,
+    ) -> RouteDecision<'a> {
+        SmartAutoRouter::route(
+            pool,
+            &policy(SmartAutoTier::Balance),
+            signals,
+            None,
+            usage,
+            &LiveSignals::default().with_exploration(explore_bp),
+            None,
+            Instant::now(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn exploration_picks_the_least_tried_model_of_the_quality_band() {
+        let fable = "copilot/claude-fable-5";
+        let owned = models(&[OPUS, fable, "copilot/gpt-6-astra", HAIKU]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let usage = HashMap::from([(OPUS.to_owned(), 5_000), (fable.to_owned(), 5_000)]);
+        let fresh = signals(PLANNING_TEXT, 1, false);
+        assert_eq!(
+            route_exploring(&pool, &fresh, &usage, 0).model.qualified_id,
+            fable
+        );
+        let decision = route_exploring(&pool, &fresh, &usage, 10_000);
+        assert_eq!(decision.model.qualified_id, "copilot/gpt-6-astra");
+        assert_eq!(decision.reason, RouteReason::Exploration);
+        assert_eq!(decision.reason.as_str(), "exploration");
+    }
+
+    #[test]
+    fn exploration_never_drops_below_the_quality_band() {
+        let owned = models(&[OPUS, HAIKU]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let usage = HashMap::from([(OPUS.to_owned(), 5_000)]);
+        let decision = route_exploring(&pool, &signals(PLANNING_TEXT, 1, false), &usage, 10_000);
+        assert_eq!(decision.model.qualified_id, OPUS);
+        assert_eq!(decision.reason, RouteReason::Fresh);
+    }
+
+    #[test]
+    fn exploration_is_off_at_zero_and_mid_conversation() {
+        let owned = models(&[OPUS, "copilot/claude-fable-5"]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let usage = HashMap::from([(OPUS.to_owned(), 5_000)]);
+        let off = route_exploring(&pool, &signals(PLANNING_TEXT, 1, false), &usage, 0);
+        assert_eq!(off.reason, RouteReason::Fresh);
+        let later = route_exploring(&pool, &signals(PLANNING_TEXT, 3, false), &usage, 10_000);
+        assert_eq!(later.reason, RouteReason::Fresh);
+        let tool_loop = route_exploring(&pool, &signals(PLANNING_TEXT, 1, true), &usage, 10_000);
+        assert_ne!(tool_loop.reason, RouteReason::Exploration);
+    }
+
+    #[test]
+    fn the_draw_hits_the_configured_share() {
+        assert!(!SmartAutoRouter::draw(0, 0));
+        assert!(SmartAutoRouter::draw(200, 199));
+        assert!(!SmartAutoRouter::draw(200, 200));
+        assert!(SmartAutoRouter::draw(200, 10_150));
+        let hits = (0..10_000)
+            .filter(|roll| SmartAutoRouter::draw(200, *roll))
+            .count();
+        assert_eq!(hits, 200);
     }
 
     fn route_live(pool: &[&ModelDescriptor], tier: SmartAutoTier, live: &LiveSignals) -> String {

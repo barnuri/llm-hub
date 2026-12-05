@@ -63,6 +63,8 @@ struct Inner {
     /// Rebuilt with the model list on every refresh, never per request.
     model_descriptors: ArcSwap<ModelDescriptorSnapshot>,
     model_usage: ArcSwap<HashMap<String, u64>>,
+    /// Verified solver passes and fails per model id, refreshed with the usage counts.
+    model_verdicts: ArcSwap<HashMap<String, (u32, u32)>>,
     /// Failures, error rates and speed of each model, written by the request path.
     model_health: ModelHealth,
     /// Cost score (0 to 10) of each model from the price book, rebuilt with the model list.
@@ -226,6 +228,7 @@ impl AppState {
             model_cache: ArcSwap::from_pointee(None),
             model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
             model_usage: ArcSwap::from_pointee(HashMap::new()),
+            model_verdicts: ArcSwap::from_pointee(HashMap::new()),
             model_health: ModelHealth::default(),
             model_costs: ArcSwap::from_pointee(HashMap::new()),
             model_prices: ArcSwap::from_pointee(HashMap::new()),
@@ -322,6 +325,15 @@ impl AppState {
 
     pub(crate) fn set_model_usage(&self, usage: HashMap<String, u64>) {
         self.0.model_usage.store(Arc::new(usage));
+    }
+
+    /// Verified solver `(passes, fails)` per model id, without `[1m]`.
+    pub(crate) fn model_verdicts(&self) -> Arc<HashMap<String, (u32, u32)>> {
+        self.0.model_verdicts.load_full()
+    }
+
+    pub(crate) fn set_model_verdicts(&self, verdicts: HashMap<String, (u32, u32)>) {
+        self.0.model_verdicts.store(Arc::new(verdicts));
     }
 
     pub fn stats(&self) -> &StatsRegistry {

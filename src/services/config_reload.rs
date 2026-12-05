@@ -162,6 +162,7 @@ mod tests {
             local_tuner_enabled: false,
             notify: crate::configs::NotifyConfig::default(),
             budget_monthly_usd: None,
+            smart_auto_explore_bp: 0,
             timings: crate::configs::HubTimings::default(),
         }
     }

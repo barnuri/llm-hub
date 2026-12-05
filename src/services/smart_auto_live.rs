@@ -47,6 +47,7 @@ impl SmartAutoLive {
         let health = state.model_health().view(endpoint, now);
         let costs = state.model_costs();
         let prices = state.model_prices();
+        let verdicts = state.model_verdicts();
         let mut quotas: HashMap<&str, Option<f64>> = HashMap::new();
         let mut by_model = HashMap::with_capacity(pool.len());
         let mut unavailable = health.cooled;
@@ -68,11 +69,14 @@ impl SmartAutoLive {
                     speed: health.speeds.get(id).copied(),
                     error_rate: health.error_rates.get(id).copied(),
                     quota_remaining_pct: quota,
+                    passes: verdicts.get(id).map_or(0, |tally| tally.0),
+                    fails: verdicts.get(id).map_or(0, |tally| tally.1),
                 },
             );
         }
         CollectedSignals {
-            signals: LiveSignals::new(by_model),
+            signals: LiveSignals::new(by_model)
+                .with_exploration(state.config().smart_auto_explore_bp),
             unavailable,
         }
     }
@@ -252,6 +256,7 @@ mod tests {
             health.record_success("home/fast", ENDPOINT, now);
         }
         let pool_refs: Vec<&ModelDescriptor> = pool.iter().collect();
+        state.set_model_verdicts(HashMap::from([("home/fast".to_owned(), (3, 1))]));
 
         let collected = SmartAutoLive::collect(&state, ENDPOINT, &pool_refs, 0, now);
 
@@ -259,13 +264,19 @@ mod tests {
             collected.unavailable,
             HashSet::from(["home/cooled".to_owned()])
         );
+        assert_eq!(
+            collected.signals.explore_bp,
+            crate::configs::hub_config::DEFAULT_SMART_AUTO_EXPLORE_BP
+        );
         let fast = collected.signals.get("home/fast[1m]");
         assert_eq!(fast.cost, Some(10));
         assert_eq!(fast.speed, Some(10));
         assert_eq!(fast.error_rate, Some(0.0));
         assert_eq!(fast.quota_remaining_pct, None);
+        assert_eq!((fast.passes, fast.fails), (3, 1));
         let remote = collected.signals.get("remote/m");
         assert_eq!((remote.cost, remote.speed), (None, None));
+        assert_eq!((remote.passes, remote.fails), (0, 0));
         assert_eq!(
             collected.signals.get("llmgw/m").quota_remaining_pct,
             Some(20.0)

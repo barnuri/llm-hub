@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 /// ranks by. A `total` includes the capable bonus and subtracts `penalty`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ScoreParts {
-    /// The seed quality for the role, 0 to 10, before tier weighting.
+    /// The quality for the role (leaderboard, seed and outcomes blended), 0 to 10, before tier weighting.
     pub quality: u8,
     /// The cheapness, 0 to 10: the live cost score, else the seed.
     pub cost: u8,
@@ -16,4 +16,10 @@ pub struct ScoreParts {
     pub capable: bool,
     /// The weighted score the router ranks by.
     pub total: u32,
+    /// A public leaderboard scored the model; `false` means the quality is the seed prior.
+    #[serde(default)]
+    pub sourced: bool,
+    /// Verified outcomes blended into the quality.
+    #[serde(default)]
+    pub outcomes: u32,
 }

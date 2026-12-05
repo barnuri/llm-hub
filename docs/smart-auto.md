@@ -79,7 +79,7 @@ The steps:
 5. **Role and plan-backed.** See [Roles](#roles).
    - **Model directive.** A model the user names in the text wins over every step below. See [Model directives](#model-directives).
 6. **Keep same model.** See [Affinity and switches](#affinity-and-switches).
-7. **Router.** Picks the model that answers. A session with a kept model keeps it. A new session takes the model it last used for this role, if that model is still eligible. Otherwise the highest seed score wins. See [Scoring](#scoring).
+7. **Router.** Picks the model that answers. A session with a kept model keeps it. A new session takes the model it last used for this role, if that model is still eligible. Otherwise the highest score wins. See [Scoring](#scoring).
 8. **Effort.** See [Effort](#effort).
 9. **Review decision.** See [Review](#review).
 10. **Stream or buffer.** A checked answer is held until the check ends. Every other answer streams. A reply with a tool call goes out at once, unchecked.
@@ -108,7 +108,7 @@ Response headers on a Smart Auto answer:
 - `x-llm-hub-model`: the model that served the answer, after any check.
 - `x-llm-hub-attempts`: each attempt and its status.
 - `x-llm-hub-smart-auto-tier` and `x-llm-hub-smart-auto-role`.
-- `x-llm-hub-smart-auto-reason`: `fresh`, `pinned`, `incumbent`, `role_switch`, `tool_continuation_replay`, `user_directive` or `user_pinned`.
+- `x-llm-hub-smart-auto-reason`: `fresh`, `pinned`, `incumbent`, `role_switch`, `tool_continuation_replay`, `user_directive`, `user_pinned` or `exploration`.
 - `x-llm-hub-smart-auto-effort`: missing when the model publishes no levels.
 
 When no model is eligible, the 400 names every active restriction:
@@ -161,16 +161,19 @@ The hub keeps one kept model per conversation. It also remembers the model used 
 
 ### Scoring
 
-Among eligible models, the router picks the highest score. Ties go to the most usage points, then to the lowest qualified id.
+Among eligible models, the router picks the highest score. Ties go to the fewest usage points, so a less-tried model gets measured, then to the lowest qualified id.
 
-- **Seed table.** Built-in family seeds give a quality score for each role (planning, investigation, implementation, plan-backed implementation, validation, conversation). They also give cheapness and speed. All are 0 to 10. A family the table does not know gets average seeds: 5 for quality, 3 for cheapness and speed.
+- **Leaderboards.** `data/model-benchmarks.json` holds a 0 to 10 quality per model from public coding leaderboards: SWE-bench Verified (mini-SWE-agent, bash only, single-model runs) and Aider polyglot. Every score names its source, the raw value, the leaderboard date and the fetch date. `node scripts/fetch-benchmarks.mjs` fetches the sources again and rewrites the file. The hub embeds the file at build time. A model id matches a row by its bare name in lower case, without the vendor prefix, dots, dates or version tags, so `bedrock/anthropic.claude-opus-4-5-20251101-v1:0` matches `claude-opus-4-5`.
+- **Seed table.** Built-in family seeds give a quality score for each role (planning, investigation, implementation, plan-backed implementation, validation, conversation). They also give cheapness and speed. All are 0 to 10. For a model with a leaderboard score, the seed only sets the role shape: every role column moves by the gap between the leaderboard quality and the seed's column mean. A model with no leaderboard score keeps its seed, and its score reports `sourced: false`. A family the table does not know gets average seeds: 5 for quality, 3 for cheapness and speed.
+- **Verified outcomes.** Every model's quality absorbs its verified solver outcomes of the last 30 days (tests, review or user verdicts in `attempt_outcomes`, credited to the solver of the attempt). The quality is the mean of a Beta prior at the leaderboard or seed quality, worth 20 outcomes, and the measured passes and fails. So 2 outcomes barely move it, and 200 almost replace it. An orchestrator that judges its nodes can post the verdict through the attempt outcome API, and the verdict counts here. The tally is refreshed in the background with the usage counts.
 - **Tier weights.**
   - Efficiency: quality 1, cheapness 4, speed 1.
   - Balance: quality 5, cheapness 2, speed 1.
   - Intelligence: quality 6, cheapness 0, speed 1.
   - Fast: quality 1, cheapness 1, speed 4.
 - **Capable bonus.** A model whose role quality is at least 5 gets +1000. So every capable model beats every other one.
-- **Usage.** The 30-day request count gives 0 points below 128 requests, 1 point below 32,768, and 2 points above. Usage only separates near ties.
+- **Usage.** The 30-day request count gives 0 points below 128 requests, 1 point below 32,768, and 2 points above. Usage only separates ties, and the fewer points win.
+- **Exploration.** On the first user turn of a conversation with no kept or incumbent model (never mid-conversation, so no warm prompt cache is lost), `LLM_HUB_SMART_AUTO_EXPLORE_PCT` percent of picks (2 by default, `0` turns it off) go to the least-used other model whose role quality is within 1 point of the best pick and on the same side of the capable floor. Among equally used ones, the higher score wins, so price still counts. The route reason is `exploration`.
 
 The seeds are the starting point. [Live signals](#live-signals) replace the cost and speed seeds with what the hub measured, and take points off for failures and a low quota.
 
@@ -263,11 +266,11 @@ If a check runs out of budget, times out or returns a bad verdict, the draft is 
 
 ### Privacy and storage
 
-An event holds salted scope keys and metadata: selector, tier, role, stage, model, state, reason, effort, status, latency and token counts. A solver event also holds `affinity_scope` (which part formed the affinity key: `session_header`, `prompt_cache_key`, `content_hash` or `worker_header`) and, on a `fresh` route, `pin_miss` (why no kept model applied: `no_key`, `no_pin`, `idle_expired` or `left_pool`). Both are codes, never raw values. A solver `selected` event also holds `why`, the selection reason:
+An event holds salted scope keys and metadata: selector, tier, role, stage, model, state, reason, effort, status, latency and token counts. A solver event also holds `affinity_scope` (which part formed the affinity key: `session_header`, `prompt_cache_key`, `content_hash` or `worker_header`) and, on a `fresh` or `exploration` route, `pin_miss` (why no kept model applied: `no_key`, `no_pin`, `idle_expired` or `left_pool`). Both are codes, never raw values. A solver `selected` event also holds `why`, the selection reason:
 
 - `role_reason`: the rule that set the role, such as `planning_cue`, `plan_marker`, `caller_hint`, `kept_role` (a tool continuation) or `no_cue`.
 - `directive`: `applied`, `cleared` or `no_match` when the text held a [model directive](#model-directives).
-- `score`: the chosen model's `quality`, `cost` and `speed` (0 to 10), the `penalty` for errors and quota, `capable`, and the `total` the router ranks by.
+- `score`: the chosen model's `quality`, `cost` and `speed` (0 to 10), the `penalty` for errors and quota, `capable`, the `total` the router ranks by, `sourced` (a leaderboard scored the model) and `outcomes` (the verified outcomes blended into the quality).
 - `runners_up`: the 3 best other pool models with their totals, best first.
 
 Events from policy version 2 carry `why`. It never holds prompt, response or tool text. The salt is random per install and kept in the store. A stored key does not reveal the id it stands for.

@@ -5,13 +5,59 @@ use serde_json::Value;
 
 use crate::dependencies::state::AppState;
 use crate::routes::models::RECOMMENDED_MODEL;
+use crate::schemas::insights::solver_verdict::SolverVerdict;
+use crate::schemas::model_context::strip_window_suffix;
 use crate::services::copilot_auto::AutoTier;
 use crate::services::store::now_ms;
 
 const USAGE_WINDOW_MS: u64 = 30 * 86_400_000;
 const LONG_CONTEXT_SUFFIX: &str = "[1m]";
 
+/// Refreshes the usage counts and the verified solver outcomes the router reads.
 pub(crate) async fn refresh_usage(state: &AppState) {
+    refresh_request_counts(state).await;
+    refresh_verdicts(state).await;
+}
+
+/// Loads verified solver outcomes of the usage window. Orchestrators that judge a node post
+/// their verdict to the attempt outcome API, so their verdicts arrive here too.
+async fn refresh_verdicts(state: &AppState) {
+    let worker_state = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = worker_state.store()?;
+        match store.solver_verdicts(Some(now_ms().saturating_sub(USAGE_WINDOW_MS))) {
+            Ok(verdicts) => Some(tally_verdicts(&verdicts)),
+            Err(error) => {
+                tracing::warn!(%error, "solver verdict refresh failed, keeping the last tally");
+                None
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(Some(tally)) => state.set_model_verdicts(tally),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "solver verdict worker failed"),
+    }
+}
+
+/// `(passes, fails)` per model id without `[1m]`.
+fn tally_verdicts(verdicts: &[SolverVerdict]) -> HashMap<String, (u32, u32)> {
+    let mut tally: HashMap<String, (u32, u32)> = HashMap::new();
+    for verdict in verdicts {
+        let entry = tally
+            .entry(strip_window_suffix(&verdict.model).0.to_owned())
+            .or_default();
+        if verdict.passed {
+            entry.0 = entry.0.saturating_add(1);
+        } else {
+            entry.1 = entry.1.saturating_add(1);
+        }
+    }
+    tally
+}
+
+async fn refresh_request_counts(state: &AppState) {
     let worker_state = state.clone();
     let result = tokio::task::spawn_blocking(move || {
         let Some(store) = worker_state.store() else {
@@ -77,6 +123,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::schemas::attempt_outcome::OutcomeCode;
 
     #[test]
     fn auto_choices_precede_usage_ranked_models_with_deterministic_ties() {
@@ -165,8 +212,11 @@ mod tests {
             role: None,
         };
         state.store().unwrap().record(&outcome).unwrap();
+        save_verdict(&state, "a1", "p/z[1m]", OutcomeCode::TestsPassed);
+        save_verdict(&state, "a2", "p/z", OutcomeCode::ReviewRejected);
         refresh_usage(&state).await;
         assert_eq!(state.model_usage().get("p/z"), Some(&1));
+        assert_eq!(state.model_verdicts().get("p/z"), Some(&(1, 1)));
         let poisoned = state.clone();
         assert!(
             std::thread::spawn(move || {
@@ -187,6 +237,50 @@ mod tests {
         refresh_usage(&state).await;
         assert_eq!(state.model_usage().get("p/a"), Some(&1));
         assert!(!state.model_usage().contains_key("p/z"));
+        assert_eq!(state.model_verdicts().get("p/z"), Some(&(1, 1)));
+    }
+
+    fn save_verdict(state: &AppState, attempt: &str, model: &str, code: OutcomeCode) {
+        use crate::schemas::attempt_outcome::{AttemptOutcome, OutcomeSource};
+        use crate::schemas::selection_event::SelectionEvent;
+        use crate::schemas::selection_stage::SelectionStage;
+        use crate::schemas::selection_state::SelectionState;
+
+        let store = state.store().unwrap();
+        let now = now_ms();
+        let event = SelectionEvent {
+            seq: now + u64::from(attempt.as_bytes()[1]),
+            ts_ms: now,
+            attempt: Some(attempt.into()),
+            ..SelectionEvent::new(SelectionStage::Solver, SelectionState::Completed, model)
+        };
+        store.save_selection_events(&[event], now, -1).unwrap();
+        let outcome = AttemptOutcome {
+            code,
+            source: OutcomeSource::Review,
+        };
+        store
+            .save_attempt_outcome(attempt, None, &outcome, now)
+            .unwrap();
+    }
+
+    #[test]
+    fn verdicts_tally_per_model_without_the_window_suffix() {
+        let verdict = |model: &str, passed| SolverVerdict {
+            model: model.to_owned(),
+            worker: None,
+            passed,
+            ts_ms: 0,
+        };
+        let tally = tally_verdicts(&[
+            verdict("p/m", true),
+            verdict("p/m[1m]", false),
+            verdict("p/m", true),
+            verdict("p/n", false),
+        ]);
+        assert_eq!(tally.get("p/m"), Some(&(2, 1)));
+        assert_eq!(tally.get("p/n"), Some(&(0, 1)));
+        assert!(tally_verdicts(&[]).is_empty());
     }
 
     #[test]

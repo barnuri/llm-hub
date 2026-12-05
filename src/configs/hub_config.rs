@@ -106,6 +106,9 @@ pub struct HubConfig {
     pub notify: NotifyConfig,
     /// `LLM_HUB_BUDGET_MONTHLY_USD`: the hub-wide monthly spend budget in USD. `None` sets none.
     pub budget_monthly_usd: Option<f64>,
+    /// `LLM_HUB_SMART_AUTO_EXPLORE_PCT` in basis points: the share of fresh Smart Auto
+    /// conversations that try an under-tried model of the same quality band. Default 2%.
+    pub smart_auto_explore_bp: u32,
     /// Background intervals and waits, from the `LLM_HUB_*_MS` timing variables.
     pub timings: crate::configs::HubTimings,
 }
@@ -347,6 +350,7 @@ impl HubConfig {
             local_tuner_enabled: get("LOCAL_TUNER").is_some_and(|v| is_truthy(&v)),
             notify,
             budget_monthly_usd: parse_budget_usd(get("BUDGET_MONTHLY_USD"), "BUDGET_MONTHLY_USD")?,
+            smart_auto_explore_bp: parse_explore_bp(get("SMART_AUTO_EXPLORE_PCT"))?,
             timings: crate::configs::HubTimings::from_vars(vars)?,
         };
         Ok((config, profile_errors))
@@ -488,6 +492,28 @@ fn parse_quota_cooldown(
         .map_err(|_| format!("{key} is not a number: {raw}"))?;
     Ok((secs > 0).then(|| Duration::from_secs(secs)))
 }
+
+/// The exploration share from `LLM_HUB_SMART_AUTO_EXPLORE_PCT`, a percent from 0 to 100, in
+/// basis points. Unset or empty keeps [`DEFAULT_SMART_AUTO_EXPLORE_BP`].
+fn parse_explore_bp(raw: Option<String>) -> Result<u32, String> {
+    let Some(raw) = raw.filter(|v| !v.is_empty()) else {
+        return Ok(DEFAULT_SMART_AUTO_EXPLORE_BP);
+    };
+    match raw.parse::<f64>() {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "Checked to 0..=100 first, so at most 10,000"
+        )]
+        Ok(pct) if (0.0..=100.0).contains(&pct) => Ok((pct * 100.0).round() as u32),
+        _ => Err(format!(
+            "{PREFIX}SMART_AUTO_EXPLORE_PCT must be a percent from 0 to 100: {raw}"
+        )),
+    }
+}
+
+/// Default share of fresh Smart Auto conversations that explore: 2%, in basis points.
+pub const DEFAULT_SMART_AUTO_EXPLORE_BP: u32 = 200;
 
 /// A monthly budget in USD from `LLM_HUB_<key>`: a finite number above 0. Unset or empty sets none.
 fn parse_budget_usd(raw: Option<String>, key: &str) -> Result<Option<f64>, String> {
@@ -1460,6 +1486,24 @@ mod tests {
             vars.insert("LLM_HUB_LOCAL_TUNER".into(), value.into());
             let cfg = HubConfig::from_map(&vars).unwrap();
             assert_eq!(cfg.local_tuner_enabled, expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn smart_auto_exploration_defaults_to_two_percent_and_reads_its_key() {
+        let cfg = HubConfig::from_map(&base_vars()).unwrap();
+        assert_eq!(cfg.smart_auto_explore_bp, 200);
+        for (value, expected) in [("0", 0), ("0.5", 50), ("100", 10_000), ("", 200)] {
+            let mut vars = base_vars();
+            vars.insert("LLM_HUB_SMART_AUTO_EXPLORE_PCT".into(), value.into());
+            let cfg = HubConfig::from_map(&vars).unwrap();
+            assert_eq!(cfg.smart_auto_explore_bp, expected, "{value}");
+        }
+        for value in ["-1", "101", "lots", "NaN"] {
+            let mut vars = base_vars();
+            vars.insert("LLM_HUB_SMART_AUTO_EXPLORE_PCT".into(), value.into());
+            let err = HubConfig::from_map(&vars).unwrap_err();
+            assert!(err.contains("SMART_AUTO_EXPLORE_PCT"), "{value}: {err}");
         }
     }
 
