@@ -14,6 +14,7 @@ FROM rust:1.97-trixie AS builder
 WORKDIR /build
 COPY --link Cargo.toml Cargo.lock rust-toolchain.toml build.rs ./
 COPY --link src ./src
+COPY --link data ./data
 COPY --link tests/support ./tests/support
 COPY --link --from=ui-builder /build/ui ./ui
 # build.rs stamps GIT_SHA (the context has no .git). Declared last: it changes on every commit.

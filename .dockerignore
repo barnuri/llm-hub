@@ -6,6 +6,7 @@
 !rust-toolchain.toml
 !build.rs
 !src/
+!data/
 !tests/support/
 !ui-src/
 ui-src/node_modules

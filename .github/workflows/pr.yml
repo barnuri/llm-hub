@@ -44,7 +44,7 @@ jobs:
           echo "rust=$(has '^(src/|tests/|ui/|docs/openapi.json|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|clippy.toml|scripts/(check.sh|auto-reinstall|cache-savings)|\.github/(workflows|actions)/)')" >> "$GITHUB_OUTPUT"
           echo "ui=$(has '^(ui-src/|\.github/workflows/)')" >> "$GITHUB_OUTPUT"
           # The image build reads only these paths (see the Dockerfile COPY lines).
-          echo "docker=$(has '^(Dockerfile|\.dockerignore|src/|ui-src/|tests/support/|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|\.github/workflows/pr.yml)')" >> "$GITHUB_OUTPUT"
+          echo "docker=$(has '^(Dockerfile|\.dockerignore|src/|data/|ui-src/|tests/support/|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|\.github/workflows/pr.yml)')" >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
