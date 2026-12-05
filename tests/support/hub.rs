@@ -113,6 +113,8 @@ pub async fn start_hub_with_dir(
         ("LLM_HUB_MANAGED_STOP_GRACE_MS", "300"),
         ("LLM_HUB_READY_POLL_INTERVAL_MS", "20"),
         ("LLM_HUB_COPILOT_PRICES_REFRESH_SECS", "0"),
+        // Exploration picks a random less-tried model; a test hub picks deterministically unless it asks.
+        ("LLM_HUB_SMART_AUTO_EXPLORE_PCT", "0"),
     ] {
         vars.entry(key.to_owned())
             .or_insert_with(|| value.to_owned());
