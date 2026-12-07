@@ -1,4 +1,4 @@
-use crate::consts::{CONTEXT_1M_SUFFIX, CONTEXT_TOKENS_1M, CONTEXT_TOKENS_200K};
+use crate::consts::{CONTEXT_1M_SUFFIX, CONTEXT_TOKENS_200K, LONG_CONTEXT_MIN_TOKENS};
 use crate::schemas::evidence_source::EvidenceSource;
 use crate::schemas::limit_evidence::LimitEvidence;
 use serde_json::Value;
@@ -96,22 +96,20 @@ pub fn inferred_max_input_tokens(_model_id: &str, upstream_tokens: Option<u64>) 
 }
 
 /// The `/v1/models` entries for a qualified id, each with the window it declares. A model with a
-/// 1M+ window lists its bare id at 200k and its `[1m]` id at 1M. Any other model lists one entry.
+/// window of at least [`LONG_CONTEXT_MIN_TOKENS`] lists its bare id at 200k and its `[1m]` id at
+/// the upstream window. Any other model lists one entry.
 pub fn advertised_models(
     qualified: &str,
     upstream_tokens: Option<u64>,
 ) -> Vec<(String, Option<u64>)> {
     let tokens = inferred_max_input_tokens(qualified, upstream_tokens);
-    if tokens.is_none_or(|tokens| tokens < CONTEXT_TOKENS_1M) {
+    let Some(long) = tokens.filter(|tokens| *tokens >= LONG_CONTEXT_MIN_TOKENS) else {
         return vec![(qualified.to_string(), tokens)];
-    }
+    };
     let bare = strip_window_suffix(qualified).0;
     vec![
         (bare.to_string(), Some(CONTEXT_TOKENS_200K)),
-        (
-            format!("{bare}{CONTEXT_1M_SUFFIX}"),
-            Some(CONTEXT_TOKENS_1M),
-        ),
+        (format!("{bare}{CONTEXT_1M_SUFFIX}"), Some(long)),
     ]
 }
 
@@ -215,6 +213,57 @@ mod tests {
         assert_eq!(
             advertised_models("llmgw/bedrock/anthropic.claude-sonnet-5", Some(1_000_000))[1].0,
             "llmgw/bedrock/anthropic.claude-sonnet-5[1m]"
+        );
+    }
+
+    #[test]
+    fn upstream_922k_lists_bare_at_200k_and_suffixed_at_the_upstream_window() {
+        assert_eq!(
+            advertised_models("llmgw/azure/gpt-6.2-astra", Some(922_000)),
+            vec![
+                ("llmgw/azure/gpt-6.2-astra".to_string(), Some(200_000)),
+                ("llmgw/azure/gpt-6.2-astra[1m]".to_string(), Some(922_000)),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_1m_id_exists_exactly_from_the_threshold_and_carries_the_upstream_window() {
+        for window in [
+            LONG_CONTEXT_MIN_TOKENS,
+            900_000,
+            922_000,
+            1_000_000,
+            1_050_000,
+            2_000_000,
+        ] {
+            let models = advertised_models("p/any-future-model", Some(window));
+            assert_eq!(
+                models,
+                vec![
+                    ("p/any-future-model".to_string(), Some(CONTEXT_TOKENS_200K)),
+                    ("p/any-future-model[1m]".to_string(), Some(window)),
+                ],
+                "{window}"
+            );
+        }
+        for window in [1, 200_000, 272_000, 372_000, LONG_CONTEXT_MIN_TOKENS - 1] {
+            assert_eq!(
+                advertised_models("p/any-future-model", Some(window)),
+                vec![("p/any-future-model".to_string(), Some(window))],
+                "{window}"
+            );
+        }
+    }
+
+    #[test]
+    fn upstream_below_the_long_threshold_lists_one_plain_entry() {
+        assert_eq!(
+            advertised_models("copilot/grok-4.7", Some(LONG_CONTEXT_MIN_TOKENS - 1)),
+            vec![(
+                "copilot/grok-4.7".to_string(),
+                Some(LONG_CONTEXT_MIN_TOKENS - 1)
+            )]
         );
     }
 

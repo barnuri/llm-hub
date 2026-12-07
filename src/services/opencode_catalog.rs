@@ -132,6 +132,37 @@ mod tests {
     }
 
     #[test]
+    fn a_1m_id_lists_the_same_efforts_as_its_bare_id_and_skips_the_window_cap() {
+        let supports = json!({"reasoning_effort": ["none", "low", "high", "xhigh", "max"]});
+        let payload = json!({"data": [
+            {"id": "llmgw/azure/gpt-6.2-astra", "context_window": 200_000,
+             "max_output_tokens": 128_000, "capabilities": {"supports": supports}},
+            {"id": "llmgw/azure/gpt-6.2-astra[1m]", "context_window": 922_000,
+             "max_output_tokens": 128_000, "capabilities": {"supports": supports}},
+        ]});
+        let caps = OpencodeContextCaps::from_lookup(|name| {
+            (name == "LLM_HUB_OPENCODE_WINDOW_CAP").then(|| "200000".into())
+        })
+        .unwrap();
+
+        let catalog = render(&payload, &caps, "http://hub:1/v1");
+        let models = &catalog["llm-hub"]["models"];
+        let bare = &models["llmgw/azure/gpt-6.2-astra"];
+        let long = &models["llmgw/azure/gpt-6.2-astra[1m]"];
+
+        assert_eq!(
+            long["capabilities"]["reasoning"],
+            json!({"supported": true, "effort": ["none", "low", "high", "xhigh", "max"]})
+        );
+        assert_eq!(bare["capabilities"], long["capabilities"]);
+        assert_eq!(bare["limit"]["context"], 200_000);
+        assert_eq!(
+            long["limit"],
+            json!({"context": 922_000, "output": 128_000})
+        );
+    }
+
+    #[test]
     fn catalog_keeps_metadata_limits_prices_and_reasoning_without_credentials() {
         let payload = json!({"data": [{
             "id": "example/large",

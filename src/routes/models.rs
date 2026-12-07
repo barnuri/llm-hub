@@ -151,6 +151,7 @@ pub async fn refresh_models(state: &AppState) -> Value {
     }
 
     state.set_model_descriptors(descriptors);
+    crate::services::effort_levels::EffortLevels::fill_missing(&mut merged);
     if crate::services::pricing::annotate_listing(&mut merged, &state.pricing_book()) {
         state.copilot_prices().request_refresh();
     }
@@ -1927,6 +1928,43 @@ mod tests {
         assert_eq!(out[1]["id"], "llmgw/bedrock/anthropic.claude-opus-5[1m]");
         assert_eq!(out[1]["max_input_tokens"], CONTEXT_TOKENS_1M);
         assert_eq!(out[1]["context_window"], CONTEXT_TOKENS_1M);
+    }
+
+    #[test]
+    fn every_long_window_model_gets_a_1m_id_with_the_bare_ids_efforts() {
+        for (id, window) in [
+            ("azure/gpt-6.2-astra", 922_000),
+            (
+                "azure/future-model-9",
+                crate::consts::LONG_CONTEXT_MIN_TOKENS,
+            ),
+            ("bedrock/anthropic.claude-opus-9", 2_000_000),
+        ] {
+            let item = json!({
+                "id": id,
+                "max_input_tokens": window,
+                "capabilities": {"supports": {"reasoning_effort": ["low", "high", "max"]}},
+            });
+            let out = rewrite_model(&profile("llmgw", &[]), &item, None, None);
+            assert_eq!(out.len(), 2, "{id}: {out:?}");
+            assert_eq!(out[0]["id"], format!("llmgw/{id}"));
+            assert_eq!(out[0]["max_input_tokens"], 200_000, "{id}");
+            assert_eq!(out[1]["id"], format!("llmgw/{id}[1m]"));
+            assert_eq!(out[1]["max_input_tokens"], window, "{id}");
+            assert_eq!(out[1]["context_window"], window, "{id}");
+            assert_eq!(out[0]["capabilities"], out[1]["capabilities"], "{id}");
+        }
+    }
+
+    #[test]
+    fn a_window_below_the_long_threshold_gets_no_1m_id() {
+        for window in [272_000, 372_000, crate::consts::LONG_CONTEXT_MIN_TOKENS - 1] {
+            let item = json!({"id": "grok-4.7", "max_input_tokens": window});
+            let out = rewrite_model(&profile("copilot", &[]), &item, None, None);
+            assert_eq!(out.len(), 1, "{window}");
+            assert_eq!(out[0]["id"], "copilot/grok-4.7");
+            assert_eq!(out[0]["max_input_tokens"], window);
+        }
     }
 
     #[test]

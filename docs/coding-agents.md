@@ -55,9 +55,11 @@ How the `/model` picker fills:
   while hub auth is off. With [hub auth](http-api.md#hub-authentication) on, set
   `LLM_HUB_API_KEY` to a real hub key.
 - A discovered model can merge into its built-in alias row, for example `opus`.
-- A model whose known window is 1M tokens or more is listed twice: the bare id at 200k, and the id
-  with `[1m]` at 1M. Pick the `[1m]` id for the 1M window. Requests accept `[<n>k]` and `[<n>m]`
-  suffixes (for example `[200k]`) to declare a window; the bare id is held to 200k.
+- A model whose known window is 800k tokens or more (for example a GPT model at 922k) is listed
+  twice: the bare id at 200k, and the id with `[1m]` at the upstream window. Pick the `[1m]` id for
+  the long window. A model whose upstream lists no effort levels (for example on LLM-GW) gets the
+  levels of the same model from another profile. Requests accept `[<n>k]` and `[<n>m]`
+  suffixes (for example `[200k]`) to declare a window. The hub refuses an oversized prompt on the bare id of a 1M model at 200k.
 
 ## llm-hub codex
 

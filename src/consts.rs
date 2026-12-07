@@ -178,6 +178,9 @@ pub const BUILT_AT_MS: &str = env!("LLM_HUB_BUILT_AT_MS");
 pub const CONTEXT_TOKENS_1M: u64 = 1_000_000;
 /// The window a bare id of a 1M model lists: the 200k a client gets without `[1m]`.
 pub const CONTEXT_TOKENS_200K: u64 = 200_000;
+/// The smallest upstream window that gets a `[1m]` id. GPT models list about 922k (a 1.05M
+/// window minus 128k output), so the long-context class starts below 1M.
+pub const LONG_CONTEXT_MIN_TOKENS: u64 = 800_000;
 /// Suffix Claude Code appends to treat a gateway model id as 1M context.
 pub const CONTEXT_1M_SUFFIX: &str = "[1m]";
 
