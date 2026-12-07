@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
+use crate::schemas::effort_level::EffortLevel;
 use crate::services::anthropic::request::normalize_tool_parameters;
 use crate::services::anthropic::responses_message::stop_reason;
 use crate::services::anthropic::responses_request::clamp_max_output_tokens;
@@ -271,13 +272,16 @@ fn tool_choice(choice: &Value) -> Result<Value, String> {
     }
 }
 
-fn reasoning_effort(effort: &Value) -> Result<&str, String> {
-    match effort.as_str() {
-        Some(level @ ("minimal" | "low" | "medium" | "high")) => Ok(level),
-        _ => Err(format!(
-            "reasoning_effort {effort} is not supported on a Responses-only model"
-        )),
-    }
+/// Every level Copilot `/models` publishes (`none` through `max`) passes through, so a model that
+/// lists `xhigh` or `max` gets it. The upstream rejects a level the model does not support.
+fn reasoning_effort(effort: &Value) -> Result<&'static str, String> {
+    effort
+        .as_str()
+        .and_then(EffortLevel::from_name)
+        .map(EffortLevel::as_str)
+        .ok_or_else(|| {
+            format!("reasoning_effort {effort} is not supported on a Responses-only model")
+        })
 }
 
 /// Puts a whole Responses reply into chat-completions shape. An unparseable body
@@ -723,6 +727,11 @@ mod tests {
         ];
         for body in &refused {
             assert!(chat_to_responses(body).is_err(), "{body} should be refused");
+        }
+        for level in EffortLevel::ALL {
+            let (out, _) = chat_to_responses(&with("reasoning_effort", json!(level.as_str())))
+                .unwrap_or_else(|e| panic!("{level:?}: {e}"));
+            assert_eq!(out["reasoning"]["effort"], level.as_str());
         }
         assert!(chat_to_responses(&with("n", json!(1))).is_ok());
         assert!(chat_to_responses(&with("temperature", json!(0.2))).is_ok());
