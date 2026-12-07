@@ -30,6 +30,7 @@ pub fn source_url(hub: &str, caps: &OpencodeContextCaps) -> String {
 /// hub's `/v1` address, so the client needs no provider entry of its own.
 #[must_use]
 pub fn render(payload: &Value, caps: &OpencodeContextCaps, base_url: &str) -> Value {
+    let mut seen_names = std::collections::HashSet::new();
     let models: Map<String, Value> = payload
         .get("data")
         .and_then(Value::as_array)
@@ -37,6 +38,14 @@ pub fn render(payload: &Value, caps: &OpencodeContextCaps, base_url: &str) -> Va
         .flatten()
         .filter_map(|source| {
             let model = HubModel::from_entry(source)?;
+            let label = model
+                .picker_label()
+                .unwrap_or_else(|| model.id().to_owned());
+            let name = if seen_names.insert(label.clone()) {
+                label
+            } else {
+                format!("{label} ({})", model.id())
+            };
             let entry = OpencodeLauncher::model_entry(&model, caps);
             let supports = &source["capabilities"]["supports"];
             let efforts: Vec<&str> = supports["reasoning_effort"]
@@ -50,7 +59,7 @@ pub fn render(payload: &Value, caps: &OpencodeContextCaps, base_url: &str) -> Va
                 || supports["adaptive_thinking"].as_bool() == Some(true);
             let mut item = json!({
                 "id": model.id(),
-                "name": model.picker_label().unwrap_or_else(|| model.id().to_owned()),
+                "name": name,
                 "type": source["capabilities"]["type"].as_str().unwrap_or("chat"),
                 "release_date": source["release_date"].as_str().unwrap_or(""),
                 "modalities": {
@@ -180,6 +189,32 @@ mod tests {
             model["api"]["chat-completions"]["base_url"],
             "http://hub:1/v1"
         );
+    }
+
+    #[test]
+    fn every_model_name_is_unique() {
+        let catalog = render(
+            &json!({"data": [
+                {"id": "copilot/claude-opus-5-5", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
+                {"id": "copilot/claude-opus-5-5[1m]", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
+                {"id": "a/same", "display_name": "Same"},
+                {"id": "b/same", "display_name": "Same"},
+            ]}),
+            &OpencodeContextCaps::default(),
+            "http://hub:1/v1",
+        );
+        let models = catalog["llm-hub"]["models"].as_object().unwrap();
+        let names: std::collections::HashSet<_> = models
+            .values()
+            .map(|m| m["name"].as_str().unwrap())
+            .collect();
+
+        assert_eq!(names.len(), models.len());
+        assert_eq!(
+            models["copilot/claude-opus-5-5[1m]"]["name"],
+            "claude-opus-5-5 · 1M · copilot · $4/$20"
+        );
+        assert_eq!(models["b/same"]["name"], "Same (b/same)");
     }
 
     #[test]
