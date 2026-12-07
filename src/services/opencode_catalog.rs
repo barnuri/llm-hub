@@ -227,7 +227,7 @@ mod tests {
         assert_eq!(models.as_object().unwrap().len(), 3);
         assert_eq!(
             models["hub/smart-auto-balance"]["name"],
-            "hub/smart-auto-balance (recommended)"
+            "Balance (recommended)"
         );
         assert_eq!(models["example/plain"]["name"], "example/plain");
         assert_eq!(

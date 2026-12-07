@@ -102,14 +102,20 @@ impl HubModel {
         })
     }
 
-    /// The picker label: the full hub model id, with " (recommended)" on the hub's recommended
-    /// entry. The id is unique, so no two picker rows share a label.
+    /// The picker label: the hub's display name for a Smart Auto (`hub/smart-auto-*`) selector, and the full model id for
+    /// every other model, with " (recommended)" on the hub's recommended entry. Model ids are
+    /// unique, so a 1M variant never shares a label with its base model.
     #[must_use]
     pub fn picker_label(&self) -> String {
+        let name = self
+            .display_name
+            .as_deref()
+            .filter(|_| self.id.starts_with("hub/smart-auto-"))
+            .unwrap_or(&self.id);
         if self.recommended {
-            format!("{} (recommended)", self.id)
+            format!("{name} (recommended)")
         } else {
-            self.id.clone()
+            name.to_string()
         }
     }
 
@@ -198,7 +204,7 @@ mod tests {
 
         assert_eq!(
             models[0].picker_label(),
-            "hub/smart-auto-balance (recommended)"
+            "Smart Auto (Balance) (recommended)"
         );
         assert!(!models[0].takes_attachments());
         assert_eq!(models[1].picker_label(), "copilot/claude-opus-5-5");
@@ -207,10 +213,12 @@ mod tests {
     }
 
     #[test]
-    fn picker_label_is_the_full_id_so_a_1m_variant_stays_distinct() {
+    fn picker_label_is_the_full_id_except_for_smart_auto() {
         let payload = json!({"data": [
             {"id": "copilot/claude-opus-5-5", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
             {"id": "copilot/claude-opus-5-5[1m]", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
+            {"id": "hub/smart-auto-long-balance", "display_name": "Smart Auto (Balance, 1M context)"},
+            {"id": "hub/other", "display_name": "Other"},
         ]});
 
         let labels: Vec<_> = HubModel::list_from(&payload)
@@ -220,7 +228,12 @@ mod tests {
 
         assert_eq!(
             labels,
-            ["copilot/claude-opus-5-5", "copilot/claude-opus-5-5[1m]"]
+            [
+                "copilot/claude-opus-5-5",
+                "copilot/claude-opus-5-5[1m]",
+                "Smart Auto (Balance, 1M context)",
+                "hub/other",
+            ]
         );
     }
 

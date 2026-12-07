@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(
             models,
             json!({
-                "hub/smart-auto-balance": {"name": "hub/smart-auto-balance (recommended)"},
+                "hub/smart-auto-balance": {"name": "Smart Auto (Balance) (recommended)"},
                 "copilot/claude-opus-5-5": {
 
                     "cost": {"input": 4.0, "output": 20.0},
