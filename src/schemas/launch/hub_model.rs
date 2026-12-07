@@ -102,22 +102,15 @@ impl HubModel {
         })
     }
 
-    /// The picker label the hub lists, with " · 1M" on a `[1m]` id whose label lacks it and
-    /// " (recommended)" on the hub's recommended entry.
+    /// The picker label: the full hub model id, with " (recommended)" on the hub's recommended
+    /// entry. The id is unique, so no two picker rows share a label.
     #[must_use]
-    pub fn picker_label(&self) -> Option<String> {
-        let mut name = self.display_name.clone()?;
-        if self.id.ends_with("[1m]") && !name.to_lowercase().contains("1m") {
-            name = match name.split_once(" · ") {
-                Some((model, rest)) => format!("{model} · 1M · {rest}"),
-                None => format!("{name} · 1M"),
-            };
-        }
-        Some(if self.recommended {
-            format!("{name} (recommended)")
+    pub fn picker_label(&self) -> String {
+        if self.recommended {
+            format!("{} (recommended)", self.id)
         } else {
-            name
-        })
+            self.id.clone()
+        }
     }
 
     /// Whether the model takes image and PDF attachments.
@@ -204,24 +197,20 @@ mod tests {
         let models = HubModel::list_from(&payload);
 
         assert_eq!(
-            models[0].picker_label().as_deref(),
-            Some("Smart Auto (Balance) (recommended)")
+            models[0].picker_label(),
+            "hub/smart-auto-balance (recommended)"
         );
         assert!(!models[0].takes_attachments());
-        assert_eq!(
-            models[1].picker_label().as_deref(),
-            Some("claude-opus-5-5 · copilot · $4/$20")
-        );
+        assert_eq!(models[1].picker_label(), "copilot/claude-opus-5-5");
         assert!(models[1].takes_attachments());
         assert_eq!(models[1].price(), Some(&HubModelPrice::new(4.0, 20.0)));
     }
 
     #[test]
-    fn picker_label_marks_a_1m_id() {
+    fn picker_label_is_the_full_id_so_a_1m_variant_stays_distinct() {
         let payload = json!({"data": [
+            {"id": "copilot/claude-opus-5-5", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
             {"id": "copilot/claude-opus-5-5[1m]", "display_name": "claude-opus-5-5 · copilot · $4/$20"},
-            {"id": "x/m[1m]", "display_name": "Plain"},
-            {"id": "x/n[1m]", "display_name": "n · 1M · x"},
         ]});
 
         let labels: Vec<_> = HubModel::list_from(&payload)
@@ -231,11 +220,7 @@ mod tests {
 
         assert_eq!(
             labels,
-            [
-                Some("claude-opus-5-5 · 1M · copilot · $4/$20".to_string()),
-                Some("Plain · 1M".to_string()),
-                Some("n · 1M · x".to_string()),
-            ]
+            ["copilot/claude-opus-5-5", "copilot/claude-opus-5-5[1m]"]
         );
     }
 

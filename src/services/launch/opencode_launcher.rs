@@ -174,7 +174,8 @@ impl OpencodeLauncher {
 
     pub(crate) fn model_entry(model: &HubModel, caps: &OpencodeContextCaps) -> Value {
         let mut entry = json!({});
-        if let Some(label) = model.picker_label() {
+        let label = model.picker_label();
+        if label != model.id() {
             entry["name"] = json!(label);
         }
         if let (Some(context), Some(output)) = (model.context_window(), model.max_output_tokens()) {
@@ -185,8 +186,7 @@ impl OpencodeLauncher {
             }
         }
         // opencode counts a model with a zero input rate as free and sorts it first, or into a
-        // "Free" group. Such a model gets no cost, so it keeps its place in the hub order. Its
-        // name still shows the hub price.
+        // "Free" group. Such a model gets no cost, so it keeps its place in the hub order.
         if let Some(price) = model.price().filter(|price| !price.has_free_input()) {
             entry["cost"] = price.to_opencode_cost();
         }
@@ -364,9 +364,9 @@ mod tests {
         assert_eq!(
             models,
             json!({
-                "hub/smart-auto-balance": {"name": "Smart Auto (Balance) (recommended)"},
+                "hub/smart-auto-balance": {"name": "hub/smart-auto-balance (recommended)"},
                 "copilot/claude-opus-5-5": {
-                    "name": "claude-opus-5-5 · copilot · $4/$20",
+
                     "cost": {"input": 4.0, "output": 20.0},
                     "attachment": true,
                 },
@@ -406,10 +406,7 @@ mod tests {
 
         let models = config_of(&spec_for(&[], &catalog))["provider"]["llm-hub"]["models"].clone();
 
-        assert_eq!(
-            models,
-            json!({"llama_swap/qwen": {"name": "qwen · llama-swap · free"}, "llmgw/pegasus": {}})
-        );
+        assert_eq!(models, json!({"llama_swap/qwen": {}, "llmgw/pegasus": {}}));
     }
 
     #[test]
