@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::consts::CONTEXT_1M_SUFFIX;
 use crate::utils::cli_flag::take_flag_value;
 
 /// Per-model caps on the context window `llm-hub opencode` writes into its provider config.
@@ -85,10 +86,11 @@ impl OpencodeContextCaps {
     }
 
     /// The optional input limit for windows above 800,000 tokens, without reducing their context.
+    /// A `[1m]` model id asks for the long window by name, so the cap skips it.
     #[must_use]
-    pub fn input_limit(&self, context: u64) -> Option<u64> {
+    pub fn input_limit(&self, model: &str, context: u64) -> Option<u64> {
         self.window_cap
-            .filter(|_| context > Self::LARGE_WINDOW)
+            .filter(|_| context > Self::LARGE_WINDOW && !model.ends_with(CONTEXT_1M_SUFFIX))
             .map(|cap| context.min(cap))
     }
 
@@ -257,17 +259,32 @@ mod tests {
 
     #[test]
     fn input_window_cap_is_opt_in_and_only_applies_to_large_windows() {
-        assert_eq!(OpencodeContextCaps::default().input_limit(1_000_000), None);
+        assert_eq!(
+            OpencodeContextCaps::default().input_limit("m", 1_000_000),
+            None
+        );
         let mut caps = OpencodeContextCaps::from_lookup(|name| {
             (name == "LLM_HUB_OPENCODE_WINDOW_CAP").then(|| "200000".into())
         })
         .unwrap();
         caps.override_with(parsed("m=50000").unwrap());
 
-        assert_eq!(caps.input_limit(800_000), None);
-        assert_eq!(caps.input_limit(800_001), Some(200_000));
-        assert_eq!(caps.input_limit(1_000_000), Some(200_000));
+        assert_eq!(caps.input_limit("m", 800_000), None);
+        assert_eq!(caps.input_limit("m", 800_001), Some(200_000));
+        assert_eq!(caps.input_limit("m", 1_000_000), Some(200_000));
         assert_eq!(caps.limits("m", 100_000, 10_000), (50_000, 10_000));
+    }
+
+    #[test]
+    fn input_window_cap_skips_a_model_that_asks_for_1m_by_name() {
+        let caps = OpencodeContextCaps::default()
+            .with_window_cap(std::num::NonZeroU64::new(200_000).unwrap());
+
+        assert_eq!(
+            caps.input_limit("copilot/claude-opus-5-5[1m]", 1_000_000),
+            None
+        );
+        assert_eq!(caps.input_limit("azure/gpt-5.5", 922_000), Some(200_000));
     }
 
     #[test]

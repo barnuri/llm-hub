@@ -180,7 +180,7 @@ impl OpencodeLauncher {
         if let (Some(context), Some(output)) = (model.context_window(), model.max_output_tokens()) {
             let (context, output) = caps.limits(model.id(), context, output);
             entry["limit"] = json!({ "context": context, "output": output });
-            if let Some(input) = caps.input_limit(context) {
+            if let Some(input) = caps.input_limit(model.id(), context) {
                 entry["limit"]["input"] = json!(input);
             }
         }

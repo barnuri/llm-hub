@@ -92,7 +92,8 @@ hub knows:
 
 Set `LLM_HUB_OPENCODE_WINDOW_CAP` to a positive token count to cap the input window of models
 whose context exceeds 800,000 tokens. This sets `limit.input` without reducing `limit.context`
-or the output budget. Both the launcher and persistent setup apply it: they put the cap in the
+or the output budget. A model id that ends in `[1m]` asks for the long window by name, so the cap
+skips it: pick the `[1m]` variant to get the full window, the plain id to stay capped. Both the launcher and persistent setup apply it: they put the cap in the
 catalog URL, `<hub>/api/opencode/window-cap/<tokens>`, so it needs no hub setting.
 
 `--profiles` and the `--smart-auto-*` flags become provider `headers`, as with
