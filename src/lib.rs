@@ -429,7 +429,9 @@ usage: llm-hub [command] [args...]
 Server:
   llm-hub                         ensure the installed service is up, or run in the foreground
   llm-hub serve                   run the hub in the foreground
-  llm-hub service install         install or reload the background service (macOS LaunchAgent)
+  llm-hub service install         install or reload the background service (macOS LaunchAgent);
+                                  a reload keeps the installed folder while it has .env or
+                                  llm-hub.db; add --here to use the current folder
   llm-hub service handover        replace the running service with this binary, dropping no request
   llm-hub service restart         restart the background service through its service manager
   llm-hub service uninstall       remove the background service
@@ -682,7 +684,9 @@ async fn run_copilot_command() -> Result<(), String> {
 async fn run_service_command() {
     let action = std::env::args().nth(2).unwrap_or_default();
     let result = match action.as_str() {
-        "install" => services::service_manager::install(),
+        "install" => {
+            services::service_manager::install(std::env::args().skip(3).any(|a| a == "--here"))
+        }
         "handover" => services::handover::handover().await,
         "restart" => services::service_manager::restart(),
         "uninstall" => services::service_manager::uninstall(),

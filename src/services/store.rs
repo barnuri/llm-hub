@@ -28,7 +28,7 @@ use crate::services::model_limits::{LimitSource, ModelLimit};
 use crate::services::pricing::{PricingBook, apply_outcome_costs, outcome_cost_parts};
 use crate::services::stats::{RequestOutcome, StatsSnapshot, snapshot_from_outcomes};
 
-const DEFAULT_SQLITE_PATH: &str = "llm-hub.db";
+pub(crate) const DEFAULT_SQLITE_PATH: &str = "llm-hub.db";
 const DEFAULT_JSON_PATH: &str = "llm-hub-stats.json";
 const USAGE_RECENT_LIMIT: usize = 200;
 /// Selection events kept by count; the oldest are dropped first.

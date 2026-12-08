@@ -8,7 +8,7 @@
 | `llm-hub help`, `--help`, `-h` | Print every command. |
 | `llm-hub version`, `--version`, `-V` | Print `llm-hub v<version>`. |
 | `llm-hub update` | Update the binary once. See [Updates](service-and-updates.md#updates). |
-| `llm-hub service install` | Install and start the background service, or reload it. See [Service](service-and-updates.md#service). |
+| `llm-hub service install [--here]` | Install and start the background service, or reload it. A reload keeps the installed directory while it has `.env` or `llm-hub.db`; `--here` uses the current directory. See [Service](service-and-updates.md#service). |
 | `llm-hub service handover` | Replace the running service with this binary without dropping a request. See [Deploy without dropping requests](service-and-updates.md#deploy-without-dropping-requests). |
 | `llm-hub service restart` | Restart the background service through its service manager (launchd, systemd or Task Scheduler). Requests in flight may fail; use `service handover` to keep them. |
 | `llm-hub service uninstall` | Remove the background service. |
