@@ -291,6 +291,83 @@ pub(crate) fn drop_placeholder_thinking(body: &mut Value) {
     });
 }
 
+/// Turns each `document` block whose source is `text` or `content` into a `text` block,
+/// including those inside `tool_result` content. Copilot's native `/v1/messages` accepts
+/// only `base64` and `url` document sources and rejects the whole request otherwise.
+pub(crate) fn inline_text_documents(body: &mut Value) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for message in messages {
+        if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+            inline_text_document_blocks(blocks);
+        }
+    }
+}
+
+/// Stands in for a document with no text and no images: the API rejects an empty text block.
+const EMPTY_DOCUMENT_TEXT: &str = "(empty document)";
+
+fn inline_text_document_blocks(blocks: &mut Vec<Value>) {
+    for mut block in std::mem::take(blocks) {
+        if block_type(&block) == "tool_result"
+            && let Some(inner) = block.get_mut("content").and_then(Value::as_array_mut)
+        {
+            inline_text_document_blocks(inner);
+            blocks.push(block);
+        } else if let Some(replacement) = text_document_blocks(&block) {
+            blocks.extend(replacement);
+        } else {
+            blocks.push(block);
+        }
+    }
+}
+
+/// The blocks that replace a `document` block with a `text` or `content` source: one `text`
+/// block headed by its `title` and `context`, then the images of a `content` source. The
+/// document's `cache_control` moves to the last block. `None` for any other block.
+fn text_document_blocks(block: &Value) -> Option<Vec<Value>> {
+    if block_type(block) != "document" {
+        return None;
+    }
+    let source = block.get("source")?;
+    let (body, images) = match block_type(source) {
+        "text" => (string_field(source, "data"), Vec::new()),
+        "content" => match source.get("content") {
+            Some(Value::String(text)) => (text.clone(), Vec::new()),
+            Some(Value::Array(blocks)) => (
+                join_text_blocks(blocks, "\n"),
+                blocks
+                    .iter()
+                    .filter(|inner| block_type(inner) == "image")
+                    .cloned()
+                    .collect(),
+            ),
+            _ => (String::new(), Vec::new()),
+        },
+        _ => return None,
+    };
+    let text = ["title", "context"]
+        .into_iter()
+        .filter_map(|key| block.get(key).and_then(Value::as_str))
+        .chain([body.as_str()])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut replacement = Vec::with_capacity(images.len() + 1);
+    if !text.is_empty() {
+        replacement.push(json!({"type": "text", "text": text}));
+    } else if images.is_empty() {
+        replacement.push(json!({"type": "text", "text": EMPTY_DOCUMENT_TEXT}));
+    }
+    replacement.extend(images);
+    if let (Some(cache_control), Some(last)) = (block.get("cache_control"), replacement.last_mut())
+    {
+        last["cache_control"] = cache_control.clone();
+    }
+    Some(replacement)
+}
+
 /// Custom tools carry an `input_schema`; server tools (`web_search_*`,
 /// `computer_*`, ...) do not and have no `OpenAI` equivalent, so they are skipped.
 fn translate_tools(tools: &[Value]) -> Vec<Value> {
@@ -784,6 +861,77 @@ mod tests {
                 .to_string()
                 .contains(crate::consts::ANTHROPIC_THINKING_SIGNATURE)
         );
+    }
+
+    #[test]
+    fn inline_text_documents_turns_text_and_content_sources_into_text_blocks() {
+        let pdf = json!({"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBE"}});
+        let mut body = json!({"messages": [
+            {"role": "user", "content": [
+                {"type": "document", "title": "notes", "context": "from disk",
+                 "source": {"type": "text", "media_type": "text/plain", "data": "hello"}},
+                {"type": "document", "source": {"type": "content", "content": [
+                    {"type": "text", "text": "a"}, {"type": "image"}, {"type": "text", "text": "b"}]}},
+                {"type": "document", "source": {"type": "content", "content": "plain"}},
+                {"type": "document", "source": {"type": "content"}},
+                pdf.clone(),
+                {"type": "tool_result", "tool_use_id": "t1", "content": [
+                    {"type": "document", "source": {"type": "text", "data": "nested"}}]},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "string result"}
+            ]},
+            {"role": "user", "content": "plain string stays"}
+        ]});
+        inline_text_documents(&mut body);
+        let content = &body["messages"][0]["content"];
+        assert_eq!(
+            content[0],
+            json!({"type": "text", "text": "notes\n\nfrom disk\n\nhello"})
+        );
+        assert_eq!(content[1], json!({"type": "text", "text": "a\nb"}));
+        assert_eq!(content[2], json!({"type": "image"}));
+        assert_eq!(content[3], json!({"type": "text", "text": "plain"}));
+        assert_eq!(
+            content[4],
+            json!({"type": "text", "text": "(empty document)"})
+        );
+        assert_eq!(content[5], pdf);
+        assert_eq!(
+            content[6]["content"][0],
+            json!({"type": "text", "text": "nested"})
+        );
+        assert_eq!(content[7]["content"], "string result");
+        assert_eq!(body["messages"][1]["content"], "plain string stays");
+    }
+
+    #[test]
+    fn inline_text_documents_moves_cache_control_to_the_last_replacement_block() {
+        let cache = json!({"type": "ephemeral"});
+        let mut body = json!({"messages": [{"role": "user", "content": [
+            {"type": "document", "cache_control": cache,
+             "source": {"type": "text", "data": "doc"}},
+            {"type": "document", "cache_control": cache, "source": {"type": "content", "content": [
+                {"type": "image", "source": {"type": "url", "url": "u"}}]}}
+        ]}]});
+        inline_text_documents(&mut body);
+        assert_eq!(
+            body["messages"][0]["content"],
+            json!([
+                {"type": "text", "text": "doc", "cache_control": cache},
+                {"type": "image", "source": {"type": "url", "url": "u"}, "cache_control": cache}
+            ])
+        );
+    }
+
+    #[test]
+    fn inline_text_documents_ignores_a_body_without_messages() {
+        let mut body = json!({"model": "p/m"});
+        inline_text_documents(&mut body);
+        assert_eq!(body, json!({"model": "p/m"}));
+        let mut no_source =
+            json!({"messages": [{"role": "user", "content": [{"type": "document"}]}]});
+        let before = no_source.clone();
+        inline_text_documents(&mut no_source);
+        assert_eq!(no_source, before);
     }
 
     #[test]

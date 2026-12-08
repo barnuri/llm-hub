@@ -1783,6 +1783,7 @@ impl<'a> AttemptBodies<'a> {
         // Server tools are dropped here: Copilot's native endpoint rejects them with a 400.
         // Enabled thinking becomes adaptive: Copilot's native endpoint rejects it on Haiku 5.5.
         // Placeholder-signed thinking is dropped: Copilot rejects it as an invalid signature.
+        // Text and content documents become text blocks: Copilot accepts only base64 and url.
         let native = json_body
             .clone()
             .filter(|_| route == RouteKind::Anthropic)
@@ -1790,6 +1791,7 @@ impl<'a> AttemptBodies<'a> {
                 anthropic::request::drop_server_tools(&mut anthropic_body);
                 anthropic::request::adaptive_thinking(&mut anthropic_body);
                 anthropic::request::drop_placeholder_thinking(&mut anthropic_body);
+                anthropic::request::inline_text_documents(&mut anthropic_body);
                 (anthropic_body, with_anthropic_version(headers))
             });
 
