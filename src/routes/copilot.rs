@@ -217,6 +217,41 @@ mod tests {
         assert_eq!(body["source"], "copilot_internal/user");
         assert_eq!(body["quotas"][0]["unit"], "aic");
         assert_eq!(body["quotas"][0]["usedUsd"], json!(126.26));
+        assert!(body.get("dailyBudget").is_none(), "the reset is past");
+    }
+
+    #[tokio::test]
+    async fn a_future_reset_adds_the_daily_budget() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/user"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "chat_enabled": true,
+                "quota_reset_date_utc": "9999-01-01T00:00:00Z",
+                "quota_snapshots": {"premium_interactions": {
+                    "credits_used": 1000, "entitlement": 33000, "remaining": 32000,
+                    "percent_remaining": 97.0, "token_based_billing": true,
+                }},
+            })))
+            .mount(&server)
+            .await;
+        let api_url = server.uri();
+        let state = state(&[
+            ("LLM_HUB_PROFILES", "copilot"),
+            ("LLM_HUB_COPILOT_BASE_URL", "http://127.0.0.1:9"),
+            ("LLM_HUB_COPILOT_AUTH", "github-copilot"),
+            ("LLM_HUB_COPILOT_GITHUB_API_URL", &api_url),
+        ]);
+
+        let (status, body) = call(state, None).await;
+
+        assert_eq!(status, StatusCode::OK);
+        let budget = &body["dailyBudget"];
+        assert_eq!(budget["quota"], "premium_interactions");
+        assert_eq!(budget["remainingAtDayStartUsd"], json!(320.0));
+        assert_eq!(budget["todayUsedUsd"], Value::Null);
+        assert_eq!(budget["overBudget"], false);
+        assert!(budget["daysLeft"].as_u64().unwrap() > 0);
     }
 
     #[tokio::test]

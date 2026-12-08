@@ -132,6 +132,8 @@ const STAGE_CHAT_PATH: &str = "/v1/chat/completions";
 const IMAGE_INPUT_REJECTION: &str = "image input is not supported";
 /// Copilot's 400 for an endpoint the model does not serve, e.g. chat-completions on a Responses-only model.
 const NO_ENDPOINT_REFUSAL: &str = "no model endpoints available given user constraints";
+/// The client path of a media fallback caption call, the only media call that sends an image.
+const MEDIA_CAPTION_PATH: &str = "/v1/chat/completions";
 /// The rule name a prefill guard event carries, so mutes and the inbox dedupe can match it.
 const PREFILL_GUARD_RULE: &str = "prefill_guard";
 /// The path a local model process serves its OpenAI-compatible API under.
@@ -1668,6 +1670,22 @@ fn learn_image_refusal(state: &AppState, model_id: &ModelId, status: u16, body: 
         return;
     }
     state.learn_vision_unsupported(&model_id.profile, &upstream_key(state, model_id));
+}
+
+/// Learns that a caption model refuses images: a 500 that says so, or a 400 that finds no
+/// endpoint for the image request while the model still serves chat-completions.
+/// Media fallback then skips the model without a call.
+fn learn_caption_refusal(state: &AppState, model_id: &ModelId, status: u16, body: &[u8]) {
+    let text = String::from_utf8_lossy(body);
+    let no_image_endpoint = status == StatusCode::BAD_REQUEST.as_u16()
+        && text.contains(NO_ENDPOINT_REFUSAL)
+        && !state.endpoint_refused(&model_id.profile, &model_id.model, CHAT_ENDPOINT);
+    let refused = (status == StatusCode::INTERNAL_SERVER_ERROR.as_u16()
+        && text.contains(IMAGE_INPUT_REJECTION))
+        || no_image_endpoint;
+    if refused {
+        state.learn_vision_unsupported(&model_id.profile, &upstream_key(state, model_id));
+    }
 }
 
 /// The request in each form an attempt can send: translated for a chat-completions
@@ -3306,6 +3324,9 @@ pub(crate) async fn send_media_call(
         ),
     };
     let ok = SUCCESS_STATUS_RANGE.contains(&status) && upstream_end == UpstreamEnd::Complete;
+    if path == MEDIA_CAPTION_PATH {
+        learn_caption_refusal(state, model_id, status, &raw);
+    }
     record_internal_call(
         state,
         model_id,

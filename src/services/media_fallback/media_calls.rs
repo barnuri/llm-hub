@@ -33,6 +33,9 @@ pub(crate) async fn caption(
     data_uri: &str,
     timeout: Duration,
 ) -> Result<String, String> {
+    if proxy::refuses_images(state, model) {
+        return Err(format!("{} refuses image input", model.qualified()));
+    }
     let body = json!({
         "model": proxy::upstream_key(state, model),
         "max_tokens": CAPTION_MAX_TOKENS,

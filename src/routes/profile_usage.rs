@@ -6,8 +6,11 @@ use serde::Serialize;
 
 use crate::dependencies::state::AppState;
 use crate::schemas::app_error::AppError;
+use crate::schemas::daily_budget::DailyBudget;
 use crate::schemas::error_body::ErrorBody;
+use crate::services::daily_budget::DailyBudgets;
 use crate::services::profile_usage::{self, ProfileUsage, UsageKey};
+use crate::services::store::now_ms;
 
 #[derive(Serialize)]
 struct UsageBody<'a> {
@@ -16,6 +19,9 @@ struct UsageBody<'a> {
     kind: &'a str,
     #[serde(flatten)]
     usage: &'a ProfileUsage,
+    /// Today's spend of the dollar quota against its even daily share.
+    #[serde(rename = "dailyBudget", skip_serializing_if = "Option::is_none")]
+    daily_budget: Option<DailyBudget>,
 }
 
 #[derive(Serialize)]
@@ -73,10 +79,12 @@ pub(crate) async fn respond(state: &AppState, profile: &str, key: &UsageKey) -> 
         *response.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
         return response;
     };
+    let daily_budget = DailyBudgets::for_usage(state, profile, &usage, now_ms()).await;
     Json(UsageBody {
         profile,
         kind: key.kind(),
         usage: &usage,
+        daily_budget,
     })
     .into_response()
 }

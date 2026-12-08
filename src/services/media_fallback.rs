@@ -577,6 +577,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_no_endpoint_caption_refusal_stops_every_later_caption_call() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/vision/chat/completions"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "error": {"message": "no model endpoints available given user constraints"}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let state = state_with(&server, &[], None);
+
+        let first = converted_parts(&state, json!([image("data:image/png;base64,AAAA")])).await;
+        let second = converted_parts(&state, json!([image("data:image/png;base64,BBBB")])).await;
+
+        assert_eq!(first[0]["text"], "[image omitted: HTTP 400]");
+        assert_eq!(
+            second[0]["text"],
+            "[image omitted: vision/eye refuses image input]"
+        );
+        assert!(state.vision_unsupported("vision", "eye"));
+    }
+
+    #[tokio::test]
+    async fn an_image_refusal_500_from_the_caption_model_is_learned() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/vision/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(500).set_body_string("image input is not supported"),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let state = state_with(&server, &[], None);
+
+        converted_parts(&state, json!([image(PNG)])).await;
+
+        assert!(state.vision_unsupported("vision", "eye"));
+    }
+
+    #[tokio::test]
+    async fn a_no_endpoint_400_on_a_model_that_refuses_chat_is_not_an_image_refusal() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/vision/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(400)
+                    .set_body_string("no model endpoints available given user constraints"),
+            )
+            .mount(&server)
+            .await;
+        let state = state_with(&server, &[], None);
+        state.learn_endpoint_refused("vision", "eye", "/chat/completions");
+
+        converted_parts(&state, json!([image(PNG)])).await;
+
+        assert!(!state.vision_unsupported("vision", "eye"));
+    }
+
+    #[tokio::test]
     async fn failures_and_limits_become_placeholders() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))

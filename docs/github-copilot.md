@@ -227,6 +227,13 @@ The hub learns two shapes of path: a top-level key, and a key on every message
 - The hub caches it for 1 minute.
 - It answers 404 when no Copilot profile matches, and 503 when Copilot does not answer. The hub
   log has the reason.
+- `dailyBudget` compares today's spend of the first dollar quota with an even share of what was
+  left at the start of the UTC day: `allowedPerDayUsd = remainingAtDayStartUsd / daysLeft`.
+  `daysLeft` counts every calendar day until the quota resets, today included. `todayUsedUsd`
+  comes from the stored quota readings, so it is `null` without the sqlite store or a reading.
+  `overBudget` is `true` when `todayUsedUsd` is above `allowedPerDayUsd`. The field is absent
+  when the quota has no dollar amounts or no future reset date.
+  `GET /api/profiles/{name}/usage` returns the same field.
 
 `GET /api/copilot/usage/history?range=7d|30d` returns the readings of every Copilot profile and quota,
 and the quota burned per UTC day. With the sqlite store, the hub reads each enabled Copilot profile every

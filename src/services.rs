@@ -23,6 +23,7 @@ pub mod credential_store;
 pub mod cutoff_cli;
 pub mod cutoff_time;
 pub mod cutoffs;
+pub mod daily_budget;
 pub mod effort_levels;
 pub mod env_writer;
 pub mod error_signature;

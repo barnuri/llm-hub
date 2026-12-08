@@ -76,6 +76,12 @@ item over `LLM_HUB_MEDIA_FALLBACK_MAX_ITEM_BYTES`, more conversions than
 `LLM_HUB_MEDIA_FALLBACK_MAX_ITEMS`, an unsupported type, an unset vision or speech model, and an
 upstream file id, which only the upstream can read.
 
+When the vision model itself refuses an image, the hub learns that refusal the same way. It
+learns it from a 500 that says `image input is not supported`, or from a 400 that says `no model
+endpoints available` while the model still serves chat-completions. After that, every image
+becomes `[image omitted: <model> refuses image input]` with no model call. Set a vision model
+that reads images.
+
 ## PDF text
 
 PDF text extraction is behind the `media-pdf` cargo feature, because the PDF parser adds to the

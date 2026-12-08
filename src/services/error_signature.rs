@@ -4,6 +4,8 @@
 
 use std::collections::HashMap;
 
+use axum::http::StatusCode;
+
 use crate::schemas::errors_report::{ErrorGroup, NameCount};
 
 /// Longest signature kept, in characters.
@@ -17,11 +19,22 @@ const HEX_ID_CHARS: usize = 8;
 /// Shortest mixed letter and digit run that becomes `<id>`.
 const OPAQUE_ID_CHARS: usize = 12;
 
+/// The one signature of every spent-budget failure. Gateways put request ids, models and
+/// running totals in these messages, so normalizing them still leaves one group per request.
+pub const BUDGET_EXCEEDED_SIGNATURE: &str =
+    "budget_exceeded: the upstream budget or credits are spent";
+/// The phrase gateways use for a spent budget, compared in lower case.
+const BUDGET_EXCEEDED_PHRASE: &str = "budget exceeded";
+
 /// Signature of one failure: the first non-empty line of `error` with ANSI codes,
 /// timestamps, ids, long numbers and URL query strings replaced by placeholders.
+/// A 402 or a "budget exceeded" reason becomes [`BUDGET_EXCEEDED_SIGNATURE`].
 /// An empty or missing reason falls back to the HTTP status.
 #[must_use]
 pub fn error_signature(error: Option<&str>, status: u16) -> String {
+    if is_budget_exceeded(error, status) {
+        return BUDGET_EXCEEDED_SIGNATURE.to_owned();
+    }
     let line = error
         .map(strip_ansi)
         .and_then(|text| {
@@ -36,6 +49,11 @@ pub fn error_signature(error: Option<&str>, status: u16) -> String {
     } else {
         line
     }
+}
+
+fn is_budget_exceeded(error: Option<&str>, status: u16) -> bool {
+    status == StatusCode::PAYMENT_REQUIRED.as_u16()
+        || error.is_some_and(|text| text.to_ascii_lowercase().contains(BUDGET_EXCEEDED_PHRASE))
 }
 
 fn strip_ansi(text: &str) -> String {
@@ -414,6 +432,42 @@ mod tests {
             sig("\n  \u{1b}[31mError:\u{1b}[0m   upstream   closed\n    at frame 1\n"),
             "Error: upstream closed"
         );
+    }
+
+    #[test]
+    fn budget_failures_share_one_signature_whatever_ids_models_and_totals_they_carry() {
+        let gateway = |model: &str, request: &str, spent: &str| {
+            format!(
+                "via gateway · model={model} · request_id={request}: \
+                 Budget exceeded: key budget exceeded: {spent} >= 400.0000 dollars"
+            )
+        };
+        let signatures = [
+            error_signature(
+                Some(&gateway(
+                    "claude-sonnet-5-5",
+                    "90b58421-4b80-4480-93fc-8849cae409e1",
+                    "400.0599",
+                )),
+                402,
+            ),
+            error_signature(
+                Some(&gateway(
+                    "gpt-6-sol",
+                    "b715afc4-8df5-4912-966f-e7e2ad652f2b",
+                    "401.2",
+                )),
+                402,
+            ),
+            error_signature(Some("HTTP 402 (out of credits: Budget exceeded)"), 502),
+            error_signature(Some("payment required"), 402),
+            error_signature(None, 402),
+        ];
+
+        for signature in signatures {
+            assert_eq!(signature, BUDGET_EXCEEDED_SIGNATURE);
+        }
+        assert_ne!(sig("token limit exceeded"), BUDGET_EXCEEDED_SIGNATURE);
     }
 
     #[test]

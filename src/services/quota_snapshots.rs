@@ -118,20 +118,50 @@ impl QuotaSnapshots {
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map([i64::try_from(since_ms).unwrap_or(i64::MAX)], |row| {
-                Ok(QuotaSnapshotRow {
-                    ts_ms: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
-                    profile: row.get(1)?,
-                    quota: row.get(2)?,
-                    used: row.get(3)?,
-                    entitlement: row.get(4)?,
-                    used_usd: row.get(5)?,
-                    limit_usd: row.get(6)?,
-                })
-            })
+            .query_map([i64::try_from(since_ms).unwrap_or(i64::MAX)], Self::row_of)
             .map_err(|e| e.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())
+    }
+
+    /// The reading a day's burn starts from: the last one of `profile`'s `quota` before
+    /// `day_start_ms`, else its first one after. The json store keeps no readings and returns `None`.
+    pub fn day_baseline(
+        store: &Store,
+        profile: &str,
+        quota: &str,
+        day_start_ms: u64,
+    ) -> Result<Option<QuotaSnapshotRow>, String> {
+        let Store::Sqlite(conn) = store else {
+            return Ok(None);
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let day_start = i64::try_from(day_start_ms).unwrap_or(i64::MAX);
+        let mut stmt = guard
+            .prepare(
+                "SELECT ts_ms, profile, quota, used, entitlement, used_usd, limit_usd
+                 FROM quota_snapshots WHERE profile = ?1 AND quota = ?2
+                 ORDER BY ts_ms < ?3 DESC,
+                          CASE WHEN ts_ms < ?3 THEN -ts_ms ELSE ts_ms END
+                 LIMIT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(rusqlite::params![profile, quota, day_start], Self::row_of)
+            .map_err(|e| e.to_string())?;
+        rows.next().transpose().map_err(|e| e.to_string())
+    }
+
+    fn row_of(row: &rusqlite::Row<'_>) -> rusqlite::Result<QuotaSnapshotRow> {
+        Ok(QuotaSnapshotRow {
+            ts_ms: u64::try_from(row.get::<_, i64>(0)?).unwrap_or(0),
+            profile: row.get(1)?,
+            quota: row.get(2)?,
+            used: row.get(3)?,
+            entitlement: row.get(4)?,
+            used_usd: row.get(5)?,
+            limit_usd: row.get(6)?,
+        })
     }
 
     /// The burn per UTC day, profile and quota: each change from the previous reading of its series.
