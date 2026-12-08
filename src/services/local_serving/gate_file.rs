@@ -115,6 +115,13 @@ pub fn latest_by_row(text: &str) -> HashMap<String, GateRecord> {
 /// Returns an error when the parent directory or record cannot be opened, serialized, written or
 /// synchronized.
 pub fn append_record(path: &Path, record: &GateRecord) -> Result<(), String> {
+    if path.components().any(|part| part.as_os_str() == "~") {
+        return Err(format!(
+            "the gate file {} still has an unexpanded ~: HOME was not set when the hub read \
+LLM_HUB_<PROFILE>_GATE_FILE, so the hub refuses to create a literal ~ directory",
+            path.display()
+        ));
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| {
             format!(
@@ -310,6 +317,17 @@ mod tests {
             err.starts_with("cannot create the gate directory "),
             "{err}"
         );
+    }
+
+    #[test]
+    fn append_record_refuses_an_unexpanded_tilde_instead_of_creating_a_literal_dir() {
+        let err = append_record(
+            Path::new("~/.config/llama/mistralrs-gates.jsonl"),
+            &record("m", "pass"),
+        )
+        .unwrap_err();
+        assert!(err.contains("unexpanded ~"), "{err}");
+        assert!(!Path::new("~").exists());
     }
 
     #[test]
