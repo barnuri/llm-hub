@@ -724,6 +724,7 @@ fn smart_auto_entry(id: &str, selector: &HubSelector, pool: &[&ModelDescriptor])
         "display_name": smart_auto_label(selector),
         "description": format!("Smart Auto {tier} tier · via llm-hub"),
         "recommended": id == RECOMMENDED_MODEL,
+        "capabilities": {"supports": {"vision": pool_has_vision(pool)}},
     });
     let limits = SmartAutoPool::advertised_limits(pool);
     if let Some(obj) = entry.as_object_mut() {
@@ -739,6 +740,13 @@ fn smart_auto_entry(id: &str, selector: &HubSelector, pool: &[&ModelDescriptor])
         }
     }
     entry
+}
+
+/// Whether at least one model in the pool reads images, so Smart Auto advertises vision when it
+/// can route an image request to one of them.
+fn pool_has_vision(pool: &[&ModelDescriptor]) -> bool {
+    pool.iter()
+        .any(|descriptor| descriptor.vision == Some(true))
 }
 
 /// The picker name: the tier, then the one-million minimum a built-in preset adds.
@@ -1777,6 +1785,29 @@ mod tests {
         assert_eq!(long["display_name"], "Smart Auto (Balance, 1M context)");
         assert_eq!(long["context_length"], CONTEXT_TOKENS_1M);
         assert_eq!(long["max_output_tokens"], 128_000);
+    }
+
+    #[test]
+    fn smart_auto_entry_advertises_vision_only_when_its_pool_can_read_images() {
+        let blind_pool =
+            ModelDescriptorSnapshot::new(vec![chat_model("copilot/blind", 200_000, None)]);
+        let config = HubConfig::from_map(&HashMap::new()).unwrap();
+        let entries = smart_auto_entries(&config, &blind_pool, &rules(None));
+        let balance = entries
+            .iter()
+            .find(|model| model["id"] == "hub/smart-auto-balance")
+            .unwrap();
+        assert_eq!(balance["capabilities"]["supports"]["vision"], false);
+
+        let mut seeing = chat_model("copilot/sees", 200_000, None);
+        seeing.vision = Some(true);
+        let seeing_pool = ModelDescriptorSnapshot::new(vec![seeing]);
+        let entries = smart_auto_entries(&config, &seeing_pool, &rules(None));
+        let balance = entries
+            .iter()
+            .find(|model| model["id"] == "hub/smart-auto-balance")
+            .unwrap();
+        assert_eq!(balance["capabilities"]["supports"]["vision"], true);
     }
 
     fn remote_config() -> HubConfig {
