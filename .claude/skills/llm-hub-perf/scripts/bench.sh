@@ -37,7 +37,7 @@ run() {
     cp "$RULES" "$work/run/extensions.yaml"
   fi
   (cd "$work/run" && LLM_HUB_PORT=$hub_port LLM_HUB_AUTO_UPDATE=0 LLM_HUB_PROFILES=mock \
-    LLM_HUB_MOCK_BASE_URL="http://127.0.0.1:$upstream_port/v1" exec "$binary" >hub.log 2>&1) &
+    LLM_HUB_MOCK_BASE_URL="http://127.0.0.1:$upstream_port/v1" exec "$binary" serve >hub.log 2>&1) &
   hub_pid=$!
   sleep 2.5
   for _ in $(seq 1 20); do ttfb >/dev/null; done
