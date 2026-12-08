@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::consts::{SERVICE_BIND, SERVICE_LABEL, SERVICE_NAME, SERVICE_PORT};
+use crate::consts::{ENV_FILE, LOGS_DIR, SERVICE_BIND, SERVICE_LABEL, SERVICE_NAME, SERVICE_PORT};
+use crate::services::store::DEFAULT_SQLITE_PATH;
 
 /// `ping -n 3` waits about two seconds, so a hub that keeps crashing does not spin.
 const WINDOWS_RESTART_DELAY_PINGS: u32 = 3;
@@ -10,13 +11,81 @@ const WINDOWS_RESTART_DELAY_PINGS: u32 = 3;
 /// unit on Linux, Task Scheduler task on Windows. The definition captures the
 /// current executable path and working directory (so `.env` is found) and
 /// sets `LLM_HUB_SERVICE=1` so auto-update knows a supervisor will restart us.
-pub fn install() -> Result<(), String> {
+/// A reinstall keeps the installed working directory while it holds the hub's
+/// data; `here` makes the current directory the working directory instead.
+pub fn install(here: bool) -> Result<(), String> {
     let resolved = crate::utils::exe::current_exe_resolved().map_err(|e| e.to_string())?;
     let exe = crate::utils::exe::stable_service_exe(&resolved);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(cwd.join("logs"))
+    let dir = service_working_dir(&cwd, platform::installed_working_dir(), here);
+    if dir != cwd {
+        println!(
+            "keeping the service working directory {}; run `llm-hub service install --here` from another folder to move it",
+            dir.display()
+        );
+    }
+    std::fs::create_dir_all(dir.join(LOGS_DIR))
         .map_err(|e| format!("cannot create logs dir: {e}"))?;
-    platform::install(&exe, &cwd)
+    platform::install(&exe, &dir)
+}
+
+/// The installed working directory when it holds the hub's data and `here` is off, otherwise
+/// `cwd`. An install from another folder would start the hub there on an empty database.
+fn service_working_dir(cwd: &Path, installed: Option<PathBuf>, here: bool) -> PathBuf {
+    if here {
+        return cwd.to_path_buf();
+    }
+    installed
+        .filter(|dir| holds_hub_data(dir))
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+/// Whether `dir` has the hub's `.env` or its default database.
+fn holds_hub_data(dir: &Path) -> bool {
+    [ENV_FILE, DEFAULT_SQLITE_PATH]
+        .iter()
+        .any(|name| dir.join(name).is_file())
+}
+
+/// The `WorkingDirectory` of a launchd agent that `plutil -convert json` printed.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "Only the macOS service manager uses it")
+)]
+fn launchd_working_dir(json: &[u8]) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_slice(json).ok()?;
+    value.get("WorkingDirectory")?.as_str().map(PathBuf::from)
+}
+
+/// The `WorkingDirectory=` value of a systemd unit.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Only the Linux service manager uses it")
+)]
+fn systemd_working_dir(unit: &str) -> Option<PathBuf> {
+    unit.lines()
+        .find_map(|line| line.trim().strip_prefix("WorkingDirectory="))
+        .map(str::trim)
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+}
+
+/// The `<WorkingDirectory>` of a Task Scheduler task file in UTF-16LE.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "Only the Windows service manager uses it")
+)]
+fn windows_task_working_dir(xml: &[u8]) -> Option<PathBuf> {
+    let units: Vec<u16> = xml
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .collect();
+    let text = String::from_utf16(&units).ok()?;
+    let (_, rest) = text.split_once("<WorkingDirectory>")?;
+    let (dir, _) = rest.split_once("</WorkingDirectory>")?;
+    Some(dir.trim())
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| PathBuf::from(xml_unescape(dir)))
 }
 
 pub fn uninstall() -> Result<(), String> {
@@ -526,6 +595,17 @@ fn xml_escape(text: impl std::fmt::Display) -> String {
         .replace('>', "&gt;")
 }
 
+/// Reverses `xml_escape`; `&amp;` goes last so `&amp;lt;` stays `&lt;`.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "Only the Windows service manager uses it")
+)]
+fn xml_unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// A batch file expands `%NAME%` even inside quotes; `%%` is a literal `%`.
 #[cfg_attr(
     not(windows),
@@ -561,18 +641,9 @@ mod platform {
 
     pub fn install(exe: &Path, cwd: &Path) -> Result<(), String> {
         let plist = plist_path()?;
-        let environment = if plist.try_exists().map_err(|e| e.to_string())? {
-            let output = std::process::Command::new("/usr/bin/plutil")
-                .args(["-convert", "json", "-o", "-", "--"])
-                .arg(&plist)
-                .output()
-                .map_err(|e| format!("cannot read existing LaunchAgent: {e}"))?;
-            if !output.status.success() {
-                return Err("cannot convert existing LaunchAgent".to_string());
-            }
-            preserved_launchd_environment(&output.stdout)?
-        } else {
-            Vec::new()
+        let environment = match launchd_json(&plist)? {
+            Some(json) => preserved_launchd_environment(&json)?,
+            None => Vec::new(),
         };
         let firewall_on = firewall_enabled();
         install_launchd_agent(
@@ -584,6 +655,28 @@ mod platform {
             is_loaded,
             (firewall_on, &environment),
         )
+    }
+
+    /// The `WorkingDirectory` of the installed launchd agent, if one is installed and readable.
+    pub fn installed_working_dir() -> Option<PathBuf> {
+        let json = launchd_json(&plist_path().ok()?).ok()??;
+        super::launchd_working_dir(&json)
+    }
+
+    /// The plist as JSON through `plutil`, or `None` when no plist exists.
+    fn launchd_json(plist: &Path) -> Result<Option<Vec<u8>>, String> {
+        if !plist.try_exists().map_err(|e| e.to_string())? {
+            return Ok(None);
+        }
+        let output = std::process::Command::new("/usr/bin/plutil")
+            .args(["-convert", "json", "-o", "-", "--"])
+            .arg(plist)
+            .output()
+            .map_err(|e| format!("cannot read existing LaunchAgent: {e}"))?;
+        if !output.status.success() {
+            return Err("cannot convert existing LaunchAgent".to_string());
+        }
+        Ok(Some(output.stdout))
     }
 
     pub fn uninstall() -> Result<(), String> {
@@ -695,6 +788,12 @@ mod platform {
         install_systemd_unit(&unit_path()?, exe, cwd, run)
     }
 
+    /// The installed unit's `WorkingDirectory=`, if one is installed and readable.
+    pub fn installed_working_dir() -> Option<PathBuf> {
+        let unit = std::fs::read_to_string(unit_path().ok()?).ok()?;
+        super::systemd_working_dir(&unit)
+    }
+
     pub fn uninstall() -> Result<(), String> {
         uninstall_systemd_unit(unit_path, run)
     }
@@ -771,6 +870,12 @@ mod platform {
         run("schtasks", &["/Run", "/TN", SERVICE_NAME])?;
         println!("service {SERVICE_NAME} installed and running");
         Ok(())
+    }
+
+    /// The installed task's `<WorkingDirectory>`, if one is installed and readable.
+    pub fn installed_working_dir() -> Option<PathBuf> {
+        let xml = std::fs::read(launcher_path().ok()?.with_extension("xml")).ok()?;
+        super::windows_task_working_dir(&xml)
     }
 
     pub fn uninstall() -> Result<(), String> {
@@ -855,6 +960,10 @@ mod platform {
 
     pub fn install(_exe: &Path, _cwd: &Path) -> Result<(), String> {
         Err(UNSUPPORTED.to_string())
+    }
+
+    pub fn installed_working_dir() -> Option<std::path::PathBuf> {
+        None
     }
 
     pub fn uninstall() -> Result<(), String> {
@@ -1558,6 +1667,111 @@ mod tests {
     #[test]
     fn xml_escape_replaces_markup_characters() {
         assert_eq!(xml_escape("a<b>&c"), "a&lt;b&gt;&amp;c");
+    }
+
+    #[test]
+    fn xml_unescape_reverses_xml_escape() {
+        assert_eq!(xml_unescape(&xml_escape("a<b>&c&lt;")), "a<b>&c&lt;");
+    }
+
+    #[test]
+    fn a_reinstall_from_another_folder_keeps_the_installed_dir_with_hub_data() {
+        let installed = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(installed.path().join(ENV_FILE), "").unwrap();
+
+        let dir = service_working_dir(cwd.path(), Some(installed.path().to_path_buf()), false);
+
+        assert_eq!(dir, installed.path());
+    }
+
+    #[test]
+    fn the_installed_database_alone_counts_as_hub_data() {
+        let installed = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(installed.path().join(DEFAULT_SQLITE_PATH), "").unwrap();
+
+        let dir = service_working_dir(cwd.path(), Some(installed.path().to_path_buf()), false);
+
+        assert_eq!(dir, installed.path());
+    }
+
+    #[test]
+    fn here_moves_the_service_to_the_current_folder() {
+        let installed = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::write(installed.path().join(ENV_FILE), "").unwrap();
+
+        let dir = service_working_dir(cwd.path(), Some(installed.path().to_path_buf()), true);
+
+        assert_eq!(dir, cwd.path());
+    }
+
+    #[test]
+    fn a_fresh_install_uses_the_current_folder() {
+        let cwd = tempfile::tempdir().unwrap();
+
+        assert_eq!(service_working_dir(cwd.path(), None, false), cwd.path());
+    }
+
+    #[test]
+    fn an_installed_dir_without_hub_data_gives_way_to_the_current_folder() {
+        let installed = tempfile::tempdir().unwrap();
+        let cwd = tempfile::tempdir().unwrap();
+        std::fs::create_dir(installed.path().join("logs")).unwrap();
+        let missing = installed.path().join("gone");
+
+        assert_eq!(
+            service_working_dir(cwd.path(), Some(installed.path().to_path_buf()), false),
+            cwd.path()
+        );
+        assert_eq!(
+            service_working_dir(cwd.path(), Some(missing), false),
+            cwd.path()
+        );
+    }
+
+    #[test]
+    fn the_launchd_working_dir_is_read_from_plutil_json() {
+        let json = br#"{"Label":"x","WorkingDirectory":"/srv/a&b hub"}"#;
+
+        assert_eq!(
+            launchd_working_dir(json),
+            Some(PathBuf::from("/srv/a&b hub"))
+        );
+        assert_eq!(launchd_working_dir(br#"{"Label":"x"}"#), None);
+        assert_eq!(launchd_working_dir(br#"{"WorkingDirectory":1}"#), None);
+        assert_eq!(launchd_working_dir(b"not json"), None);
+    }
+
+    #[test]
+    fn the_systemd_working_dir_is_read_from_the_rendered_unit() {
+        let unit = render_systemd_unit(Path::new("/opt/bin/llm-hub"), Path::new("/srv/hub"));
+
+        assert_eq!(systemd_working_dir(&unit), Some(PathBuf::from("/srv/hub")));
+        assert_eq!(systemd_working_dir("[Service]\nWorkingDirectory=\n"), None);
+        assert_eq!(systemd_working_dir("[Service]\n"), None);
+    }
+
+    #[test]
+    fn the_windows_working_dir_is_read_from_the_utf16_task_file() {
+        let xml = render_windows_task_xml(
+            Path::new(r"C:\hub\run.cmd"),
+            Path::new(r"C:\a&b hub"),
+            "DOMAIN\\user",
+        );
+
+        assert_eq!(
+            windows_task_working_dir(&encode_utf16le_with_bom(&xml)),
+            Some(PathBuf::from(r"C:\a&b hub"))
+        );
+        let empty = encode_utf16le_with_bom("<WorkingDirectory> </WorkingDirectory>");
+        assert_eq!(windows_task_working_dir(&empty), None);
+        assert_eq!(
+            windows_task_working_dir(&encode_utf16le_with_bom("<Task/>")),
+            None
+        );
+        assert_eq!(windows_task_working_dir(&[0x00, 0xD8]), None);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]

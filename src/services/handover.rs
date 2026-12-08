@@ -53,7 +53,7 @@ enum Outcome {
 /// Fails when the new process does not start or does not pass `/healthz`. The old process keeps
 /// serving in that case.
 pub async fn handover() -> Result<(), String> {
-    handover_with_install(crate::services::service_manager::install).await
+    handover_with_install(|| crate::services::service_manager::install(false)).await
 }
 
 /// Hands over only when a healthy service already exists. Update installs must never register a

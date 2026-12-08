@@ -41,6 +41,12 @@ llm-hub service uninstall
 The service definition stores:
 
 - The directory you ran `service install` from. The service reads that directory's `.env`.
+  A reinstall keeps the installed directory when it still holds `.env` or `llm-hub.db` and you
+  run `service install` from another directory. It prints `keeping the service working
+  directory <dir>`. Run `llm-hub service install --here` to move the service to the current
+  directory. When no service is installed, or the installed directory has neither file,
+  `service install` uses the current directory. `service handover` installs the same way when no
+  healthy hub serves the port.
 - `LLM_HUB_PORT=8888` and `LLM_HUB_BIND=0.0.0.0`. These win over `.env`, so a service always
   listens on `0.0.0.0:8888`.
 - `LLM_HUB_SERVICE=1`, so restarts and updates leave the restart to the service manager.
