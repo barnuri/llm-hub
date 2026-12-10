@@ -23,19 +23,23 @@ $Repo = 'barnuri/llm-hub'
 $ReleaseAsset = 'llm-hub-windows-x86_64.exe'
 $HealthUrl = 'http://127.0.0.1:8888/healthz'
 
+function Write-InstallerMessage([string] $Message) {
+    Write-Information $Message -InformationAction Continue
+}
+
 function Write-Step([string] $Message) {
-    Write-Host "`n== $Message"
+    Write-InstallerMessage "`n== $Message"
 }
 
 function Write-Ok([string] $Message) {
-    Write-Host "  ok: $Message"
+    Write-InstallerMessage "  ok: $Message"
 }
 
 function Write-Todo([string] $Message) {
-    Write-Host "  do: $Message"
+    Write-InstallerMessage "  do: $Message"
 }
 
-function Stop-Install([string] $Message) {
+function Assert-InstallFailure([string] $Message) {
     throw $Message
 }
 
@@ -46,7 +50,7 @@ function Get-UserHome {
     if ($env:USERPROFILE) {
         return $env:USERPROFILE
     }
-    Stop-Install 'HOME and USERPROFILE are not set.'
+    Assert-InstallFailure 'HOME and USERPROFILE are not set.'
 }
 
 function Resolve-InstallDir([string] $RequestedInstallDir) {
@@ -57,14 +61,14 @@ function Resolve-InstallDir([string] $RequestedInstallDir) {
         return [IO.Path]::GetFullPath($env:LLM_HUB_INSTALL_DIR)
     }
     if (-not $env:LOCALAPPDATA) {
-        Stop-Install 'LOCALAPPDATA is not set.'
+        Assert-InstallFailure 'LOCALAPPDATA is not set.'
     }
     return Join-Path $env:LOCALAPPDATA 'llm-hub\bin'
 }
 
-function Resolve-SettingsDir {
-    if ($Dir) {
-        return [IO.Path]::GetFullPath($Dir)
+function Resolve-SettingsDir([string] $RequestedSettingsDir) {
+    if ($RequestedSettingsDir) {
+        return [IO.Path]::GetFullPath($RequestedSettingsDir)
     }
     return Join-Path (Get-UserHome) 'llm-hub'
 }
@@ -98,7 +102,7 @@ function Add-UserPath([string] $Folder) {
     }
 }
 
-function Remove-UserPath([string] $Folder) {
+function Drop-UserPath([string] $Folder) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $kept = @(Split-PathEntry $userPath | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
     [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
@@ -108,7 +112,7 @@ function Remove-UserPath([string] $Folder) {
     Write-Ok "removed $Folder from the USER PATH"
 }
 
-function New-WebRequestParam([Uri] $Uri, [Uri] $RequestProxy) {
+function Build-WebRequestParam([Uri] $Uri, [Uri] $RequestProxy) {
     $result = @{
         Uri = $Uri.AbsoluteUri
         Headers = @{ 'User-Agent' = 'llm-hub-installer' }
@@ -127,7 +131,7 @@ function New-WebRequestParam([Uri] $Uri, [Uri] $RequestProxy) {
 }
 
 function Invoke-InstallerWebRequest([Uri] $Uri) {
-    $parameters = New-WebRequestParam $Uri $script:RequestProxy
+    $parameters = Build-WebRequestParam $Uri $script:RequestProxy
     try {
         return Invoke-WebRequest @parameters
     }
@@ -141,7 +145,7 @@ function Invoke-InstallerWebRequest([Uri] $Uri) {
 }
 
 function Save-File([Uri] $Uri, [string] $Destination) {
-    $parameters = New-WebRequestParam $Uri $script:RequestProxy
+    $parameters = Build-WebRequestParam $Uri $script:RequestProxy
     $parameters.OutFile = $Destination
     try {
         Invoke-WebRequest @parameters
@@ -203,13 +207,13 @@ function Install-Binary([string] $Folder) {
         if (-not $source) {
             $command = Get-Command llm-hub -ErrorAction SilentlyContinue
             if (-not $command) {
-                Stop-Install '-SkipDownload needs -BinaryPath or an existing llm-hub on PATH.'
+                Assert-InstallFailure '-SkipDownload needs -BinaryPath or an existing llm-hub on PATH.'
             }
             $source = $command.Source
         }
         $source = [IO.Path]::GetFullPath($source)
         if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
-            Stop-Install "Binary path does not exist: $source"
+            Assert-InstallFailure "Binary path does not exist: $source"
         }
         if ([IO.Path]::GetFullPath($destination) -ne $source) {
             Copy-Item -LiteralPath $source -Destination $destination -Force
@@ -220,10 +224,10 @@ function Install-Binary([string] $Folder) {
         $release = Get-LatestRelease
         $asset = $release.assets | Where-Object { $_.name -eq $ReleaseAsset } | Select-Object -First 1
         if (-not $asset) {
-            Stop-Install "Latest release $($release.tag_name) does not publish $ReleaseAsset."
+            Assert-InstallFailure "Latest release $($release.tag_name) does not publish $ReleaseAsset."
         }
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ("llm-hub-{0}.exe" -f [Guid]::NewGuid().ToString('N'))
-        Write-Host "  downloading $($asset.browser_download_url)"
+        Write-InstallerMessage "  downloading $($asset.browser_download_url)"
         Save-File ([Uri] $asset.browser_download_url) $temporary
         $expected = Get-ReleaseChecksum $release $ReleaseAsset
         if ($expected) {
@@ -234,7 +238,7 @@ function Install-Binary([string] $Folder) {
             Write-Ok "SHA256 checksum verified"
         }
         else {
-            Write-Host "  note: release $($release.tag_name) publishes no checksum for $ReleaseAsset"
+            Write-InstallerMessage "  note: release $($release.tag_name) publishes no checksum for $ReleaseAsset"
         }
         Move-Item -LiteralPath $temporary -Destination $destination -Force
         Write-Ok "installed latest release $($release.tag_name)"
@@ -247,7 +251,7 @@ function Install-Binary([string] $Folder) {
     return $destination
 }
 
-function Set-ManagedEnv([string] $File, [string] $Key, [string] $Value, [bool] $ReplaceValue) {
+function Write-ManagedEnv([string] $File, [string] $Key, [string] $Value, [bool] $ReplaceValue) {
     $lines = if (Test-Path -LiteralPath $File) { @(Get-Content -LiteralPath $File) } else { @() }
     $pattern = "^$([regex]::Escape($Key))="
     $hasValue = $lines | Where-Object { $_ -match $pattern } | Select-Object -First 1
@@ -273,9 +277,9 @@ function Invoke-External([string] $FilePath, [string[]] $Arguments) {
     }
 }
 
-function Set-Copilot([string] $SettingsDir, [string] $Executable, [bool] $UseDeviceLogin, [bool] $AvoidGhLogin, [bool] $AvoidInstall) {
+function Initialize-Copilot([string] $SettingsDir, [string] $Executable, [string] $RequestedAuthFlow, [bool] $UseDeviceLogin, [bool] $AvoidGhLogin, [bool] $AvoidInstall) {
     if ($Profile -notmatch '^[a-z0-9-]+$') {
-        Stop-Install '-Profile may contain only a-z, 0-9, and a hyphen.'
+        Assert-InstallFailure '-Profile may contain only a-z, 0-9, and a hyphen.'
     }
     $prefix = 'LLM_HUB_' + $Profile.Replace('-', '_').ToUpperInvariant()
 
@@ -283,29 +287,29 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable, [bool] $UseDev
     $ghCommand = Get-Command gh -ErrorAction SilentlyContinue
     if (-not $ghCommand) {
         if ($AvoidInstall) {
-            Stop-Install 'gh is missing and -SkipInstall is set.'
+            Assert-InstallFailure 'gh is missing and -SkipInstall is set.'
         }
         if (Get-Command winget -ErrorAction SilentlyContinue) {
             Invoke-External (Get-Command winget).Source @('install', '--id', 'GitHub.cli', '--exact', '--silent', '--accept-package-agreements', '--accept-source-agreements')
             $ghCommand = Get-Command gh -ErrorAction SilentlyContinue
         }
         if (-not $ghCommand) {
-            Stop-Install 'Install GitHub CLI from https://cli.github.com, then rerun with -Copilot.'
+            Assert-InstallFailure 'Install GitHub CLI from https://cli.github.com, then rerun with -Copilot.'
         }
     }
     $gh = $ghCommand.Source
     Write-Ok "gh at $gh"
 
     Write-Step 'Copilot 2/4 profile settings'
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_BASE_URL" 'https://api.githubcopilot.com' $script:ReplaceManagedEnv
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_DISPLAY_NAME" 'GitHub Copilot' $script:ReplaceManagedEnv
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_AUTH" $AuthFlow $script:ReplaceManagedEnv
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GH_PATH" $gh $script:ReplaceManagedEnv
+    Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_BASE_URL" 'https://api.githubcopilot.com' $script:ReplaceManagedEnv
+    Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_DISPLAY_NAME" 'GitHub Copilot' $script:ReplaceManagedEnv
+    Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_AUTH" $RequestedAuthFlow $script:ReplaceManagedEnv
+    Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GH_PATH" $gh $script:ReplaceManagedEnv
     if ($UseDeviceLogin) {
-        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'login' $script:ReplaceManagedEnv
+        Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'login' $script:ReplaceManagedEnv
     }
     else {
-        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'auto' $script:ReplaceManagedEnv
+        Write-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'auto' $script:ReplaceManagedEnv
     }
 
     Push-Location $SettingsDir
@@ -321,7 +325,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable, [bool] $UseDev
                 Write-Ok 'gh is logged in to github.com'
             }
             elseif ($AvoidGhLogin) {
-                Stop-Install 'gh is not logged in and -SkipGhLogin is set. Run: gh auth login -h github.com -s read:user -p https -w'
+                Assert-InstallFailure 'gh is not logged in and -SkipGhLogin is set. Run: gh auth login -h github.com -s read:user -p https -w'
             }
             else {
                 Invoke-External $gh @('auth', 'login', '-h', 'github.com', '-s', 'read:user', '-p', 'https', '-w')
@@ -332,11 +336,11 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable, [bool] $UseDev
         if (-not $UseDeviceLogin) {
             $token = (& $gh auth token -h github.com 2>$null) -join ''
             if (-not $token) {
-                Stop-Install 'gh gives no token. Run: gh auth login -h github.com -s read:user -p https -w'
+                Assert-InstallFailure 'gh gives no token. Run: gh auth login -h github.com -s read:user -p https -w'
             }
             $user = Invoke-RestMethod -Uri 'https://api.github.com/user' -Headers @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json' } -TimeoutSec 15
             if (-not $user.login) {
-                Stop-Install 'GitHub rejected the gh token (api.github.com/user). Run gh auth login again.'
+                Assert-InstallFailure 'GitHub rejected the gh token (api.github.com/user). Run gh auth login again.'
             }
             Write-Ok "GitHub user: $($user.login)"
         }
@@ -362,7 +366,7 @@ function Test-Health {
         }
         Start-Sleep -Milliseconds 500
     }
-    Stop-Install "llm-hub did not answer $HealthUrl within 60 seconds. Check $SettingsDir\logs\llm-hub.log."
+    Assert-InstallFailure "llm-hub did not answer $HealthUrl within 60 seconds. Check $SettingsDir\logs\llm-hub.log."
 }
 
 function Write-TailscaleHelp {
@@ -372,23 +376,23 @@ function Write-TailscaleHelp {
     }
     $tailscaleIp = (& $tailscale.Source ip -4 2>$null | Select-Object -First 1).Trim()
     if (-not $tailscaleIp) {
-        Write-Host '  note: tailscale is installed but did not report an IPv4 address'
+        Write-InstallerMessage '  note: tailscale is installed but did not report an IPv4 address'
         return
     }
-    Write-Host "  Tailscale IP: $tailscaleIp"
-    Write-Host "  Peer command (when the peer feature is installed): llm-hub peer add <name> http://${tailscaleIp}:8888"
-    Write-Host '  Allow Tailscale inbound 8888 in an elevated PowerShell only:'
-    Write-Host '  New-NetFirewallRule -DisplayName "llm-hub Tailscale" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8888 -RemoteAddress 100.64.0.0/10'
+    Write-InstallerMessage "  Tailscale IP: $tailscaleIp"
+    Write-InstallerMessage "  Peer command (when the peer feature is installed): llm-hub peer add <name> http://${tailscaleIp}:8888"
+    Write-InstallerMessage '  Allow Tailscale inbound 8888 in an elevated PowerShell only:'
+    Write-InstallerMessage '  New-NetFirewallRule -DisplayName "llm-hub Tailscale" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8888 -RemoteAddress 100.64.0.0/10'
 }
 
 $resolvedInstallDir = Resolve-InstallDir $InstallDir
-$resolvedSettingsDir = Resolve-SettingsDir
+$resolvedSettingsDir = Resolve-SettingsDir $Dir
 $resolvedBinary = Join-Path $resolvedInstallDir 'llm-hub.exe'
 $script:RequestProxy = if ($Proxy) { $Proxy } else { $null }
 $script:ReplaceManagedEnv = [bool] $ForceEnv
 
 if ($Purge -and -not $Uninstall) {
-    Stop-Install '-Purge requires -Uninstall.'
+    Assert-InstallFailure '-Purge requires -Uninstall.'
 }
 
 if ($Uninstall) {
@@ -396,7 +400,7 @@ if ($Uninstall) {
     if (Test-Path -LiteralPath $resolvedBinary) {
         & $resolvedBinary service uninstall
         if ($LASTEXITCODE -ne 0) {
-            Write-Host '  note: llm-hub service uninstall reported an error; continuing with file cleanup'
+            Write-InstallerMessage '  note: llm-hub service uninstall reported an error; continuing with file cleanup'
         }
     }
     else {
@@ -404,7 +408,7 @@ if ($Uninstall) {
         if ($uninstallCommand) {
             & $uninstallCommand.Source service uninstall
             if ($LASTEXITCODE -ne 0) {
-                Write-Host '  note: llm-hub service uninstall reported an error; continuing with file cleanup'
+                Write-InstallerMessage '  note: llm-hub service uninstall reported an error; continuing with file cleanup'
             }
         }
         else {
@@ -413,7 +417,7 @@ if ($Uninstall) {
     }
 
     Write-Step 'installed files'
-    Remove-UserPath $resolvedInstallDir
+    Drop-UserPath $resolvedInstallDir
     if (Test-Path -LiteralPath $resolvedBinary) {
         Remove-Item -LiteralPath $resolvedBinary -Force
         Write-Ok "removed $resolvedBinary"
@@ -428,20 +432,20 @@ if ($Uninstall) {
     else {
         Write-Ok "kept settings at $resolvedSettingsDir"
     }
-    Write-Host "`nUninstall complete."
+    Write-InstallerMessage "`nUninstall complete."
     return
 }
 
 $runningOnWindows = $env:OS -eq 'Windows_NT'
 if (-not $runningOnWindows) {
-    Write-Host 'note: running outside Windows. Binary and service operations may not work.'
+    Write-InstallerMessage 'note: running outside Windows. Binary and service operations may not work.'
 }
 
 Write-Step 'llm-hub binary'
 if ($SkipInstall -and -not $BinaryPath -and -not $SkipDownload) {
     $existing = Get-Command llm-hub -ErrorAction SilentlyContinue
     if (-not $existing) {
-        Stop-Install 'llm-hub is missing and -SkipInstall is set.'
+        Assert-InstallFailure 'llm-hub is missing and -SkipInstall is set.'
     }
     $resolvedBinary = $existing.Source
     Write-Ok "llm-hub at $resolvedBinary (skipped update)"
@@ -461,11 +465,11 @@ $envFile = Join-Path $resolvedSettingsDir '.env'
 if (-not (Test-Path -LiteralPath $envFile)) {
     [IO.File]::WriteAllText($envFile, '', (New-Object Text.UTF8Encoding($false)))
 }
-Set-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true' $script:ReplaceManagedEnv
+Write-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true' $script:ReplaceManagedEnv
 Write-Ok ".env at $envFile"
 
 if ($Copilot) {
-    Set-Copilot $resolvedSettingsDir $resolvedBinary ([bool] $DeviceLogin) ([bool] $SkipGhLogin) ([bool] $SkipInstall)
+    Initialize-Copilot $resolvedSettingsDir $resolvedBinary $AuthFlow ([bool] $DeviceLogin) ([bool] $SkipGhLogin) ([bool] $SkipInstall)
 }
 
 Write-Step 'background service'
@@ -484,15 +488,15 @@ else {
     Test-Health
 }
 
-Write-Host "`nDone."
+Write-InstallerMessage "`nDone."
 $version = (& $resolvedBinary --version 2>$null | Select-Object -First 1)
 if (-not $version) {
     $version = $resolvedBinary
 }
-Write-Host "  Version: $version"
-Write-Host "  URL: $HealthUrl"
-Write-Host "  Logs: $(Join-Path $resolvedSettingsDir 'logs\llm-hub.log')"
+Write-InstallerMessage "  Version: $version"
+Write-InstallerMessage "  URL: $HealthUrl"
+Write-InstallerMessage "  Logs: $(Join-Path $resolvedSettingsDir 'logs\llm-hub.log')"
 if ($Copilot) {
-    Write-Host "  Start Claude Code on Copilot: cd `"$resolvedSettingsDir`"; llm-hub claude $Profile/auto"
+    Write-InstallerMessage "  Start Claude Code on Copilot: cd `"$resolvedSettingsDir`"; llm-hub claude $Profile/auto"
 }
 Write-TailscaleHelp
