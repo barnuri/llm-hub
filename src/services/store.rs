@@ -1219,6 +1219,8 @@ impl Store {
                     routed_by: Some("native".to_owned()),
                     attempt: row.get(9)?,
                     role: None,
+                    data_policy: row.get(10)?,
+                    served_provider: row.get(2)?,
                     traceparent: row.get(9)?,
                     task_id: Some(row.get(11)?),
                 })
