@@ -114,9 +114,14 @@ function New-WebRequestParams([Uri] $Uri) {
         Headers = @{ 'User-Agent' = 'llm-hub-installer' }
         UseBasicParsing = $true
     }
-    $proxyValue = if ($Proxy) { $Proxy.AbsoluteUri } elseif ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } elseif ($env:HTTP_PROXY) { $env:HTTP_PROXY } else { $null }
-    if ($proxyValue) {
-        $result.Proxy = $proxyValue
+    if ($Proxy) {
+        $result.Proxy = $Proxy.AbsoluteUri
+    }
+    elseif ($env:HTTPS_PROXY) {
+        $result.Proxy = $env:HTTPS_PROXY
+    }
+    elseif ($env:HTTP_PROXY) {
+        $result.Proxy = $env:HTTP_PROXY
     }
     return $result
 }
