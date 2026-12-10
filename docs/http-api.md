@@ -149,6 +149,18 @@ A task id can contain 1–128 ASCII letters, digits, `.`, `_`, `-` or `/`. The m
 known model id. A later report updates the stored pass or fail count. Smart Auto uses these counts
 when it selects the model for the same task id.
 
+## Headless mode
+
+`LLM_HUB_HEADLESS=true` (also `1`, `yes`, `on`) runs the hub on its process environment alone:
+
+- It reads no `.env` file and watches none. Set every variable in the environment.
+- Config writes return 403 (`error.type` `read_only_error`). This covers profiles, fallbacks, keys
+  and the other `/api/*` settings routes.
+- The Copilot business account detection stays in memory and is not saved.
+
+The Docker image sets `LLM_HUB_HEADLESS=true` and `LLM_HUB_CONFIG_READONLY=true`. Use headless
+mode for containers and other deploys with no writable `.env`.
+
 ## Hub authentication
 
 Hub auth is off until you set `LLM_HUB_MASTER_KEY` or create a hub API key in the **API keys**

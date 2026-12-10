@@ -17,6 +17,9 @@ The table of commands is in the [README](../README.md#harness-commands).
   shell runs in between.
 - **Environment.** The harness inherits your environment. Set any other harness variable
   yourself, for example `COPILOT_OFFLINE`.
+- **Headless hub.** A hub run with `LLM_HUB_HEADLESS=true` refuses config writes through its
+  API (403). The launch commands and `llm-hub setup` still work against it, because they write
+  only harness files, never the hub `.env`. See [Headless mode](http-api.md#headless-mode).
 - **Smart Auto.** `--smart-auto-tier`, `--smart-auto-min-context`, `--smart-auto-min-input`,
   `--smart-auto-include`, `--smart-auto-exclude` and `--smart-auto-role` go before the harness
   name. Without a model, `llm-hub claude` uses `hub/smart-auto-balance`. See

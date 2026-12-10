@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "llm-hub",
-    "description": "Single-binary LLM proxy. One port speaks OpenAI chat completions, OpenAI Responses and Anthropic Messages, and routes by `<profile>/<model>`. The `/api/*` routes feed the dashboard. The dashboard itself (any other GET path) is a web UI and is not part of this document.\n\nAuth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `/api/*`, `/openapi.json` and `/api-docs` request needs a key. With neither, auth is off and any or no key is accepted. `/healthz` never needs a key.",
+    "description": "Single-binary LLM proxy. One port speaks OpenAI chat completions, OpenAI Responses and Anthropic Messages, and routes by `<profile>/<model>`. The `/api/*` routes feed the dashboard. The dashboard itself (any other GET path) is a web UI and is not part of this document.\n\nAuth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `/api/*`, `/openapi.json` and `/api-docs` request needs a key. With neither, auth is off and any or no key is accepted. `/healthz` never needs a key.\n\nHeadless: with `LLM_HUB_HEADLESS=true` the hub reads configuration from its process environment only. Config writes under `/api/*` return 403.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
