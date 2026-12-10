@@ -485,6 +485,24 @@ impl HubConfig {
             provider: get("PROVIDER").filter(|value| !value.is_empty()),
             known_quota_requests_per_day: get("KNOWN_QUOTA_REQUESTS_PER_DAY")
                 .and_then(|value| value.parse().ok()),
+            peer: match get("PEER").as_deref() {
+                None => None,
+                Some(value) if is_falsy(value) => None,
+                Some(value) if !is_truthy(value) => {
+                    return Err(format!("LLM_HUB_{upper}_PEER is not true/false: {value}"));
+                }
+                Some(_) => {
+                    let allow_lan = get("PEER_ALLOW_LAN").is_some_and(|v| is_truthy(&v));
+                    crate::configs::PeerConfig::normalize_url(&base_url, allow_lan).map_err(
+                        |e| format!("LLM_HUB_{upper}_BASE_URL is not a valid peer URL: {e}"),
+                    )?;
+                    Some(crate::configs::PeerConfig {
+                        enabled: true,
+                        allow_lan,
+                        smart_auto: get("PEER_SMART_AUTO").is_some_and(|v| is_truthy(&v)),
+                    })
+                }
+            },
         })
     }
 }

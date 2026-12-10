@@ -214,6 +214,9 @@ async fn fetch_profile_models(
     state: &AppState,
     profile: &ProfileConfig,
 ) -> Result<ProfileListing, String> {
+    if profile.peer.is_some() {
+        return fetch_peer_models(state, profile).await;
+    }
     if profile.local.is_some() {
         return Ok(local_models(state, profile));
     }
@@ -246,6 +249,29 @@ async fn fetch_profile_models(
         upstream_catalog(profile, &usable),
     );
     Ok(copilot_models(state, profile, &usable))
+}
+
+async fn fetch_peer_models(
+    state: &AppState,
+    profile: &ProfileConfig,
+) -> Result<ProfileListing, String> {
+    let client = state
+        .client(&profile.name)
+        .ok_or("no client for peer profile")?;
+    let snapshot = crate::services::peer::probe(&client, profile).await;
+    let reachable = snapshot.reachable;
+    let message = snapshot.message.clone();
+    state.set_peer_snapshot(&profile.name, snapshot.clone());
+    if !reachable {
+        return Err(message);
+    }
+    let items: Vec<Value> = snapshot
+        .models
+        .iter()
+        .map(|id| serde_json::json!({ "id": id }))
+        .collect();
+    let items: Vec<&Value> = items.iter().collect();
+    Ok(describe_and_rewrite(profile, &items, None))
 }
 
 /// The registry rows of a `KIND=local` profile, each with its context size. Listing them reads
@@ -1755,6 +1781,7 @@ mod tests {
             model_prices: HashMap::new(),
             managed: None,
             copilot: None,
+            peer: None,
             keep_warm: true,
             exclude_models: Vec::new(),
             first_byte_timeout_ms: None,

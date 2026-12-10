@@ -227,6 +227,7 @@ mod tests {
                     served_provider: None,
                     traceparent: None,
                     task_id: None,
+                    source: None,
                 })
                 .unwrap();
         }
@@ -295,6 +296,7 @@ mod tests {
                     served_provider: None,
                     traceparent: None,
                     task_id: None,
+                    source: None,
                 })
                 .unwrap();
         }

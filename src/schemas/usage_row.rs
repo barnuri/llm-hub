@@ -34,6 +34,8 @@ pub struct UsageRow {
     pub data_policy: Option<String>,
     #[serde(default)]
     pub served_provider: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 // UsageRow needs Deserialize only for the JSON store file.
@@ -74,6 +76,8 @@ impl<'de> Deserialize<'de> for UsageRow {
             data_policy: Option<String>,
             #[serde(default)]
             served_provider: Option<String>,
+            #[serde(default)]
+            source: Option<String>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(UsageRow {
@@ -97,6 +101,7 @@ impl<'de> Deserialize<'de> for UsageRow {
             worker: raw.worker,
             data_policy: raw.data_policy,
             served_provider: raw.served_provider,
+            source: raw.source,
         })
     }
 }

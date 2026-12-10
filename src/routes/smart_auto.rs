@@ -754,6 +754,15 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
     };
     let snapshot = state.model_descriptors();
     let mut pool = SmartAutoPool::eligible(&snapshot, &policy, endpoint, 0);
+    pool.retain(|descriptor| {
+        let Some((profile, _)) = descriptor.qualified_id.split_once('/') else {
+            return false;
+        };
+        state
+            .config()
+            .profile(profile)
+            .is_none_or(|profile| profile.peer.as_ref().is_none_or(|peer| peer.smart_auto))
+    });
     if let Some(profiles) = body
         .profiles
         .as_deref()
@@ -1581,6 +1590,24 @@ mod tests {
 
         assert_eq!(tier, StatusCode::BAD_REQUEST);
         assert_eq!(role, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn peer_models_require_explicit_smart_auto_opt_in() {
+        let hub = hub(
+            Persistence::Off,
+            &[
+                ("LLM_HUB_PEER_BASE_URL", "https://peer.example"),
+                ("LLM_HUB_PEER_PEER", "true"),
+            ],
+        );
+        hub.state.set_model_descriptors(vec![ModelDescriptor {
+            endpoints: PIN_ENDPOINTS.iter().map(|e| (*e).to_owned()).collect(),
+            ..ModelDescriptor::for_test("peer/model")
+        }]);
+
+        let (status, _) = post_resolve(&hub.state, json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT);
     }
 
     #[tokio::test]

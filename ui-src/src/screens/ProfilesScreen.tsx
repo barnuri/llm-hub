@@ -183,7 +183,7 @@ export function ProfilesScreen({ meta, models, onChanged, onToast }: ProfilesScr
             onClick={() => setFormTarget({ existing: null })}
             disabled={readonly}
           >
-            Add profile
+            Connect or add
           </button>
         </div>
       </div>
