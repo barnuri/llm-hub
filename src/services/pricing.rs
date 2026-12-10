@@ -745,6 +745,9 @@ mod tests {
             budget_monthly_usd: None,
             quota_cooldown: None,
             bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
         };
         let shared = TokenRates {
             input_per_1m: 5.0,
@@ -849,6 +852,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
             traceparent: None,
             task_id: None,
         };
@@ -942,6 +947,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
             traceparent: None,
             task_id: None,
         });
@@ -1134,6 +1141,8 @@ mod tests {
             session_id: None,
             client: None,
             worker: None,
+            data_policy: None,
+            served_provider: None,
         }
     }
 

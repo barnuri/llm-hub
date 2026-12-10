@@ -438,6 +438,7 @@ mod tests {
             names,
             [
                 ("copilot-context-code", ExtensionKind::Builtin),
+                ("data-policy", ExtensionKind::Builtin),
                 ("payload-too-large", ExtensionKind::Builtin),
                 ("local-not-ready", ExtensionKind::Builtin),
                 ("upstream-limits", ExtensionKind::Builtin),
@@ -446,12 +447,12 @@ mod tests {
                 ("hooks", ExtensionKind::Hook),
             ]
         );
-        let limits = &statuses[3];
+        let limits = &statuses[4];
         assert_eq!(limits.phases, ["response"]);
         assert!(!limits.enabled);
         assert_eq!(limits.disabled_by, Some(DisabledBy::Env));
-        assert!(statuses[4].phases.is_empty() && statuses[4].enabled);
-        let rules = &statuses[5];
+        assert!(statuses[5].phases.is_empty() && statuses[5].enabled);
+        let rules = &statuses[6];
         assert_eq!(rules.phases, ["request", "attempt"]);
         assert_eq!(
             rules.rules.as_deref().unwrap(),
@@ -472,7 +473,7 @@ mod tests {
                 },
             ]
         );
-        let hooks = &statuses[6];
+        let hooks = &statuses[7];
         assert_eq!(hooks.phases, ["request"]);
         assert_eq!(hooks.disabled_by, Some(DisabledBy::Ui));
         assert!(hooks.rules.is_none());

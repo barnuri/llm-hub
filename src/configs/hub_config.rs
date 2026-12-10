@@ -478,6 +478,13 @@ impl HubConfig {
                     ));
                 }
             },
+            data_policy: crate::services::data_policy::DataPolicy::from_env(
+                get("DATA_POLICY").as_deref(),
+            )
+            .unwrap_or_default(),
+            provider: get("PROVIDER").filter(|value| !value.is_empty()),
+            known_quota_requests_per_day: get("KNOWN_QUOTA_REQUESTS_PER_DAY")
+                .and_then(|value| value.parse().ok()),
         })
     }
 }

@@ -374,6 +374,7 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         };
         let mut ctx = AttemptCtx::new(target, &headers, Bytes::from(body.to_owned()), &mut state);
         let flow = rules.on_attempt(&mut ctx);
@@ -722,6 +723,7 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         };
         let mut attempt = AttemptCtx::new(target, &empty, Bytes::new(), &mut state);
         rules.on_attempt(&mut attempt);

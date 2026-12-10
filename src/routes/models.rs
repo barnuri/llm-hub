@@ -28,6 +28,7 @@ use crate::services::copilot_auto::{
     AUTO_MODEL, AutoTier, CHAT_ENDPOINT, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT,
 };
 use crate::services::copilot_prices::CopilotPrices;
+use crate::services::data_policy::DataPolicy;
 use crate::services::listed_prices;
 use crate::services::model_descriptors::ModelDescriptors;
 use crate::services::model_limits::ModelLimit;
@@ -171,6 +172,7 @@ pub async fn refresh_models(state: &AppState) -> Value {
         &state.model_descriptors(),
         &state.smart_auto_rules().current(),
     ));
+    merged.extend(free_entries(&state.config()));
     let payload = json!({ "object": "list", "data": merged });
     state.set_model_cache(payload.clone());
     payload
@@ -679,6 +681,32 @@ fn limit_provenance(evidence: &LimitEvidence) -> Value {
         entry["observed_at"] = json!(observed_at);
     }
     entry
+}
+
+fn free_entries(config: &HubConfig) -> Vec<Value> {
+    [
+        ("free/auto", "Free Auto", DataPolicy::MayTrain),
+        ("free/private", "Free Private", DataPolicy::NoTrain),
+    ]
+    .into_iter()
+    .filter(|(_, _, required)| {
+        config.profiles.iter().any(|profile| {
+            profile.enabled
+                && profile.provider.is_some()
+                && (*required == DataPolicy::MayTrain || profile.data_policy == DataPolicy::NoTrain)
+        })
+    })
+    .map(|(id, label, policy)| {
+        json!({
+            "id": id,
+            "object": "model",
+            "owned_by": "free",
+            "display_name": label,
+            "data_policy": policy.as_str(),
+            "description": "Free provider group · via llm-hub"
+        })
+    })
+    .collect()
 }
 
 /// The virtual `hub/*` Smart Auto entries, each limited to the pool the active rules let it pick from.
@@ -1733,6 +1761,9 @@ mod tests {
             budget_monthly_usd: None,
             quota_cooldown: None,
             bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
             local: None,
             tuner: crate::configs::local_tuner_config::LocalTunerConfig::default(),
         }
@@ -1754,6 +1785,30 @@ mod tests {
             output: output.map(limit),
             ..ModelDescriptor::for_test(qualified_id)
         }
+    }
+
+    #[test]
+    fn free_entries_advertise_auto_and_private_only_when_eligible_profiles_exist() {
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "private".into()),
+            (
+                "LLM_HUB_PRIVATE_BASE_URL".into(),
+                "https://private.test/v1".into(),
+            ),
+            ("LLM_HUB_PRIVATE_PROVIDER".into(), "zen".into()),
+            ("LLM_HUB_PRIVATE_DATA_POLICY".into(), "no-train".into()),
+        ]))
+        .unwrap();
+
+        let entries = free_entries(&config);
+
+        assert_eq!(
+            entries
+                .iter()
+                .map(|row| row["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["free/auto", "free/private"]
+        );
     }
 
     #[test]

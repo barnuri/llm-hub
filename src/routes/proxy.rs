@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -69,6 +70,7 @@ use crate::services::copilot_auto::{
 use crate::services::copilot_auto_decisions::{AutoDecision, TieredDecision};
 use crate::services::copilot_body_fields::BodyField;
 use crate::services::copilot_headers::{HEADER_X_INITIATOR, INITIATOR_AGENT};
+use crate::services::data_policy::DataPolicy;
 use crate::services::extension_phases;
 use crate::services::fallback::{
     RetryPolicy, chain_deadline, fallback_chain, per_attempt_timeout_ms, retain_eligible, shorter,
@@ -156,6 +158,18 @@ struct RequestMetadata {
 
 /// The status codes that count as a success for Smart Auto affinity.
 const SUCCESS_STATUS_RANGE: std::ops::Range<u16> = 200..300;
+
+fn outcome_provider_fields(state: &AppState, profile: &str) -> (Option<String>, Option<String>) {
+    state
+        .config()
+        .profile(profile)
+        .map_or((None, None), |profile| {
+            (
+                Some(profile.data_policy.as_str().to_owned()),
+                profile.provider.clone(),
+            )
+        })
+}
 
 /// Catch-all /v1/* passthrough with header-driven fallbacks.
 pub async fn proxy(State(state): State<AppState>, req: Request) -> Result<Response, AppError> {
@@ -308,6 +322,7 @@ pub(crate) async fn attempt_loop(
                 fallbacks,
                 plan,
             } => (primary, fallbacks, Some(plan)),
+            HubResolution::Resolved { primary, fallbacks } => (primary, fallbacks, None),
             HubResolution::NotHub(fallbacks) => (
                 declared_window(state, &config, requested_id),
                 fallbacks,
@@ -329,6 +344,7 @@ pub(crate) async fn attempt_loop(
         input,
         prompt_tokens: estimated_prompt_tokens(input.0, input.1, bodies.original.len()),
     };
+    let chain = filter_data_policy(&config, chain, headers)?;
     let chain = servable_chain(state, &config, chain, &needs)?;
     // Media fallback scans the parsed body once per request, and only when it is on.
     let media_fallback = config.media_fallback.active()
@@ -437,6 +453,10 @@ pub(crate) async fn attempt_loop(
             api: Api::from_path(path_and_query),
             client_path: path_and_query,
             upstream_path: attempt.path.as_str(),
+            data_policy: state
+                .config()
+                .profile(&model_id.profile)
+                .map_or_else(Default::default, |profile| profile.data_policy),
         };
         let (changed, body) = match extension_phases::attempt_phase(
             &extensions,
@@ -911,6 +931,10 @@ enum HubResolution {
         fallbacks: Vec<String>,
         plan: Box<SmartAutoPlan>,
     },
+    Resolved {
+        primary: ModelId,
+        fallbacks: Vec<String>,
+    },
     NotHub(Vec<String>),
 }
 
@@ -1031,6 +1055,9 @@ fn resolve_hub(
     requested: &ModelId,
     fallbacks: Vec<String>,
 ) -> Result<HubResolution, AppError> {
+    if requested.profile == "free" {
+        return resolve_free_group(state, config, requested, fallbacks);
+    }
     if requested.profile != HubSelector::NAMESPACE {
         return Ok(HubResolution::NotHub(fallbacks));
     }
@@ -1239,6 +1266,60 @@ fn resolve_hub(
     })
 }
 
+fn resolve_free_group(
+    state: &AppState,
+    config: &HubConfig,
+    requested: &ModelId,
+    _fallbacks: Vec<String>,
+) -> Result<HubResolution, AppError> {
+    let private_only = match requested.model.as_str() {
+        "auto" => false,
+        "private" => true,
+        _ => {
+            return Err(AppError::BadRequest(format!(
+                "unknown free model group: {}",
+                requested.model
+            )));
+        }
+    };
+    let mut candidates = config
+        .profiles
+        .iter()
+        .filter(|profile| profile.enabled && profile.provider.is_some())
+        .filter(|profile| {
+            !private_only
+                || profile.data_policy == crate::services::data_policy::DataPolicy::NoTrain
+        })
+        .flat_map(|profile| {
+            state
+                .model_descriptors()
+                .iter()
+                .filter(|descriptor| descriptor.profile == profile.name)
+                .map(|descriptor| descriptor.qualified_id.clone())
+                .collect::<Vec<_>>()
+        })
+        .filter(|id| !config.excludes_qualified(id))
+        .collect::<Vec<_>>();
+    let mut seen = HashSet::new();
+    candidates.retain(|id| seen.insert(strip_window_suffix(id).0.to_owned()));
+    let primary = candidates
+        .first()
+        .and_then(|id| ModelId::parse(id))
+        .ok_or_else(|| {
+            AppError::Rejected(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "no eligible {} provider is available",
+                    requested.qualified()
+                ),
+            )
+        })?;
+    Ok(HubResolution::Resolved {
+        primary,
+        fallbacks: candidates.into_iter().skip(1).collect(),
+    })
+}
+
 /// The policy of a `hub/*` turn: rules, then the selector, then the caller's headers. A tier
 /// header overrides the tier the selector names; every other header only tightens. The models
 /// of a `KIND=local` profile stay out unless an allow glob names them, so a turn never starts one.
@@ -1340,6 +1421,35 @@ enum Refusal {
     Estimated { reason: String, limit: u64 },
     /// The profile's prefill guard expects the prompt to prefill slower than its budget.
     Guarded(String),
+}
+
+fn filter_data_policy(
+    config: &HubConfig,
+    chain: Vec<ModelId>,
+    headers: &HeaderMap,
+) -> Result<Vec<ModelId>, AppError> {
+    if headers
+        .get(crate::services::data_policy::DATA_POLICY_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_none_or(|value| value.trim() != "no-train")
+    {
+        return Ok(chain);
+    }
+    let filtered = chain
+        .into_iter()
+        .filter(|model| {
+            config
+                .profile(&model.profile)
+                .is_some_and(|profile| profile.data_policy == DataPolicy::NoTrain)
+        })
+        .collect::<Vec<_>>();
+    if filtered.is_empty() {
+        return Err(AppError::Rejected(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no no-train provider is available".to_owned(),
+        ));
+    }
+    Ok(filtered)
 }
 
 /// The chain models that may serve the request, or the 400 naming every refusal. On a Responses
@@ -2551,6 +2661,7 @@ async fn review_deliver(
             .unwrap_or(0)
     };
     let (attempt, role) = outcome_attempt(selection.as_ref());
+    let (data_policy, served_provider) = outcome_provider_fields(state, &solver.profile);
     let reviewed_outcome = RequestOutcome {
         profile: solver.profile.clone(),
         model_key: outcome.served.qualified(),
@@ -2570,6 +2681,8 @@ async fn review_deliver(
         routed_by: Some(routed_by),
         attempt,
         role,
+        data_policy,
+        served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
     };
@@ -3317,6 +3430,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         usage.cache_write_tokens,
     )
     .0;
+    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key,
@@ -3336,6 +3450,8 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         routed_by: Some(ROUTED_BY_PINNED.to_owned()),
         attempt: None,
         role: None,
+        data_policy,
+        served_provider,
         traceparent: None,
         task_id: None,
     };
@@ -4064,6 +4180,7 @@ fn build_response(
     let path = upstream_path.to_owned();
     let learn_model = model_id.clone();
     let (attempt, role) = outcome_attempt(selection.as_ref());
+    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
     let outcome_seed = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -4083,6 +4200,8 @@ fn build_response(
         routed_by: Some(routed_by),
         attempt,
         role,
+        data_policy,
+        served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
     };
@@ -4744,6 +4863,7 @@ async fn build_anthropic_response(
     let usage = scrape_usage(&raw);
     let latency_ms = crate::utils::time::elapsed_ms(started);
     let (attempt, role) = outcome_attempt(selection.as_ref());
+    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -4770,6 +4890,8 @@ async fn build_anthropic_response(
         routed_by: Some(routed_by),
         attempt,
         role,
+        data_policy,
+        served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
     };
@@ -4985,6 +5107,7 @@ fn record_failure(
 ) {
     let latency_ms = crate::utils::time::elapsed_ms(started);
     let (attempt, role) = outcome_attempt(selection);
+    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -5004,6 +5127,8 @@ fn record_failure(
         routed_by: Some(routed_by),
         attempt,
         role,
+        data_policy,
+        served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
     };
@@ -5313,13 +5438,60 @@ mod tests {
         assert!(super::parse_model_or_400(&config, "groq/llama-3").is_ok());
     }
 
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::time::Duration;
 
     use futures_util::stream::{self, BoxStream, StreamExt as _};
 
     use super::*;
     use crate::services::store::Store;
+
+    #[test]
+    fn no_train_policy_keeps_only_eligible_attempts_and_503s_an_empty_chain() {
+        let vars = HashMap::from([
+            ("LLM_HUB_PROFILES".to_owned(), "train,private".to_owned()),
+            (
+                "LLM_HUB_TRAIN_BASE_URL".to_owned(),
+                "https://train.test/v1".to_owned(),
+            ),
+            (
+                "LLM_HUB_TRAIN_DATA_POLICY".to_owned(),
+                "may-train".to_owned(),
+            ),
+            (
+                "LLM_HUB_PRIVATE_BASE_URL".to_owned(),
+                "https://private.test/v1".to_owned(),
+            ),
+            (
+                "LLM_HUB_PRIVATE_DATA_POLICY".to_owned(),
+                "no-train".to_owned(),
+            ),
+        ]);
+        let config = HubConfig::from_map(&vars).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::services::data_policy::DATA_POLICY_HEADER,
+            HeaderValue::from_static("no-train"),
+        );
+        let chain = vec![
+            ModelId::parse("train/model").unwrap(),
+            ModelId::parse("private/model").unwrap(),
+        ];
+
+        let filtered = filter_data_policy(&config, chain, &headers).unwrap();
+
+        assert_eq!(filtered, vec![ModelId::parse("private/model").unwrap()]);
+        let error = filter_data_policy(
+            &config,
+            vec![ModelId::parse("train/model").unwrap()],
+            &headers,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            AppError::Rejected(StatusCode::SERVICE_UNAVAILABLE, _)
+        ));
+    }
 
     #[test]
     fn request_metadata_accepts_valid_trace_and_task_headers() {
@@ -5947,6 +6119,86 @@ mod tests {
 
         assert_eq!(summary.upstream_end, UpstreamEnd::Open);
         assert_eq!(summary.bytes_sent, "data: one\n\n".len() as u64);
+    }
+
+    #[tokio::test]
+    async fn no_train_request_skips_may_train_primary_and_records_fallback_provider() {
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let train = MockServer::start().await;
+        let private = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+            })))
+            .mount(&private)
+            .await;
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "train,private".into()),
+            (
+                "LLM_HUB_TRAIN_BASE_URL".into(),
+                format!("{}/v1", train.uri()),
+            ),
+            ("LLM_HUB_TRAIN_PROVIDER".into(), "cerebras".into()),
+            ("LLM_HUB_TRAIN_DATA_POLICY".into(), "may-train".into()),
+            (
+                "LLM_HUB_PRIVATE_BASE_URL".into(),
+                format!("{}/v1", private.uri()),
+            ),
+            ("LLM_HUB_PRIVATE_PROVIDER".into(), "zen".into()),
+            ("LLM_HUB_PRIVATE_DATA_POLICY".into(), "no-train".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open("sqlite", dir.path().join("stats.db").to_str()).unwrap();
+        let state = AppState::with_runtime(
+            config,
+            Some(store),
+            Arc::new(crate::services::memory_credential_store::MemoryCredentialStore::default()),
+            Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        let mut live = state.live_feed().subscribe();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::services::data_policy::DATA_POLICY_HEADER,
+            HeaderValue::from_static("no-train"),
+        );
+        headers.insert(
+            crate::consts::HEADER_FALLBACKS,
+            HeaderValue::from_static("private/model"),
+        );
+        let body = Bytes::from_static(
+            br#"{"model":"train/model","messages":[{"role":"user","content":"hello"}]}"#,
+        );
+
+        let response = attempt_loop(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &headers,
+            body,
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(train.received_requests().await.unwrap().is_empty());
+        assert_eq!(private.received_requests().await.unwrap().len(), 1);
+        let record = live.recv().await.unwrap();
+        assert_eq!(record.data_policy.as_deref(), Some("no-train"));
+        assert_eq!(record.served_provider.as_deref(), Some("zen"));
     }
 
     #[tokio::test]
