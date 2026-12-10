@@ -140,7 +140,7 @@ function Invoke-InstallerWebRequest([Uri] $Uri) {
     }
 }
 
-function Download-File([Uri] $Uri, [string] $Destination) {
+function Save-File([Uri] $Uri, [string] $Destination) {
     $parameters = New-WebRequestParam $Uri
     $parameters.OutFile = $Destination
     try {
@@ -224,7 +224,7 @@ function Install-Binary([string] $Folder) {
         }
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ("llm-hub-{0}.exe" -f [Guid]::NewGuid().ToString('N'))
         Write-Host "  downloading $($asset.browser_download_url)"
-        Download-File ([Uri] $asset.browser_download_url) $temporary
+        Save-File ([Uri] $asset.browser_download_url) $temporary
         $expected = Get-ReleaseChecksum $release $ReleaseAsset
         if ($expected) {
             $actual = (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash.ToLowerInvariant()
