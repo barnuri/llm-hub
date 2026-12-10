@@ -49,9 +49,9 @@ function Get-UserHome {
     Stop-Install 'HOME and USERPROFILE are not set.'
 }
 
-function Resolve-InstallDir {
-    if ($InstallDir) {
-        return [IO.Path]::GetFullPath($InstallDir)
+function Resolve-InstallDir([string] $RequestedInstallDir) {
+    if ($RequestedInstallDir) {
+        return [IO.Path]::GetFullPath($RequestedInstallDir)
     }
     if ($env:LLM_HUB_INSTALL_DIR) {
         return [IO.Path]::GetFullPath($env:LLM_HUB_INSTALL_DIR)
@@ -381,7 +381,7 @@ function Write-TailscaleHelp {
     Write-Host '  New-NetFirewallRule -DisplayName "llm-hub Tailscale" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8888 -RemoteAddress 100.64.0.0/10'
 }
 
-$resolvedInstallDir = Resolve-InstallDir
+$resolvedInstallDir = Resolve-InstallDir $InstallDir
 $resolvedSettingsDir = Resolve-SettingsDir
 $resolvedBinary = Join-Path $resolvedInstallDir 'llm-hub.exe'
 $script:RequestProxy = if ($Proxy) { $Proxy } else { $null }
