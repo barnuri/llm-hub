@@ -240,12 +240,14 @@ jobs:
           $install = Join-Path $root 'bin'
           $settings = Join-Path $root 'settings'
           ./scripts/install.ps1 -Uninstall -InstallDir $install -Dir $settings
-          schtasks /Query /TN llm-hub 2>$null
-          if ($LASTEXITCODE -eq 0) { throw 'Task Scheduler task llm-hub still exists.' }
+          & schtasks /Query /TN llm-hub 2>$null
+          $taskExists = $LASTEXITCODE -eq 0
+          if ($taskExists) { throw 'Task Scheduler task llm-hub still exists.' }
           if (Test-Path -LiteralPath (Join-Path $install 'llm-hub.exe')) { throw 'llm-hub.exe still exists.' }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -contains $install) { throw 'Install folder still appears in the USER PATH.' }
           if (-not (Test-Path -LiteralPath $settings)) { throw 'Uninstall removed the settings folder without -Purge.' }
+          exit 0
 
   # `docker build -t llm-hub .` must keep working (docs/service-and-updates.md). Build only, no push.
   docker:
