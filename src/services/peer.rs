@@ -1,0 +1,217 @@
+use std::collections::HashMap;
+use std::time::Duration;
+
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::configs::ProfileConfig;
+use crate::services::data_policy::DataPolicy;
+
+pub const HOP_HEADER: &str = "x-llm-hub-hop";
+pub const VIA_HEADER: &str = "x-llm-hub-via";
+pub const MAX_HOPS: usize = 2;
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PeerSnapshot {
+    pub reachable: bool,
+    pub message: String,
+    pub model_count: usize,
+    pub models: Vec<String>,
+    pub model_policies: HashMap<String, DataPolicy>,
+    pub provider_health: Vec<Value>,
+}
+
+impl PeerSnapshot {
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn policy_for(&self, model: &str) -> DataPolicy {
+        self.model_policies
+            .get(model)
+            .or_else(|| {
+                self.model_policies
+                    .get(model.split_once('/').map_or(model, |(_, bare)| bare))
+            })
+            .copied()
+            .unwrap_or(DataPolicy::MayTrain)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelsResponse {
+    data: Vec<PeerModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PeerModel {
+    id: String,
+}
+
+/// Probe a registered peer and collect its public model and provider-health summaries.
+pub async fn probe(client: &reqwest::Client, profile: &ProfileConfig) -> PeerSnapshot {
+    let Some(peer) = &profile.peer else {
+        return PeerSnapshot::failed("profile is not a peer");
+    };
+    let base_url =
+        match crate::configs::PeerConfig::normalize_url(&profile.base_url, peer.allow_lan) {
+            Ok(url) => url,
+            Err(error) => return PeerSnapshot::failed(error),
+        };
+    let request = |path: &str| {
+        let mut request = client.get(format!("{base_url}{path}"));
+        if !profile.api_key.is_empty() {
+            request = request.bearer_auth(&profile.api_key);
+        }
+        request.timeout(Duration::from_secs(8))
+    };
+
+    let health = match request("/healthz").send().await {
+        Ok(response) if response.status().is_success() => true,
+        Ok(response) => return PeerSnapshot::failed(status_message("healthz", response.status())),
+        Err(error) => return PeerSnapshot::failed(format!("peer health check failed: {error}")),
+    };
+    let models_response = match request("/v1/models").send().await {
+        Ok(response) => response,
+        Err(error) => return PeerSnapshot::failed(format!("peer model check failed: {error}")),
+    };
+    if !models_response.status().is_success() {
+        return PeerSnapshot::failed(status_message("/v1/models", models_response.status()));
+    }
+    let models = match models_response.json::<ModelsResponse>().await {
+        Ok(body) => body
+            .data
+            .into_iter()
+            .map(|model| model.id)
+            .collect::<Vec<_>>(),
+        Err(error) => {
+            return PeerSnapshot::failed(format!("peer model response is invalid: {error}"));
+        }
+    };
+    let provider_health = match request("/api/providers/health").send().await {
+        Ok(response) if response.status().is_success() => response
+            .json::<Value>()
+            .await
+            .ok()
+            .and_then(|value| health_rows(&value))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    PeerSnapshot {
+        reachable: health,
+        message: "peer reachable".to_string(),
+        model_count: models.len(),
+        model_policies: policies_from_health(&provider_health, &models),
+        models,
+        provider_health,
+    }
+}
+
+fn health_rows(value: &Value) -> Option<Vec<Value>> {
+    value
+        .get("providers")
+        .and_then(Value::as_array)
+        .or_else(|| value.as_array())
+        .cloned()
+}
+
+fn policies_from_health(rows: &[Value], models: &[String]) -> HashMap<String, DataPolicy> {
+    let mut policies = HashMap::new();
+    for model in models {
+        let bare = model.split_once('/').map_or(model.as_str(), |(_, id)| id);
+        let policy = rows
+            .iter()
+            .filter(|row| provider_owns_model(row, model, bare))
+            .filter_map(|row| row.get("data_policy").and_then(Value::as_str))
+            .find_map(|value| DataPolicy::from_env(Some(value)))
+            .unwrap_or(DataPolicy::MayTrain);
+        policies.insert(model.clone(), policy);
+        policies.insert(bare.to_string(), policy);
+    }
+    policies
+}
+
+fn provider_owns_model(row: &Value, qualified: &str, bare: &str) -> bool {
+    row.get("models")
+        .and_then(Value::as_array)
+        .is_some_and(|models| {
+            models
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|model| model == qualified || model == bare)
+        })
+        || row
+            .get("profile")
+            .and_then(Value::as_str)
+            .is_some_and(|profile| qualified.starts_with(&format!("{profile}/")))
+}
+
+fn status_message(path: &str, status: StatusCode) -> String {
+    if status == StatusCode::UNAUTHORIZED {
+        format!("peer rejected the key at {path} (401)")
+    } else {
+        format!("peer {path} returned {status}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn missing_policy_is_may_train() {
+        let models = vec!["openai/model".to_string()];
+        assert_eq!(
+            policies_from_health(&[], &models).get("model"),
+            Some(&DataPolicy::MayTrain)
+        );
+    }
+
+    #[test]
+    fn status_errors_redact_credentials() {
+        assert_eq!(
+            status_message("/v1/models", StatusCode::UNAUTHORIZED),
+            "peer rejected the key at /v1/models (401)"
+        );
+        assert!(!status_message("/v1/models", StatusCode::UNAUTHORIZED).contains("secret"));
+    }
+
+    #[test]
+    fn malformed_health_fails_closed_to_may_train() {
+        assert!(health_rows(&json!({"providers": "not-an-array"})).is_none());
+        let policies = policies_from_health(&[], &["provider/model".into()]);
+        assert_eq!(policies.get("model"), Some(&DataPolicy::MayTrain));
+    }
+
+    #[test]
+    fn nested_remote_models_keep_the_exact_policy_key() {
+        let rows = vec![json!({
+            "data_policy": "no-train",
+            "models": ["provider/org/model"]
+        })];
+        let policies = policies_from_health(&rows, &["provider/org/model".into()]);
+        assert_eq!(
+            policies.get("provider/org/model"),
+            Some(&DataPolicy::NoTrain)
+        );
+    }
+
+    #[test]
+    fn provider_health_sets_model_policy() {
+        let rows = vec![json!({
+            "profile": "openai",
+            "data_policy": "no-train",
+            "models": ["openai/model"]
+        })];
+        let models = vec!["openai/model".to_string()];
+        assert_eq!(
+            policies_from_health(&rows, &models).get("model"),
+            Some(&DataPolicy::NoTrain)
+        );
+    }
+}

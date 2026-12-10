@@ -160,6 +160,8 @@ pub struct RequestOutcome {
     pub traceparent: Option<String>,
     /// Validated task identifier supplied by the caller.
     pub task_id: Option<String>,
+    /// `peer` when another hub owns token and cost accounting.
+    pub source: Option<String>,
 }
 
 impl StatsRegistry {
@@ -670,6 +672,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
     }
 

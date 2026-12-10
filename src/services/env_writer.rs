@@ -122,6 +122,15 @@ pub fn upsert_profile(
             quota.to_string(),
         ));
     }
+    if let Some(peer) = &profile.peer {
+        new_vars.push((format!("{upper}_PEER"), peer.enabled.to_string()));
+        if peer.allow_lan {
+            new_vars.push((format!("{upper}_PEER_ALLOW_LAN"), "true".to_string()));
+        }
+        if peer.smart_auto {
+            new_vars.push((format!("{upper}_PEER_SMART_AUTO"), "true".to_string()));
+        }
+    }
     for (key, value) in new_vars {
         lines.push(format!("{PREFIX}{key}={value}"));
     }
@@ -315,6 +324,7 @@ mod tests {
             data_policy: crate::services::data_policy::DataPolicy::default(),
             provider: None,
             known_quota_requests_per_day: None,
+            peer: None,
         }
     }
 

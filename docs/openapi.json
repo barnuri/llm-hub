@@ -5930,6 +5930,24 @@
           "name": {
             "type": "string"
           },
+          "peer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "peer_allow_lan": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "peer_smart_auto": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "timeout_ms": {
             "type": [
               "integer",

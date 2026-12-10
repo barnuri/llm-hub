@@ -13,6 +13,7 @@ pub mod media_fallback_config;
 pub mod notify_config;
 pub mod opencode_context_caps;
 
+pub mod peer_config;
 pub mod price_card;
 pub mod profile_config;
 pub mod token_rates;
@@ -32,6 +33,7 @@ pub use media_fallback_config::MediaFallbackConfig;
 pub use notify_config::NotifyConfig;
 pub use opencode_context_caps::OpencodeContextCaps;
 
+pub use peer_config::PeerConfig;
 pub use price_card::PriceCard;
 pub use profile_config::ProfileConfig;
 pub use token_rates::TokenRates;

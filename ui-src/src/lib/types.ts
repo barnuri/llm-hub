@@ -50,6 +50,9 @@ export interface ProfileRow {
   readonly idle?: boolean;
   /** True for a native GitHub Copilot profile. */
   readonly copilot: boolean;
+  readonly peer: boolean;
+  readonly peer_allow_lan: boolean;
+  readonly peer_smart_auto: boolean;
 }
 
 /** `LLM_HUB_KEEP_WARM` and `LLM_HUB_KEEP_WARM_IDLE_CAP_MINUTES`, as the hub reads them. */
