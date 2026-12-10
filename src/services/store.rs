@@ -14,6 +14,7 @@ use crate::schemas::notification::{
 };
 use crate::schemas::prompt_shape::PromptShape;
 use crate::schemas::selection_event::SelectionEvent;
+use crate::schemas::task_usage_report::TaskUsageReport;
 use crate::schemas::usage_report::UsageReport;
 use crate::schemas::usage_row::UsageRow;
 use rusqlite::{Connection, OptionalExtension};
@@ -30,6 +31,19 @@ use crate::services::stats::{RequestOutcome, StatsSnapshot, snapshot_from_outcom
 
 pub(crate) const DEFAULT_SQLITE_PATH: &str = "llm-hub.db";
 const DEFAULT_JSON_PATH: &str = "llm-hub-stats.json";
+
+#[derive(Debug)]
+struct PreviousUsageReport {
+    task_id: String,
+    model: String,
+    passed: bool,
+}
+
+impl PreviousUsageReport {
+    fn differs_from(&self, report: &TaskUsageReport) -> bool {
+        self.task_id != report.task_id || self.model != report.model || self.passed != report.passed
+    }
+}
 const USAGE_RECENT_LIMIT: usize = 200;
 /// Selection events kept by count; the oldest are dropped first.
 /// Event count kept besides the age limit. A negative value means no count limit, so only the age limit applies.
@@ -356,6 +370,30 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_task_model_outcomes_updated
                 ON task_model_outcomes(updated_ms);
+            CREATE TABLE IF NOT EXISTS task_usage_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                trace_id TEXT,
+                source TEXT NOT NULL,
+                harness TEXT,
+                provider TEXT,
+                model TEXT NOT NULL,
+                tokens_in INTEGER NOT NULL,
+                tokens_out INTEGER NOT NULL,
+                cost_usd REAL NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                passed INTEGER NOT NULL,
+                outcome TEXT NOT NULL,
+                data_policy TEXT,
+                task_id TEXT NOT NULL,
+                updated_ms INTEGER NOT NULL,
+                CONSTRAINT ck_task_usage_reports_source CHECK (source IN ('hub', 'native')),
+                CONSTRAINT ck_task_usage_reports_outcome CHECK (outcome IN ('pass', 'fail')),
+                CONSTRAINT ck_task_usage_reports_cost CHECK (cost_usd >= 0)
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_task_usage_reports_trace
+                ON task_usage_reports(trace_id) WHERE trace_id IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS idx_task_usage_reports_updated
+                ON task_usage_reports(updated_ms);
             CREATE TABLE IF NOT EXISTS install_settings (
                 name TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -1112,47 +1150,142 @@ impl Store {
         Ok(())
     }
 
-    /// Records one task/model outcome and returns its cumulative pass/fail totals.
-    pub fn save_task_model_outcome(
+    /// Records one metadata-only usage report and updates its task/model outcome totals.
+    pub fn save_usage_report(
         &self,
-        task_id: &str,
-        model: &str,
-        passed: bool,
+        report: &TaskUsageReport,
         ts_ms: u64,
     ) -> Result<(u32, u32), String> {
         let Store::Sqlite(conn) = self else {
             return Err("task outcomes require sqlite persistence".to_owned());
         };
+        let mut guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let transaction = guard.transaction().map_err(|e| e.to_string())?;
+        let previous = previous_usage_report(&transaction, report.trace_id.as_deref())?;
+        upsert_usage_report(&transaction, report, ts_ms)?;
+        correct_usage_outcome_score(&transaction, previous.as_ref(), report)?;
+        if previous.as_ref().is_none_or(|old| old.differs_from(report)) {
+            increment_usage_outcome_score(&transaction, report, ts_ms)?;
+        }
+        let totals = usage_outcome_totals(&transaction, report)?;
+        transaction.commit().map_err(|e| e.to_string())?;
+        Ok(totals)
+    }
+
+    /// Native usage reports that have no routed request with the same trace id.
+    pub fn native_usage_outcomes(
+        &self,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<RequestOutcome>, String> {
+        let Store::Sqlite(conn) = self else {
+            return Ok(Vec::new());
+        };
         let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
-        guard
-            .execute(
-                "INSERT INTO task_model_outcomes (task_id, model, passed, failed, updated_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(task_id, model) DO UPDATE SET
-                   passed = task_model_outcomes.passed + excluded.passed,
-                   failed = task_model_outcomes.failed + excluded.failed,
-                   updated_ms = excluded.updated_ms",
-                rusqlite::params![
-                    task_id,
-                    model,
-                    i64::from(passed),
-                    i64::from(!passed),
-                    db_i64(ts_ms)
-                ],
+        let mut stmt = guard
+            .prepare(
+                "SELECT source, harness, provider, model, tokens_in, tokens_out, cost_usd,
+                        duration_ms, passed, trace_id, data_policy, task_id, updated_ms
+                 FROM task_usage_reports report
+                 WHERE source = 'native'
+                   AND (?1 IS NULL OR updated_ms >= ?1)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM requests
+                     WHERE substr(requests.traceparent, 4, 32) = report.trace_id
+                   )
+                 ORDER BY updated_ms, id",
             )
             .map_err(|e| e.to_string())?;
-        guard
-            .query_row(
-                "SELECT passed, failed FROM task_model_outcomes WHERE task_id = ?1 AND model = ?2",
-                rusqlite::params![task_id, model],
-                |row| {
-                    Ok((
-                        u32::try_from(row.get::<_, i64>(0)?).unwrap_or(u32::MAX),
-                        u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
-                    ))
-                },
+        let rows = stmt
+            .query_map([since_ms.map(db_i64)], |row| {
+                let passed = row.get::<_, bool>(8)?;
+                let model = row.get::<_, String>(3)?;
+                let profile = model.split('/').next().unwrap_or("native").to_owned();
+                Ok(RequestOutcome {
+                    profile,
+                    model_key: model,
+                    status: if passed { 200 } else { 500 },
+                    ts_ms: db_u64(row.get(12)?),
+                    latency_ms: db_u64(row.get(7)?),
+                    ttft_ms: None,
+                    tokens_in: db_u64(row.get(4)?),
+                    tokens_out: db_u64(row.get(5)?),
+                    cache_read_tokens: 0,
+                    cache_write_tokens: 0,
+                    uncached_input_tokens: None,
+                    error: (!passed).then(|| "native task failed".to_owned()),
+                    client: row.get(1)?,
+                    session_id: row.get(9)?,
+                    worker: row.get(9)?,
+                    routed_by: Some("native".to_owned()),
+                    attempt: row.get(9)?,
+                    role: None,
+                    data_policy: row.get(10)?,
+                    served_provider: row.get(2)?,
+                    traceparent: row.get(9)?,
+                    task_id: Some(row.get(11)?),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
+    }
+
+    /// Reported native costs keyed by trace id for usage reports included in insights.
+    pub fn native_usage_costs(
+        &self,
+        since_ms: Option<u64>,
+    ) -> Result<HashMap<String, f64>, String> {
+        let Store::Sqlite(conn) = self else {
+            return Ok(HashMap::new());
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT trace_id, cost_usd
+                 FROM task_usage_reports report
+                 WHERE source = 'native'
+                   AND (?1 IS NULL OR updated_ms >= ?1)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM requests
+                     WHERE substr(requests.traceparent, 4, 32) = report.trace_id
+                   )",
             )
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([since_ms.map(db_i64)], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
+    }
+
+    /// Verified hub and native task outcomes in chronological order.
+    pub fn usage_verdicts(&self, since_ms: Option<u64>) -> Result<Vec<SolverVerdict>, String> {
+        let mut verdicts = self.solver_verdicts(since_ms)?;
+        let Store::Sqlite(conn) = self else {
+            return Ok(verdicts);
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT model, trace_id, passed, updated_ms
+                 FROM task_usage_reports
+                 WHERE source = 'native' AND (?1 IS NULL OR updated_ms >= ?1)
+                 ORDER BY updated_ms, id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([since_ms.map(db_i64)], |row| {
+                Ok(SolverVerdict {
+                    model: row.get(0)?,
+                    worker: row.get(1)?,
+                    passed: row.get(2)?,
+                    ts_ms: db_u64(row.get(3)?),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        verdicts.extend(rows.filter_map(Result::ok));
+        verdicts.sort_by_key(|verdict| verdict.ts_ms);
+        Ok(verdicts)
     }
 
     /// Bounded task/model scores for the latest 10,000 updated pairs in the last 30 days.
@@ -2577,6 +2710,143 @@ fn db_u64(v: i64) -> u64 {
     u64::try_from(v).unwrap_or(0)
 }
 
+fn previous_usage_report(
+    transaction: &rusqlite::Transaction<'_>,
+    trace_id: Option<&str>,
+) -> Result<Option<PreviousUsageReport>, String> {
+    let Some(trace_id) = trace_id else {
+        return Ok(None);
+    };
+    transaction
+        .query_row(
+            "SELECT task_id, model, passed FROM task_usage_reports WHERE trace_id = ?1",
+            [trace_id],
+            |row| {
+                Ok(PreviousUsageReport {
+                    task_id: row.get(0)?,
+                    model: row.get(1)?,
+                    passed: row.get(2)?,
+                })
+            },
+        )
+        .optional()
+        .map_err(|error| error.to_string())
+}
+
+fn upsert_usage_report(
+    transaction: &rusqlite::Transaction<'_>,
+    report: &TaskUsageReport,
+    ts_ms: u64,
+) -> Result<(), String> {
+    transaction
+        .execute(
+            "INSERT INTO task_usage_reports (
+                trace_id, source, harness, provider, model, tokens_in, tokens_out,
+                cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             ON CONFLICT(trace_id) WHERE trace_id IS NOT NULL DO UPDATE SET
+                source = excluded.source,
+                harness = excluded.harness,
+                provider = excluded.provider,
+                model = excluded.model,
+                tokens_in = excluded.tokens_in,
+                tokens_out = excluded.tokens_out,
+                cost_usd = excluded.cost_usd,
+                duration_ms = excluded.duration_ms,
+                passed = excluded.passed,
+                outcome = excluded.outcome,
+                data_policy = excluded.data_policy,
+                task_id = excluded.task_id,
+                updated_ms = excluded.updated_ms",
+            rusqlite::params![
+                report.trace_id,
+                report.source,
+                report.harness,
+                report.provider,
+                report.model,
+                db_i64(report.tokens_in),
+                db_i64(report.tokens_out),
+                report.cost_usd,
+                db_i64(report.duration_ms),
+                i64::from(report.passed),
+                report.outcome,
+                report.data_policy,
+                report.task_id,
+                db_i64(ts_ms),
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn correct_usage_outcome_score(
+    transaction: &rusqlite::Transaction<'_>,
+    previous: Option<&PreviousUsageReport>,
+    report: &TaskUsageReport,
+) -> Result<(), String> {
+    let Some(previous) = previous.filter(|old| old.differs_from(report)) else {
+        return Ok(());
+    };
+    transaction
+        .execute(
+            "UPDATE task_model_outcomes SET
+                passed = MAX(0, passed - ?3),
+                failed = MAX(0, failed - ?4)
+             WHERE task_id = ?1 AND model = ?2",
+            rusqlite::params![
+                previous.task_id,
+                previous.model,
+                i64::from(previous.passed),
+                i64::from(!previous.passed),
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn increment_usage_outcome_score(
+    transaction: &rusqlite::Transaction<'_>,
+    report: &TaskUsageReport,
+    ts_ms: u64,
+) -> Result<(), String> {
+    transaction
+        .execute(
+            "INSERT INTO task_model_outcomes (task_id, model, passed, failed, updated_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(task_id, model) DO UPDATE SET
+               passed = task_model_outcomes.passed + excluded.passed,
+               failed = task_model_outcomes.failed + excluded.failed,
+               updated_ms = excluded.updated_ms",
+            rusqlite::params![
+                report.task_id,
+                report.model,
+                i64::from(report.passed),
+                i64::from(!report.passed),
+                db_i64(ts_ms)
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn usage_outcome_totals(
+    transaction: &rusqlite::Transaction<'_>,
+    report: &TaskUsageReport,
+) -> Result<(u32, u32), String> {
+    transaction
+        .query_row(
+            "SELECT passed, failed FROM task_model_outcomes WHERE task_id = ?1 AND model = ?2",
+            rusqlite::params![report.task_id, report.model],
+            |row| {
+                Ok((
+                    u32::try_from(row.get::<_, i64>(0)?).unwrap_or(u32::MAX),
+                    u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+                ))
+            },
+        )
+        .map_err(|error| error.to_string())
+}
+
 fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> {
     let mut stmt = conn
         .prepare(&format!("PRAGMA table_info({table})"))
@@ -3628,23 +3898,62 @@ mod tests {
         assert_eq!(outcomes[0].task_id, outcome.task_id);
     }
 
+    fn task_usage_report(trace_id: &str, passed: bool) -> TaskUsageReport {
+        TaskUsageReport {
+            source: "native".to_owned(),
+            harness: Some("opencode".to_owned()),
+            provider: Some("example".to_owned()),
+            model: "acme/model".to_owned(),
+            tokens_in: 100,
+            tokens_out: 20,
+            cost_usd: 0.01,
+            duration_ms: 500,
+            passed,
+            outcome: if passed { "pass" } else { "fail" }.to_owned(),
+            trace_id: Some(trace_id.to_owned()),
+            data_policy: Some("no-train".to_owned()),
+            task_id: "task-1".to_owned(),
+        }
+    }
+
     #[test]
-    fn task_model_outcomes_accumulate_and_bound_scores() {
+    fn usage_report_retries_are_idempotent_and_corrections_move_the_score() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("outcomes.db");
         let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let pass = task_usage_report("4bf92f3577b34da6a3ce929d0e0e4736", true);
+        let trace_id = pass.trace_id.clone().unwrap();
 
+        assert_eq!(store.save_usage_report(&pass, 10).unwrap(), (1, 0));
+        assert_eq!(store.save_usage_report(&pass, 11).unwrap(), (1, 0));
+        let failed = TaskUsageReport {
+            passed: false,
+            outcome: "fail".to_owned(),
+            ..pass
+        };
+        assert_eq!(store.save_usage_report(&failed, 12).unwrap(), (0, 1));
+
+        let reports = store.native_usage_outcomes(None).unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].status, 500);
+        assert!((store.native_usage_costs(None).unwrap()[&trace_id] - 0.01).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn native_usage_is_merged_when_a_hub_request_has_the_same_trace() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("merged.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
         store
-            .save_task_model_outcome("task-1", "acme/model", true, now_ms())
+            .save_usage_report(&task_usage_report(trace_id, true), 10)
             .unwrap();
-        for offset in 1..=5 {
-            store
-                .save_task_model_outcome("task-1", "acme/model", false, now_ms() + offset)
-                .unwrap();
-        }
+        let mut hub_request = sample_outcome();
+        hub_request.traceparent = Some(format!("00-{trace_id}-00f067aa0ba902b7-01"));
+        store.record(&hub_request).unwrap();
 
-        let scores = store.task_model_scores(0).unwrap();
-        assert_eq!(scores.get("task-1\0acme/model"), Some(&-2));
+        assert!(store.native_usage_outcomes(None).unwrap().is_empty());
+        assert_eq!(store.usage_verdicts(None).unwrap().len(), 1);
     }
 
     #[test]

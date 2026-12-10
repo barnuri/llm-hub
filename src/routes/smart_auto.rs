@@ -121,14 +121,46 @@ pub struct OutcomeBody {
     pub code: OutcomeCode,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct TaskOutcomeBody {
-    /// The bounded task identifier used on routed requests.
-    pub task_id: String,
+    /// `hub` reports routed usage; `native` reports usage from a harness that bypasses the hub.
+    #[serde(default)]
+    pub source: UsageReportSource,
+    /// Harness name, for example `opencode` or `copilot-cli`. Omit for legacy hub reports.
+    pub harness: Option<String>,
+    /// Provider name. Omit for legacy hub reports.
+    pub provider: Option<String>,
     /// Qualified model id, for example `copilot/claude-sonnet-4-5`.
     pub model: String,
+    /// Input token count. Zero when omitted.
+    #[serde(default)]
+    pub tokens_in: u64,
+    /// Output token count. Zero when omitted.
+    #[serde(default)]
+    pub tokens_out: u64,
+    /// Reported cost in US dollars. The hub prices routed requests from its configured price book.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Total task duration in milliseconds. Zero when omitted.
+    #[serde(default)]
+    pub duration_ms: u64,
     /// `pass` records success; `fail` records failure.
     pub outcome: String,
+    /// W3C trace id shared by native and routed reports. Omit for legacy hub reports.
+    pub trace_id: Option<String>,
+    /// Data handling policy attached to the run, such as `no-train` or `may-train`.
+    pub data_policy: Option<String>,
+    /// The bounded task identifier used on routed requests.
+    pub task_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum UsageReportSource {
+    #[default]
+    Hub,
+    Native,
 }
 
 #[derive(Serialize)]
@@ -313,51 +345,37 @@ pub async fn report_outcome(
     }
 }
 
-/// Records a task/model pass or fail used as bounded Smart Auto feedback.
-#[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task model outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded", body = Object), (status = 400, description = "Invalid request.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+/// Records task usage and its pass or fail for insights and Smart Auto feedback.
+#[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task usage and outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded or merged by trace id", body = Object), (status = 400, description = "Invalid metadata or persistence is off.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn report_task_outcome(
     State(state): State<AppState>,
     Json(body): Json<TaskOutcomeBody>,
 ) -> Response {
-    if !valid_task_id(body.task_id.as_bytes()) {
-        return AppError::BadRequest("invalid task_id".to_owned()).into_response();
-    }
-    let model = match ModelId::parse(&body.model) {
-        Some(model) => model.qualified(),
-        None => return AppError::BadRequest("invalid model".to_owned()).into_response(),
-    };
-    let passed = match body.outcome.as_str() {
-        "pass" => true,
-        "fail" => false,
-        _ => {
-            return AppError::BadRequest("outcome must be pass or fail".to_owned()).into_response();
-        }
+    let report = match validate_task_outcome(body) {
+        Ok(report) => report,
+        Err(error) => return AppError::BadRequest(error).into_response(),
     };
     let saved = state.clone();
-    let task_id = body.task_id.clone();
-    let model_id = model.clone();
+    let stored = report.clone();
     let write = tokio::task::spawn_blocking(move || {
         let store = saved.store().ok_or("persistence is off")?;
-        store.save_task_model_outcome(&task_id, &model_id, passed, now_ms())
+        store.save_usage_report(&stored, now_ms())
     })
     .await;
     match write {
         Ok(Ok((pass_total, fail_total))) => {
-            let mut scores = state.task_model_scores().as_ref().clone();
-            scores.insert(
-                format!("{}\0{}", body.task_id, strip_window_suffix(&model).0),
-                i8::try_from(
-                    i64::from(pass_total)
-                        .saturating_sub(i64::from(fail_total))
-                        .clamp(-2, 2),
-                )
-                .unwrap_or(0),
+            update_task_model_score(
+                &state,
+                &report.task_id,
+                &report.model,
+                pass_total,
+                fail_total,
             );
-            state.set_task_model_scores(scores);
             Json(serde_json::json!({
-                "task_id": body.task_id,
-                "model": model,
-                "outcome": body.outcome,
+                "source": report.source,
+                "task_id": report.task_id,
+                "model": report.model,
+                "outcome": report.outcome,
                 "passed": pass_total,
                 "failed": fail_total
             }))
@@ -366,6 +384,114 @@ pub async fn report_task_outcome(
         Ok(Err(error)) => AppError::Internal(error).into_response(),
         Err(error) => AppError::Internal(error.to_string()).into_response(),
     }
+}
+
+fn validate_task_outcome(
+    body: TaskOutcomeBody,
+) -> Result<crate::schemas::task_usage_report::TaskUsageReport, String> {
+    if !valid_task_id(body.task_id.as_bytes()) {
+        return Err("invalid task_id".to_owned());
+    }
+    let model = ModelId::parse(&body.model)
+        .ok_or_else(|| "invalid model".to_owned())?
+        .qualified();
+    let passed = match body.outcome.as_str() {
+        "pass" => true,
+        "fail" => false,
+        _ => return Err("outcome must be pass or fail".to_owned()),
+    };
+    if !body.cost_usd.is_finite() || body.cost_usd < 0.0 {
+        return Err("cost_usd must be a finite non-negative number".to_owned());
+    }
+    let trace_id = body
+        .trace_id
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            if !valid_trace_id(&value) {
+                return Err("invalid trace_id".to_owned());
+            }
+            Ok(value)
+        })
+        .transpose()?;
+    if body.source == UsageReportSource::Native {
+        validate_native_metadata(body.harness.as_deref(), body.provider.as_deref())?;
+        if trace_id.is_none() {
+            return Err("native reports require trace_id".to_owned());
+        }
+    }
+    let harness = valid_optional_metadata("harness", body.harness)?;
+    let provider = valid_optional_metadata("provider", body.provider)?;
+    let data_policy = valid_optional_metadata("data_policy", body.data_policy)?;
+    Ok(crate::schemas::task_usage_report::TaskUsageReport {
+        source: match body.source {
+            UsageReportSource::Hub => "hub",
+            UsageReportSource::Native => "native",
+        }
+        .to_owned(),
+        harness,
+        provider,
+        model,
+        tokens_in: body.tokens_in,
+        tokens_out: body.tokens_out,
+        cost_usd: body.cost_usd,
+        duration_ms: body.duration_ms,
+        passed,
+        outcome: body.outcome,
+        trace_id,
+        data_policy,
+        task_id: body.task_id,
+    })
+}
+
+fn validate_native_metadata(harness: Option<&str>, provider: Option<&str>) -> Result<(), String> {
+    if harness.is_none_or(|value| value.trim().is_empty()) {
+        return Err("native reports require harness".to_owned());
+    }
+    if provider.is_none_or(|value| value.trim().is_empty()) {
+        return Err("native reports require provider".to_owned());
+    }
+    Ok(())
+}
+
+fn valid_optional_metadata(name: &str, value: Option<String>) -> Result<Option<String>, String> {
+    value
+        .map(|raw| {
+            let value = raw.trim();
+            if value.is_empty() || value.chars().count() > 128 {
+                Err(format!("{name} must contain 1 to 128 characters"))
+            } else if value.chars().any(char::is_control) {
+                Err(format!("{name} cannot contain control characters"))
+            } else {
+                Ok(value.to_owned())
+            }
+        })
+        .transpose()
+}
+
+fn valid_trace_id(value: &str) -> bool {
+    value.len() == 32
+        && value.bytes().any(|byte| byte != b'0')
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn update_task_model_score(
+    state: &AppState,
+    task_id: &str,
+    model: &str,
+    pass_total: u32,
+    fail_total: u32,
+) {
+    let mut scores = state.task_model_scores().as_ref().clone();
+    scores.insert(
+        format!("{task_id}\0{}", strip_window_suffix(model).0),
+        i8::try_from(
+            i64::from(pass_total)
+                .saturating_sub(i64::from(fail_total))
+                .clamp(-2, 2),
+        )
+        .unwrap_or(0),
+    );
+    state.set_task_model_scores(scores);
 }
 
 fn valid_task_id(value: &[u8]) -> bool {
@@ -899,9 +1025,18 @@ mod tests {
         let response = report_task_outcome(
             State(hub.state.clone()),
             Json(TaskOutcomeBody {
+                source: UsageReportSource::Hub,
+                harness: None,
+                provider: None,
                 task_id: "task-1".to_owned(),
                 model: ALPHA.to_owned(),
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_usd: 0.0,
+                duration_ms: 0,
                 outcome: "pass".to_owned(),
+                trace_id: None,
+                data_policy: None,
             }),
         )
         .await;
@@ -918,14 +1053,84 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_task_outcome_accepts_metadata_and_rejects_retries_as_duplicates() {
+        let hub = with_models(Persistence::Sqlite, &[ALPHA]);
+        let body = TaskOutcomeBody {
+            source: UsageReportSource::Native,
+            harness: Some("opencode".to_owned()),
+            provider: Some("zen".to_owned()),
+            task_id: "task-native".to_owned(),
+            model: ALPHA.to_owned(),
+            tokens_in: 100,
+            tokens_out: 20,
+            cost_usd: 0.0,
+            duration_ms: 800,
+            outcome: "pass".to_owned(),
+            trace_id: Some("4bf92f3577b34da6a3ce929d0e0e4736".to_owned()),
+            data_policy: Some("no-train".to_owned()),
+        };
+
+        let (_, first) =
+            json_of(report_task_outcome(State(hub.state.clone()), Json(body.clone())).await).await;
+        let (_, second) = json_of(report_task_outcome(State(hub.state), Json(body)).await).await;
+
+        assert_eq!(first["passed"], 1);
+        assert_eq!(second["passed"], 1);
+    }
+
+    #[test]
+    fn task_outcome_schema_rejects_prompt_and_response_text() {
+        for field in ["prompt", "response", "input_text", "output_text"] {
+            let payload = json!({
+                "task_id": "task-1",
+                "model": ALPHA,
+                "outcome": "pass",
+                field: "secret text"
+            });
+            assert!(serde_json::from_value::<TaskOutcomeBody>(payload).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn native_task_outcome_rejects_missing_or_invalid_metadata() {
+        let hub = with_models(Persistence::Sqlite, &[ALPHA]);
+        let base = TaskOutcomeBody {
+            source: UsageReportSource::Native,
+            harness: None,
+            provider: None,
+            task_id: "task-native".to_owned(),
+            model: ALPHA.to_owned(),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_usd: 0.0,
+            duration_ms: 0,
+            outcome: "pass".to_owned(),
+            trace_id: Some("bad".to_owned()),
+            data_policy: None,
+        };
+
+        let response = report_task_outcome(State(hub.state), Json(base)).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn task_outcome_rejects_invalid_inputs() {
         let hub = with_models(Persistence::Sqlite, &[ALPHA]);
         let response = report_task_outcome(
             State(hub.state.clone()),
             Json(TaskOutcomeBody {
+                source: UsageReportSource::Hub,
+                harness: None,
+                provider: None,
                 task_id: "bad task".to_owned(),
                 model: ALPHA.to_owned(),
+                tokens_in: 0,
+                tokens_out: 0,
+                cost_usd: 0.0,
+                duration_ms: 0,
                 outcome: "maybe".to_owned(),
+                trace_id: None,
+                data_policy: None,
             }),
         )
         .await;

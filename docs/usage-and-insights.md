@@ -17,7 +17,19 @@ common failure reasons.
 - Overall score = 60% reliability + 40% speed. Speed is relative to the fastest ranked model.
 - A model gets a rank once it has `min_requests` calls in the window (default 5) and its newest
   3 calls did not all fail.
-- The scores measure speed and failed calls, not answer quality.
+- The scores use routed request outcomes and metadata-only reports from native harnesses.
+- A native report with the same trace id as a routed request enriches that request without counting
+  its usage twice.
+
+## Usage reports
+
+A harness that bypasses the hub can post task usage to `POST /api/outcomes` after each task. The report
+contains `source`, `harness`, `provider`, `model`, `tokens_in`, `tokens_out`, `cost_usd`, `duration_ms`,
+`outcome`, `trace_id`, `data_policy` and `task_id`.
+
+The endpoint stores metadata only. It rejects prompt text, response text and every other unknown field.
+`source` is `hub` or `native`. `outcome` is `pass` or `fail`. Native rows appear beside hub-routed
+rows in insights, and Smart Auto includes their pass and fail outcomes in model quality weights.
 
 ```sh
 curl 'http://127.0.0.1:8888/api/insights?range=7d&min_requests=5'
