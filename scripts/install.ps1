@@ -273,7 +273,7 @@ function Invoke-External([string] $FilePath, [string[]] $Arguments) {
     }
 }
 
-function Set-Copilot([string] $SettingsDir, [string] $Executable) {
+function Set-Copilot([string] $SettingsDir, [string] $Executable, [bool] $UseDeviceLogin, [bool] $AvoidGhLogin, [bool] $AvoidInstall) {
     if ($Profile -notmatch '^[a-z0-9-]+$') {
         Stop-Install '-Profile may contain only a-z, 0-9, and a hyphen.'
     }
@@ -282,7 +282,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
     Write-Step 'Copilot 1/4 GitHub CLI (gh)'
     $ghCommand = Get-Command gh -ErrorAction SilentlyContinue
     if (-not $ghCommand) {
-        if ($SkipInstall) {
+        if ($AvoidInstall) {
             Stop-Install 'gh is missing and -SkipInstall is set.'
         }
         if (Get-Command winget -ErrorAction SilentlyContinue) {
@@ -301,7 +301,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
     Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_DISPLAY_NAME" 'GitHub Copilot' $script:ReplaceManagedEnv
     Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_AUTH" $AuthFlow $script:ReplaceManagedEnv
     Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GH_PATH" $gh $script:ReplaceManagedEnv
-    if ($DeviceLogin) {
+    if ($UseDeviceLogin) {
         Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'login' $script:ReplaceManagedEnv
     }
     else {
@@ -311,7 +311,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
     Push-Location $SettingsDir
     try {
         Write-Step 'Copilot 3/4 GitHub login'
-        if ($DeviceLogin) {
+        if ($UseDeviceLogin) {
             Invoke-External $Executable @('copilot', 'login', '--profile', $Profile)
             Write-Ok "device login stored for profile $Profile"
         }
@@ -320,7 +320,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
             if ($LASTEXITCODE -eq 0) {
                 Write-Ok 'gh is logged in to github.com'
             }
-            elseif ($SkipGhLogin) {
+            elseif ($AvoidGhLogin) {
                 Stop-Install 'gh is not logged in and -SkipGhLogin is set. Run: gh auth login -h github.com -s read:user -p https -w'
             }
             else {
@@ -329,7 +329,7 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
         }
 
         Write-Step 'Copilot 4/4 GitHub token check'
-        if (-not $DeviceLogin) {
+        if (-not $UseDeviceLogin) {
             $token = (& $gh auth token -h github.com 2>$null) -join ''
             if (-not $token) {
                 Stop-Install 'gh gives no token. Run: gh auth login -h github.com -s read:user -p https -w'
@@ -465,7 +465,7 @@ Set-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true' $script:ReplaceManagedEnv
 Write-Ok ".env at $envFile"
 
 if ($Copilot) {
-    Set-Copilot $resolvedSettingsDir $resolvedBinary
+    Set-Copilot $resolvedSettingsDir $resolvedBinary ([bool] $DeviceLogin) ([bool] $SkipGhLogin) ([bool] $SkipInstall)
 }
 
 Write-Step 'background service'
