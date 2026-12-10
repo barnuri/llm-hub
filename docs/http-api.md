@@ -103,7 +103,9 @@ when their process environment variables are set.
 
 `source` is `hub` or `native` and defaults to `hub`. A native report requires `harness`, `provider`,
 and `trace_id`. `outcome` is `pass` or `fail`. Reports with the same `trace_id` update one row.
-Prompt and response text fields are rejected.
+Hub reports without `trace_id` update the row that has the same `task_id`, `model` and `source`.
+This retry behavior prevents repeated reports from increasing pass or fail counts. Prompt and
+response text fields are rejected.
 
 ## Request and response headers
 

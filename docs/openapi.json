@@ -2799,7 +2799,7 @@
         },
         "responses": {
           "200": {
-            "description": "Recorded or merged by trace id",
+            "description": "Recorded or merged by report identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -6227,7 +6227,7 @@
               "string",
               "null"
             ],
-            "description": "W3C trace id shared by native and routed reports. Omit for legacy hub reports."
+            "description": "W3C trace id shared by native and routed reports. Omit for legacy hub reports.\nTrace-less hub reports are deduplicated by task id, model and source."
           }
         },
         "additionalProperties": false

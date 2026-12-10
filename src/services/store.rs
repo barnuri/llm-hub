@@ -1161,7 +1161,7 @@ impl Store {
         };
         let mut guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
         let transaction = guard.transaction().map_err(|e| e.to_string())?;
-        let previous = previous_usage_report(&transaction, report.trace_id.as_deref())?;
+        let previous = previous_usage_report(&transaction, report)?;
         upsert_usage_report(&transaction, report, ts_ms)?;
         correct_usage_outcome_score(&transaction, previous.as_ref(), report)?;
         if previous.as_ref().is_none_or(|old| old.differs_from(report)) {
@@ -2712,23 +2712,29 @@ fn db_u64(v: i64) -> u64 {
 
 fn previous_usage_report(
     transaction: &rusqlite::Transaction<'_>,
-    trace_id: Option<&str>,
+    report: &TaskUsageReport,
 ) -> Result<Option<PreviousUsageReport>, String> {
-    let Some(trace_id) = trace_id else {
-        return Ok(None);
+    let query = if report.trace_id.is_some() {
+        "SELECT task_id, model, passed FROM task_usage_reports WHERE trace_id = ?1"
+    } else {
+        "SELECT task_id, model, passed FROM task_usage_reports
+         WHERE trace_id IS NULL AND task_id = ?1 AND model = ?2 AND source = ?3
+         ORDER BY updated_ms DESC, id DESC LIMIT 1"
+    };
+    let trace_id = report.trace_id.as_deref().unwrap_or_default();
+    let params: Vec<&dyn rusqlite::ToSql> = if report.trace_id.is_some() {
+        vec![&trace_id]
+    } else {
+        vec![&report.task_id, &report.model, &report.source]
     };
     transaction
-        .query_row(
-            "SELECT task_id, model, passed FROM task_usage_reports WHERE trace_id = ?1",
-            [trace_id],
-            |row| {
-                Ok(PreviousUsageReport {
-                    task_id: row.get(0)?,
-                    model: row.get(1)?,
-                    passed: row.get(2)?,
-                })
-            },
-        )
+        .query_row(query, params.as_slice(), |row| {
+            Ok(PreviousUsageReport {
+                task_id: row.get(0)?,
+                model: row.get(1)?,
+                passed: row.get(2)?,
+            })
+        })
         .optional()
         .map_err(|error| error.to_string())
 }
@@ -2738,32 +2744,105 @@ fn upsert_usage_report(
     report: &TaskUsageReport,
     ts_ms: u64,
 ) -> Result<(), String> {
+    if report.trace_id.is_some() {
+        transaction
+            .execute(
+                "INSERT INTO task_usage_reports (
+                    trace_id, source, harness, provider, model, tokens_in, tokens_out,
+                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                 ON CONFLICT(trace_id) WHERE trace_id IS NOT NULL DO UPDATE SET
+                    source = excluded.source,
+                    harness = excluded.harness,
+                    provider = excluded.provider,
+                    model = excluded.model,
+                    tokens_in = excluded.tokens_in,
+                    tokens_out = excluded.tokens_out,
+                    cost_usd = excluded.cost_usd,
+                    duration_ms = excluded.duration_ms,
+                    passed = excluded.passed,
+                    outcome = excluded.outcome,
+                    data_policy = excluded.data_policy,
+                    task_id = excluded.task_id,
+                    updated_ms = excluded.updated_ms",
+                rusqlite::params![
+                    report.trace_id,
+                    report.source,
+                    report.harness,
+                    report.provider,
+                    report.model,
+                    db_i64(report.tokens_in),
+                    db_i64(report.tokens_out),
+                    report.cost_usd,
+                    db_i64(report.duration_ms),
+                    i64::from(report.passed),
+                    report.outcome,
+                    report.data_policy,
+                    report.task_id,
+                    db_i64(ts_ms),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        return Ok(());
+    }
+
+    let updated = update_trace_less_usage_report(transaction, report, ts_ms)?;
+    if updated == 0 {
+        transaction
+            .execute(
+                "INSERT INTO task_usage_reports (
+                    trace_id, source, harness, provider, model, tokens_in, tokens_out,
+                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                rusqlite::params![
+                    report.trace_id,
+                    report.source,
+                    report.harness,
+                    report.provider,
+                    report.model,
+                    db_i64(report.tokens_in),
+                    db_i64(report.tokens_out),
+                    report.cost_usd,
+                    db_i64(report.duration_ms),
+                    i64::from(report.passed),
+                    report.outcome,
+                    report.data_policy,
+                    report.task_id,
+                    db_i64(ts_ms),
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn update_trace_less_usage_report(
+    transaction: &rusqlite::Transaction<'_>,
+    report: &TaskUsageReport,
+    ts_ms: u64,
+) -> Result<usize, String> {
     transaction
         .execute(
-            "INSERT INTO task_usage_reports (
-                trace_id, source, harness, provider, model, tokens_in, tokens_out,
-                cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-             ON CONFLICT(trace_id) WHERE trace_id IS NOT NULL DO UPDATE SET
-                source = excluded.source,
-                harness = excluded.harness,
-                provider = excluded.provider,
-                model = excluded.model,
-                tokens_in = excluded.tokens_in,
-                tokens_out = excluded.tokens_out,
-                cost_usd = excluded.cost_usd,
-                duration_ms = excluded.duration_ms,
-                passed = excluded.passed,
-                outcome = excluded.outcome,
-                data_policy = excluded.data_policy,
-                task_id = excluded.task_id,
-                updated_ms = excluded.updated_ms",
+            "UPDATE task_usage_reports SET
+                harness = ?2,
+                provider = ?3,
+                tokens_in = ?4,
+                tokens_out = ?5,
+                cost_usd = ?6,
+                duration_ms = ?7,
+                passed = ?8,
+                outcome = ?9,
+                data_policy = ?10,
+                updated_ms = ?11
+             WHERE id = (
+                SELECT id FROM task_usage_reports
+                WHERE trace_id IS NULL AND task_id = ?1 AND model = ?12 AND source = ?13
+                ORDER BY updated_ms DESC, id DESC LIMIT 1
+             )",
             rusqlite::params![
-                report.trace_id,
-                report.source,
+                report.task_id,
                 report.harness,
                 report.provider,
-                report.model,
                 db_i64(report.tokens_in),
                 db_i64(report.tokens_out),
                 report.cost_usd,
@@ -2771,12 +2850,12 @@ fn upsert_usage_report(
                 i64::from(report.passed),
                 report.outcome,
                 report.data_policy,
-                report.task_id,
                 db_i64(ts_ms),
+                report.model,
+                report.source,
             ],
         )
-        .map_err(|error| error.to_string())?;
-    Ok(())
+        .map_err(|error| error.to_string())
 }
 
 fn correct_usage_outcome_score(
@@ -3913,6 +3992,120 @@ mod tests {
             trace_id: Some(trace_id.to_owned()),
             data_policy: Some("no-train".to_owned()),
             task_id: "task-1".to_owned(),
+        }
+    }
+
+    fn usage_report_totals(store: &Store) -> (u64, u64, f64, usize) {
+        let mut outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+        outcomes.extend(store.native_usage_outcomes(None).unwrap());
+        let cost_usd = store.native_usage_costs(None).unwrap().values().sum();
+        (
+            outcomes.iter().map(|outcome| outcome.tokens_in).sum(),
+            outcomes.iter().map(|outcome| outcome.tokens_out).sum(),
+            cost_usd,
+            outcomes.len(),
+        )
+    }
+
+    #[test]
+    fn native_usage_report_retry_preserves_totals_and_stores_one_row() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            Store::open("sqlite", Some(dir.path().join("once.db").to_str().unwrap())).unwrap();
+        let report = TaskUsageReport {
+            cost_usd: 0.25,
+            ..task_usage_report("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)
+        };
+
+        assert_eq!(store.save_usage_report(&report, 10).unwrap(), (1, 0));
+        let once = usage_report_totals(&store);
+        assert_eq!(store.save_usage_report(&report, 11).unwrap(), (1, 0));
+        assert_eq!(usage_report_totals(&store), once);
+        assert_eq!(once, (100, 20, 0.25, 1));
+        assert_eq!(store.native_usage_outcomes(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn native_usage_report_for_hub_trace_adds_only_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            "sqlite",
+            Some(dir.path().join("merged.db").to_str().unwrap()),
+        )
+        .unwrap();
+        let trace_id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let mut hub_request = sample_outcome();
+        hub_request.traceparent = Some(format!("00-{trace_id}-00f067aa0ba902b7-01"));
+        store.record(&hub_request).unwrap();
+        let before = usage_report_totals(&store);
+        let verdicts_before = store.usage_verdicts(None).unwrap().len();
+
+        assert_eq!(
+            store
+                .save_usage_report(&task_usage_report(trace_id, true), 10)
+                .unwrap(),
+            (1, 0)
+        );
+
+        assert_eq!(usage_report_totals(&store), before);
+        assert_eq!(
+            store.usage_verdicts(None).unwrap().len(),
+            verdicts_before + 1
+        );
+    }
+
+    #[test]
+    fn native_only_usage_report_adds_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(
+            "sqlite",
+            Some(dir.path().join("native.db").to_str().unwrap()),
+        )
+        .unwrap();
+        store.record(&sample_outcome()).unwrap();
+        let before = usage_report_totals(&store);
+        let report = TaskUsageReport {
+            cost_usd: 0.25,
+            ..task_usage_report("cccccccccccccccccccccccccccccccc", true)
+        };
+
+        store.save_usage_report(&report, 10).unwrap();
+        store.save_usage_report(&report, 11).unwrap();
+
+        assert_eq!(
+            usage_report_totals(&store),
+            (before.0 + 100, before.1 + 20, before.2 + 0.25, before.3 + 1)
+        );
+    }
+
+    #[test]
+    fn hub_usage_report_without_trace_retry_preserves_outcome_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            Store::open("sqlite", Some(dir.path().join("hub.db").to_str().unwrap())).unwrap();
+        let report = TaskUsageReport {
+            source: "hub".to_owned(),
+            harness: None,
+            provider: None,
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_usd: 0.0,
+            trace_id: None,
+            ..task_usage_report("unused", true)
+        };
+
+        assert_eq!(store.save_usage_report(&report, 10).unwrap(), (1, 0));
+        assert_eq!(store.save_usage_report(&report, 11).unwrap(), (1, 0));
+        assert_eq!(usage_report_totals(&store), (0, 0, 0.0, 0));
+        if let Store::Sqlite(conn) = &store {
+            let count: i64 = conn
+                .lock()
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM task_usage_reports", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1);
         }
     }
 

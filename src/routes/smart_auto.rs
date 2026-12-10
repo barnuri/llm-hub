@@ -148,6 +148,7 @@ pub struct TaskOutcomeBody {
     /// `pass` records success; `fail` records failure.
     pub outcome: String,
     /// W3C trace id shared by native and routed reports. Omit for legacy hub reports.
+    /// Trace-less hub reports are deduplicated by task id, model and source.
     pub trace_id: Option<String>,
     /// Data handling policy attached to the run, such as `no-train` or `may-train`.
     pub data_policy: Option<String>,
@@ -346,7 +347,7 @@ pub async fn report_outcome(
 }
 
 /// Records task usage and its pass or fail for insights and Smart Auto feedback.
-#[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task usage and outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded or merged by trace id", body = Object), (status = 400, description = "Invalid metadata or persistence is off.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+#[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task usage and outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded or merged by report identity", body = Object), (status = 400, description = "Invalid metadata or persistence is off.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn report_task_outcome(
     State(state): State<AppState>,
     Json(body): Json<TaskOutcomeBody>,
@@ -1020,30 +1021,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn task_outcome_updates_persistent_and_in_memory_state() {
+    async fn task_outcome_updates_persistent_and_in_memory_state_once() {
         let hub = with_models(Persistence::Sqlite, &[ALPHA]);
-        let response = report_task_outcome(
-            State(hub.state.clone()),
-            Json(TaskOutcomeBody {
-                source: UsageReportSource::Hub,
-                harness: None,
-                provider: None,
-                task_id: "task-1".to_owned(),
-                model: ALPHA.to_owned(),
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_usd: 0.0,
-                duration_ms: 0,
-                outcome: "pass".to_owned(),
-                trace_id: None,
-                data_policy: None,
-            }),
-        )
-        .await;
-        let (status, body) = json_of(response).await;
+        let report = TaskOutcomeBody {
+            source: UsageReportSource::Hub,
+            harness: None,
+            provider: None,
+            task_id: "task-1".to_owned(),
+            model: ALPHA.to_owned(),
+            tokens_in: 0,
+            tokens_out: 0,
+            cost_usd: 0.0,
+            duration_ms: 0,
+            outcome: "pass".to_owned(),
+            trace_id: None,
+            data_policy: None,
+        };
+        let (first_status, first) =
+            json_of(report_task_outcome(State(hub.state.clone()), Json(report.clone())).await)
+                .await;
+        let (second_status, second) =
+            json_of(report_task_outcome(State(hub.state.clone()), Json(report)).await).await;
 
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(body["passed"], 1);
+        assert_eq!(first_status, StatusCode::OK);
+        assert_eq!(second_status, StatusCode::OK);
+        assert_eq!(first["passed"], 1);
+        assert_eq!(second["passed"], 1);
         assert_eq!(
             hub.state
                 .task_model_scores()
