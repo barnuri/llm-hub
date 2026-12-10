@@ -108,14 +108,14 @@ function Remove-UserPath([string] $Folder) {
     Write-Ok "removed $Folder from the USER PATH"
 }
 
-function New-WebRequestParam([Uri] $Uri) {
+function New-WebRequestParam([Uri] $Uri, [Uri] $RequestProxy) {
     $result = @{
         Uri = $Uri.AbsoluteUri
         Headers = @{ 'User-Agent' = 'llm-hub-installer' }
         UseBasicParsing = $true
     }
-    if ($Proxy) {
-        $result.Proxy = $Proxy.AbsoluteUri
+    if ($RequestProxy) {
+        $result.Proxy = $RequestProxy.AbsoluteUri
     }
     elseif ($env:HTTPS_PROXY) {
         $result.Proxy = $env:HTTPS_PROXY
@@ -127,7 +127,7 @@ function New-WebRequestParam([Uri] $Uri) {
 }
 
 function Invoke-InstallerWebRequest([Uri] $Uri) {
-    $parameters = New-WebRequestParam $Uri
+    $parameters = New-WebRequestParam $Uri $script:RequestProxy
     try {
         return Invoke-WebRequest @parameters
     }
@@ -141,7 +141,7 @@ function Invoke-InstallerWebRequest([Uri] $Uri) {
 }
 
 function Save-File([Uri] $Uri, [string] $Destination) {
-    $parameters = New-WebRequestParam $Uri
+    $parameters = New-WebRequestParam $Uri $script:RequestProxy
     $parameters.OutFile = $Destination
     try {
         Invoke-WebRequest @parameters
@@ -384,6 +384,7 @@ function Write-TailscaleHelp {
 $resolvedInstallDir = Resolve-InstallDir
 $resolvedSettingsDir = Resolve-SettingsDir
 $resolvedBinary = Join-Path $resolvedInstallDir 'llm-hub.exe'
+$script:RequestProxy = if ($Proxy) { $Proxy } else { $null }
 
 if ($Purge -and -not $Uninstall) {
     Stop-Install '-Purge requires -Uninstall.'
