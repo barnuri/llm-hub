@@ -2,7 +2,8 @@
 param(
     [switch] $Copilot,
     [string] $Dir,
-    [string] $Profile = 'copilot',
+    [Alias('Profile')]
+    [string] $CopilotProfile = 'copilot',
     [ValidateSet('github-copilot', 'github-copilot-vscode')]
     [string] $AuthFlow = 'github-copilot',
     [switch] $DeviceLogin,
@@ -278,10 +279,10 @@ function Invoke-External([string] $FilePath, [string[]] $Arguments) {
 }
 
 function Initialize-Copilot([string] $SettingsDir, [string] $Executable, [string] $RequestedAuthFlow, [bool] $UseDeviceLogin, [bool] $AvoidGhLogin, [bool] $AvoidInstall) {
-    if ($Profile -notmatch '^[a-z0-9-]+$') {
+    if ($CopilotProfile -notmatch '^[a-z0-9-]+$') {
         Assert-InstallFailure '-Profile may contain only a-z, 0-9, and a hyphen.'
     }
-    $prefix = 'LLM_HUB_' + $Profile.Replace('-', '_').ToUpperInvariant()
+    $prefix = 'LLM_HUB_' + $CopilotProfile.Replace('-', '_').ToUpperInvariant()
 
     Write-Step 'Copilot 1/4 GitHub CLI (gh)'
     $ghCommand = Get-Command gh -ErrorAction SilentlyContinue
@@ -316,8 +317,8 @@ function Initialize-Copilot([string] $SettingsDir, [string] $Executable, [string
     try {
         Write-Step 'Copilot 3/4 GitHub login'
         if ($UseDeviceLogin) {
-            Invoke-External $Executable @('copilot', 'login', '--profile', $Profile)
-            Write-Ok "device login stored for profile $Profile"
+            Invoke-External $Executable @('copilot', 'login', '--profile', $CopilotProfile)
+            Write-Ok "device login stored for profile $CopilotProfile"
         }
         else {
             & $gh auth status -h github.com *> $null
@@ -363,6 +364,7 @@ function Test-Health {
             }
         }
         catch {
+            Write-Verbose "Health probe failed: $($_.Exception.Message)"
         }
         Start-Sleep -Milliseconds 500
     }
@@ -497,6 +499,6 @@ Write-InstallerMessage "  Version: $version"
 Write-InstallerMessage "  URL: $HealthUrl"
 Write-InstallerMessage "  Logs: $(Join-Path $resolvedSettingsDir 'logs\llm-hub.log')"
 if ($Copilot) {
-    Write-InstallerMessage "  Start Claude Code on Copilot: cd `"$resolvedSettingsDir`"; llm-hub claude $Profile/auto"
+    Write-InstallerMessage "  Start Claude Code on Copilot: cd `"$resolvedSettingsDir`"; llm-hub claude $CopilotProfile/auto"
 }
 Write-TailscaleHelp
