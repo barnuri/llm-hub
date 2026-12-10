@@ -1,3 +1,4 @@
+pub mod agent_setup;
 pub mod claude_setup;
 pub mod codex_setup;
 pub mod config_paths;
@@ -7,6 +8,7 @@ pub mod opencode_setup;
 pub mod pi_setup;
 pub mod setup_plan;
 
+use self::agent_setup::AgentSetup;
 use self::claude_setup::ClaudeSetup;
 use self::codex_setup::CodexSetup;
 use self::copilot_cli_setup::CopilotCliSetup;
@@ -26,7 +28,7 @@ pub struct SetupCommand {
 }
 
 impl SetupCommand {
-    const USAGE: &str = "usage: llm-hub setup <claude|codex|opencode|copilot-cli|pi> [--dry-run]";
+    const USAGE: &str = "usage: llm-hub setup <aider|claude|cline|codex|goose|kilo|opencode|copilot-cli|pi> [--dry-run]";
     const DRY_RUN_FLAG: &str = "--dry-run";
 
     /// Reads the arguments after `llm-hub`. Returns `None` when the first one is not `setup`.
@@ -92,6 +94,10 @@ async fn prepare(
         }
         Harness::CopilotCli => Ok(CopilotCliSetup::outcome(endpoint)),
         Harness::Pi => PiSetup::plan(&lookup, endpoint, &client.models().await),
+        Harness::Aider => Ok(AgentSetup::aider(endpoint)),
+        Harness::Goose => Ok(AgentSetup::goose(endpoint)),
+        Harness::Cline => AgentSetup::cline(lookup, endpoint),
+        Harness::Kilo => AgentSetup::kilo(lookup, endpoint),
     }
 }
 
@@ -218,6 +224,10 @@ mod tests {
             Harness::Opencode,
             Harness::CopilotCli,
             Harness::Pi,
+            Harness::Aider,
+            Harness::Goose,
+            Harness::Cline,
+            Harness::Kilo,
         ] {
             let outcome = prepare(harness, lookup_of(vars.clone())).await.unwrap();
             let message = outcome.apply(true).unwrap();

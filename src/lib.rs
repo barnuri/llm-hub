@@ -445,6 +445,10 @@ Coding agents on the hub ([model] is optional, e.g. copilot/claude-opus-5-5):
   llm-hub opencode [model] [args]     opencode
   llm-hub copilot-cli [model] [args]  GitHub Copilot CLI
   llm-hub pi [model] [args]           pi
+  llm-hub aider [model] [args]        aider
+  llm-hub goose [model] [args]        Goose
+  llm-hub cline [model] [args]        Cline CLI
+  llm-hub kilo [model] [args]         Kilo CLI
   --profiles a,b                      only list models from those profiles; goes before or
                                       after the agent name (also --profiles=a,b), e.g.
                                       llm-hub --profiles copilot,ivrit claude
@@ -554,7 +558,7 @@ async fn run_smart_auto_command() -> bool {
     true
 }
 
-/// `llm-hub [--profiles a,b] <claude|codex|opencode|copilot-cli|pi> [model] [args...]`
+/// `llm-hub [--profiles a,b] <harness> [model] [args...]`
 /// starts that harness on the hub. It runs before tracing starts, so no `logs/`
 /// dir appears in the project the harness opens.
 async fn run_launch_command() -> bool {

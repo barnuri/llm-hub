@@ -157,6 +157,9 @@ impl HubConfig {
         vars: &HashMap<String, String>,
         skip_invalid_profiles: bool,
     ) -> Result<(HubConfig, Vec<String>), String> {
+        let mut expanded = vars.clone();
+        crate::services::provider_presets::ProviderPresets::apply(&mut expanded);
+        let vars = &expanded;
         let get = |key: &str| {
             vars.get(&format!("{PREFIX}{key}"))
                 .map(|v| v.trim().to_string())
