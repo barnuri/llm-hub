@@ -9,4 +9,5 @@
 !data/
 !tests/support/
 !ui-src/
+!container-assets/
 ui-src/node_modules
