@@ -2785,7 +2785,7 @@
         "tags": [
           "smart-auto"
         ],
-        "summary": "Report task model outcome",
+        "summary": "Report task usage and outcome",
         "operationId": "report_task_outcome",
         "requestBody": {
           "content": {
@@ -2799,7 +2799,7 @@
         },
         "responses": {
           "200": {
-            "description": "Recorded",
+            "description": "Recorded or merged by report identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -2809,7 +2809,7 @@
             }
           },
           "400": {
-            "description": "Invalid request.",
+            "description": "Invalid metadata or persistence is off.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6157,11 +6157,36 @@
       "TaskOutcomeBody": {
         "type": "object",
         "required": [
-          "task_id",
           "model",
-          "outcome"
+          "outcome",
+          "task_id"
         ],
         "properties": {
+          "cost_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "Reported cost in US dollars. The hub prices routed requests from its configured price book."
+          },
+          "data_policy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Data handling policy attached to the run, such as `no-train` or `may-train`."
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total task duration in milliseconds. Zero when omitted.",
+            "minimum": 0
+          },
+          "harness": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Harness name, for example `opencode` or `copilot-cli`. Omit for legacy hub reports."
+          },
           "model": {
             "type": "string",
             "description": "Qualified model id, for example `copilot/claude-sonnet-4-5`."
@@ -6170,11 +6195,42 @@
             "type": "string",
             "description": "`pass` records success; `fail` records failure."
           },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Provider name. Omit for legacy hub reports."
+          },
+          "source": {
+            "$ref": "#/components/schemas/UsageReportSource",
+            "description": "`hub` reports routed usage; `native` reports usage from a harness that bypasses the hub."
+          },
           "task_id": {
             "type": "string",
             "description": "The bounded task identifier used on routed requests."
+          },
+          "tokens_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input token count. Zero when omitted.",
+            "minimum": 0
+          },
+          "tokens_out": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output token count. Zero when omitted.",
+            "minimum": 0
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "W3C trace id shared by native and routed reports. Omit for legacy hub reports.\nTrace-less hub reports are deduplicated by task id, model and source."
           }
-        }
+        },
+        "additionalProperties": false
       },
       "UpdateAutoInput": {
         "type": "object",
@@ -6199,6 +6255,13 @@
             "type": "string"
           }
         }
+      },
+      "UsageReportSource": {
+        "type": "string",
+        "enum": [
+          "hub",
+          "native"
+        ]
       }
     },
     "securitySchemes": {

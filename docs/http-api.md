@@ -41,7 +41,7 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | GET | `/api/smart-auto/history` | Smart Auto selection events after `since_seq`. Query: `workflow`, `worker`, `since_seq`, `limit`. See [Smart Auto](smart-auto.md#current-selection-and-history). | key |
 | GET | `/api/smart-auto/decisions` | Recent Smart Auto routes. Query: `limit`. See [Smart Auto](smart-auto.md#current-selection-and-history). | key |
 | GET | `/api/smart-auto/health` | What Smart Auto measured per model: failures, cooldown, error rate, speed, and the cost scores. See [Live signals](smart-auto.md#live-signals). | key |
-| POST | `/api/outcomes` | Record a task and model outcome. Body: `task_id`, `model`, `passed`. | key |
+| POST | `/api/outcomes` | Report metadata-only task usage and a `pass` or `fail` outcome. Native reports merge with routed rows that share `trace_id`. See [Usage reports](usage-and-insights.md#usage-reports). | key |
 | GET | `/api/stats` | Request stats. Query: `range` (`live` default, `1d`, `7d`, `30d`, `all`), `profile`, `model`. Rows include `data_policy`, `served_provider`, `traceparent` and `task_id` when present. | key |
 | GET | `/api/usage` | Usage history with costs. Needs persistence. | key |
 | GET | `/api/live` | Server-sent events: one `data:` line per finished request, as a usage row, with a `: keep-alive` comment every 15 s. Keep-warm pings are skipped. | key |
@@ -79,6 +79,33 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 `POST /api/update/install`, `POST /api/update/auto` and `POST /api/update/schedule` fail while
 `LLM_HUB_CONFIG_READONLY=true`. The `/api/update/auto` and `/api/update/schedule` writes also fail
 when their process environment variables are set.
+
+## Outcome reports
+
+`POST /api/outcomes` accepts one task usage report. The body contains only metadata:
+
+```json
+{
+  "source": "native",
+  "harness": "opencode",
+  "provider": "example",
+  "model": "example/model",
+  "tokens_in": 1200,
+  "tokens_out": 300,
+  "cost_usd": 0.0,
+  "duration_ms": 45000,
+  "outcome": "pass",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "data_policy": "no-train",
+  "task_id": "task-42"
+}
+```
+
+`source` is `hub` or `native` and defaults to `hub`. A native report requires `harness`, `provider`,
+and `trace_id`. `outcome` is `pass` or `fail`. Reports with the same `trace_id` update one row.
+Hub reports without `trace_id` update the row that has the same `task_id`, `model` and `source`.
+This retry behavior prevents repeated reports from increasing pass or fail counts. Prompt and
+response text fields are rejected.
 
 ## Request and response headers
 
