@@ -162,6 +162,107 @@ fn status_message(path: &str, status: StatusCode) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn profile(base_url: &str, peer: bool) -> ProfileConfig {
+        ProfileConfig {
+            name: "peer".into(),
+            display_name: None,
+            base_url: base_url.into(),
+            api_key: "secret".into(),
+            extra_headers: Vec::new(),
+            timeout_ms: None,
+            enabled: true,
+            static_models: Vec::new(),
+            pricing: crate::configs::TokenRates::default(),
+            model_prices: HashMap::new(),
+            managed: None,
+            copilot: None,
+            peer: peer.then_some(crate::configs::PeerConfig {
+                enabled: true,
+                allow_lan: false,
+                smart_auto: false,
+            }),
+            keep_warm: false,
+            exclude_models: Vec::new(),
+            first_byte_timeout_ms: None,
+            tuner: crate::configs::LocalTunerConfig::default(),
+            local: None,
+            budget_monthly_usd: None,
+            quota_cooldown: None,
+            bedrock_chat_cache: None,
+            data_policy: DataPolicy::default(),
+            provider: Some("peer".into()),
+            known_quota_requests_per_day: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn probe_discovers_models_and_provider_policy() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .and(header("authorization", "Bearer secret"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{"id": "openai/model"}]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/providers/health"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "providers": [{"profile": "openai", "data_policy": "no-train"}]
+            })))
+            .mount(&server)
+            .await;
+
+        let snapshot = probe(&reqwest::Client::new(), &profile(&server.uri(), true)).await;
+        assert!(snapshot.reachable);
+        assert_eq!(snapshot.models, ["openai/model"]);
+        assert_eq!(snapshot.model_count, 1);
+        assert_eq!(snapshot.policy_for("openai/model"), DataPolicy::NoTrain);
+        assert_eq!(snapshot.provider_health.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn probe_reports_non_peer_and_upstream_failures() {
+        let client = reqwest::Client::new();
+        let snapshot = probe(&client, &profile("https://peer.example", false)).await;
+        assert_eq!(snapshot.message, "profile is not a peer");
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+        let snapshot = probe(&client, &profile(&server.uri(), true)).await;
+        assert!(snapshot.message.contains("401"));
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_bad_models_and_tolerates_bad_optional_health() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not-json"))
+            .mount(&server)
+            .await;
+
+        let snapshot = probe(&reqwest::Client::new(), &profile(&server.uri(), true)).await;
+        assert!(snapshot.message.contains("invalid"));
+    }
 
     #[test]
     fn missing_policy_is_may_train() {
