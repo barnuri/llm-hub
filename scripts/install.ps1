@@ -102,7 +102,7 @@ function Add-UserPath([string] $Folder) {
     }
 }
 
-function Drop-UserPath([string] $Folder) {
+function Clear-UserPath([string] $Folder) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $kept = @(Split-PathEntry $userPath | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
     [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
@@ -417,7 +417,7 @@ if ($Uninstall) {
     }
 
     Write-Step 'installed files'
-    Drop-UserPath $resolvedInstallDir
+    Clear-UserPath $resolvedInstallDir
     if (Test-Path -LiteralPath $resolvedBinary) {
         Remove-Item -LiteralPath $resolvedBinary -Force
         Write-Ok "removed $resolvedBinary"
