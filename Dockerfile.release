@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1.7
+
+FROM --platform=$BUILDPLATFORM alpine:3.22 AS selector
+ARG TARGETARCH
+COPY container-assets /container-assets
+RUN case "$TARGETARCH" in \
+      amd64) cp /container-assets/llm-hub-linux-x86_64 /llm-hub ;; \
+      arm64) cp /container-assets/llm-hub-linux-aarch64 /llm-hub ;; \
+      *) echo "Unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac
+
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=selector --chmod=755 /llm-hub /llm-hub
+EXPOSE 8410
+ENV LLM_HUB_BIND=0.0.0.0 \
+    LLM_HUB_HEADLESS=true \
+    LLM_HUB_CONFIG_READONLY=true
+ENTRYPOINT ["/llm-hub"]
