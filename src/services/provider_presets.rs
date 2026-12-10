@@ -22,7 +22,7 @@ const PRESETS: &[ProviderPreset] = &[
         display_name: "Cerebras",
         base_url: "https://api.cerebras.ai/v1",
         models: &["llama-3.3-70b", "qwen-3-32b"],
-        policy: DataPolicy::MayTrain,
+        policy: DataPolicy::NoTrain,
         requests_per_day: Some(14_400),
     },
     ProviderPreset {
@@ -54,7 +54,7 @@ const PRESETS: &[ProviderPreset] = &[
         display_name: "Kilo",
         base_url: "https://api.kilo.ai/openai/v1",
         models: &[],
-        policy: DataPolicy::NoTrain,
+        policy: DataPolicy::MayTrain,
         requests_per_day: None,
     },
 ];
@@ -161,6 +161,18 @@ mod tests {
                 preset.requests_per_day
             );
         }
+    }
+
+    #[test]
+    fn presets_follow_primary_data_terms() {
+        assert_eq!(
+            find("cerebras").map(|preset| preset.policy),
+            Some(DataPolicy::NoTrain)
+        );
+        assert_eq!(
+            find("kilo").map(|preset| preset.policy),
+            Some(DataPolicy::MayTrain)
+        );
     }
 
     #[test]
