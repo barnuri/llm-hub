@@ -108,7 +108,7 @@ function Remove-UserPath([string] $Folder) {
     Write-Ok "removed $Folder from the USER PATH"
 }
 
-function New-WebRequestParams([Uri] $Uri) {
+function New-WebRequestParam([Uri] $Uri) {
     $result = @{
         Uri = $Uri.AbsoluteUri
         Headers = @{ 'User-Agent' = 'llm-hub-installer' }
@@ -127,7 +127,7 @@ function New-WebRequestParams([Uri] $Uri) {
 }
 
 function Invoke-InstallerWebRequest([Uri] $Uri) {
-    $parameters = New-WebRequestParams $Uri
+    $parameters = New-WebRequestParam $Uri
     try {
         return Invoke-WebRequest @parameters
     }
@@ -141,7 +141,7 @@ function Invoke-InstallerWebRequest([Uri] $Uri) {
 }
 
 function Download-File([Uri] $Uri, [string] $Destination) {
-    $parameters = New-WebRequestParams $Uri
+    $parameters = New-WebRequestParam $Uri
     $parameters.OutFile = $Destination
     try {
         Invoke-WebRequest @parameters
