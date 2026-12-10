@@ -273,7 +273,7 @@ function Invoke-External([string] $FilePath, [string[]] $Arguments) {
     }
 }
 
-function Configure-Copilot([string] $SettingsDir, [string] $Executable) {
+function Set-Copilot([string] $SettingsDir, [string] $Executable) {
     if ($Profile -notmatch '^[a-z0-9-]+$') {
         Stop-Install '-Profile may contain only a-z, 0-9, and a hyphen.'
     }
@@ -463,7 +463,7 @@ Set-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true'
 Write-Ok ".env at $envFile"
 
 if ($Copilot) {
-    Configure-Copilot $resolvedSettingsDir $resolvedBinary
+    Set-Copilot $resolvedSettingsDir $resolvedBinary
 }
 
 Write-Step 'background service'
