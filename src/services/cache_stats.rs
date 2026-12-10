@@ -365,6 +365,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 
@@ -604,6 +606,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         };
         store.record(&old).unwrap();
         old.ts_ms = 2 * HOUR_MS;

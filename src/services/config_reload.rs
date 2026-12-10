@@ -42,8 +42,10 @@ fn requires_restart(previous: &HubConfig, next: &HubConfig) -> bool {
 /// Poll `.env` content hash; hot-reload on change, or exit so a supervisor
 /// restarts us when listen/store settings change.
 pub fn spawn_env_watcher(state: AppState, restart_notify: Arc<Notify>) {
+    let Some(env_file) = state.runtime().env_file().map(Path::to_path_buf) else {
+        return;
+    };
     tokio::spawn(async move {
-        let env_file = state.runtime().env_file().to_path_buf();
         let mut last_hash = env_file_hash(&env_file);
         let mut interval = tokio::time::interval(state.config().timings.env_watch_interval);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

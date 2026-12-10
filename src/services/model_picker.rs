@@ -17,6 +17,25 @@ const LONG_CONTEXT_SUFFIX: &str = "[1m]";
 pub(crate) async fn refresh_usage(state: &AppState) {
     refresh_request_counts(state).await;
     refresh_verdicts(state).await;
+    refresh_task_model_scores(state).await;
+}
+
+async fn refresh_task_model_scores(state: &AppState) {
+    let worker_state = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let store = worker_state.store()?;
+        match store.task_model_scores(now_ms().saturating_sub(30 * 86_400_000)) {
+            Ok(scores) => Some(Ok(scores)),
+            Err(error) => Some(Err(error)),
+        }
+    })
+    .await;
+    match result {
+        Ok(Some(Ok(scores))) => state.set_task_model_scores(scores),
+        Ok(Some(Err(error))) => tracing::warn!("task outcome score refresh failed: {error}"),
+        Ok(None) => state.set_task_model_scores(HashMap::new()),
+        Err(error) => tracing::warn!("task outcome score refresh failed: {error}"),
+    }
 }
 
 /// Loads verified solver outcomes of the usage window. Orchestrators that judge a node post
@@ -212,6 +231,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         };
         state.store().unwrap().record(&outcome).unwrap();
         save_verdict(&state, "a1", "p/z[1m]", OutcomeCode::TestsPassed);

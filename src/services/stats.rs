@@ -156,6 +156,10 @@ pub struct RequestOutcome {
     pub data_policy: Option<String>,
     /// Stable provider identity for the served profile.
     pub served_provider: Option<String>,
+    /// Validated W3C trace context supplied by the caller.
+    pub traceparent: Option<String>,
+    /// Validated task identifier supplied by the caller.
+    pub task_id: Option<String>,
 }
 
 impl StatsRegistry {
@@ -664,6 +668,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 

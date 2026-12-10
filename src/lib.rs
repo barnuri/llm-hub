@@ -46,7 +46,10 @@ pub(crate) fn load_env_vars() -> HashMap<String, String> {
 
 /// Runs a CLI command, ensures an installed service is up, or starts the server.
 pub async fn run() {
-    if std::env::args().nth(1).is_none() && !services::restart::is_supervised() {
+    if std::env::args().nth(1).is_none()
+        && !services::restart::is_supervised()
+        && !HubRuntime::process().is_headless()
+    {
         match services::service_manager::ensure_installed_service().await {
             Ok(true) => return,
             Ok(false) => {}
@@ -182,6 +185,7 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
         tracing::warn!(%error, "skipping profile with invalid configuration");
     }
     let store = open_store(&config).map_err(|e| format!("store error: {e}"))?;
+    let headless = runtime.is_headless();
 
     let bind = format!("{}:{}", config.bind, config.port);
     let state =
@@ -211,10 +215,12 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
     let local_pool = std::sync::Arc::clone(state.local_pool());
     let restart_notify = state.restart_notify();
     services::update::spawn_auto_update(state.clone());
-    services::config_reload::spawn_env_watcher(
-        state.clone(),
-        std::sync::Arc::clone(&restart_notify),
-    );
+    if !headless {
+        services::config_reload::spawn_env_watcher(
+            state.clone(),
+            std::sync::Arc::clone(&restart_notify),
+        );
+    }
     install_extensions(&state, hub.extensions, &vars)?;
 
     let mut app = build_router_with(state.clone(), hub.routes);
@@ -372,7 +378,7 @@ fn init_tracing() -> Option<tracing_appender::non_blocking::WorkerGuard> {
         .with(env_filter)
         .with(console);
 
-    if !services::restart::is_supervised() {
+    if !services::restart::is_supervised() && !HubRuntime::process().is_headless() {
         if let Err(e) = std::fs::create_dir_all(LOGS_DIR) {
             registry.init();
             tracing::warn!("cannot create {LOGS_DIR} dir, file logging disabled: {e}");
@@ -674,10 +680,11 @@ async fn run_copilot_command() -> Result<(), String> {
     let explicit = runtime
         .load_vars()
         .contains_key("LLM_HUB_COPILOT_BUSINESS_ONLY");
-    println!(
-        "{}",
-        copilot_login::record_business_detection(user.as_ref(), runtime.env_file(), explicit)
+    let business = runtime.env_file().map_or_else(
+        || "Headless mode keeps detected account type in memory.".to_owned(),
+        |env_file| copilot_login::record_business_detection(user.as_ref(), env_file, explicit),
     );
+    println!("{business}");
     Ok(())
 }
 
@@ -740,6 +747,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(smart_auto::rules_effect))
         .routes(routes!(smart_auto::history))
         .routes(routes!(smart_auto::report_outcome))
+        .routes(routes!(smart_auto::report_task_outcome))
         .routes(routes!(smart_auto::attempt_text))
         .routes(routes!(smart_auto::decisions))
         .routes(routes!(smart_auto::health))
@@ -821,6 +829,7 @@ fn build_router_with(state: AppState, ext_routes: Option<Router>) -> Router {
 
     let (health, _) = OpenApiRouter::<AppState>::new()
         .routes(routes!(routes::admin::healthz))
+        .routes(routes!(routes::admin::readyz))
         .routes(routes!(routes::admin::build_info))
         .split_for_parts();
     let phases_state = state.clone();
@@ -888,6 +897,19 @@ mod tests {
         let router = build_router(state.clone());
         tokio::spawn(async move { axum::serve(listener, router).await });
         (base, state)
+    }
+
+    #[tokio::test]
+    async fn readiness_tracks_the_first_model_refresh() {
+        let (base, state) = serve_hub_with_auth_state().await;
+        let client = crate::services::http_client::client();
+
+        let starting = client.get(format!("{base}/readyz")).send().await.unwrap();
+        assert_eq!(starting.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+
+        state.first_refresh().set(()).unwrap();
+        let ready = client.get(format!("{base}/readyz")).send().await.unwrap();
+        assert_eq!(ready.status(), reqwest::StatusCode::OK);
     }
 
     #[tokio::test]
@@ -1449,6 +1471,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         });
 
         let chunk = response.chunk().await.unwrap().unwrap();

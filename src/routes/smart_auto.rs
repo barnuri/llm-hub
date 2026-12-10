@@ -26,6 +26,7 @@ use crate::schemas::hub_selector::HubSelector;
 use crate::schemas::launch::profile_filter::ProfileFilter;
 use crate::schemas::model_context::strip_window_suffix;
 use crate::schemas::model_descriptor::ModelDescriptor;
+use crate::schemas::model_id::ModelId;
 use crate::schemas::role_decision::RoleDecision;
 use crate::schemas::role_reason::RoleReason;
 use crate::schemas::route_reason::RouteReason;
@@ -118,6 +119,16 @@ pub struct OutcomeBody {
     /// An already-salted worker key, as history shows it.
     pub worker: Option<String>,
     pub code: OutcomeCode,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct TaskOutcomeBody {
+    /// The bounded task identifier used on routed requests.
+    pub task_id: String,
+    /// Qualified model id, for example `copilot/claude-sonnet-4-5`.
+    pub model: String,
+    /// `pass` records success; `fail` records failure.
+    pub outcome: String,
 }
 
 #[derive(Serialize)]
@@ -300,6 +311,68 @@ pub async fn report_outcome(
         Ok(Err(e)) => AppError::Internal(e).into_response(),
         Err(e) => AppError::Internal(e.to_string()).into_response(),
     }
+}
+
+/// Records a task/model pass or fail used as bounded Smart Auto feedback.
+#[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task model outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded", body = Object), (status = 400, description = "Invalid request.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn report_task_outcome(
+    State(state): State<AppState>,
+    Json(body): Json<TaskOutcomeBody>,
+) -> Response {
+    if !valid_task_id(body.task_id.as_bytes()) {
+        return AppError::BadRequest("invalid task_id".to_owned()).into_response();
+    }
+    let model = match ModelId::parse(&body.model) {
+        Some(model) => model.qualified(),
+        None => return AppError::BadRequest("invalid model".to_owned()).into_response(),
+    };
+    let passed = match body.outcome.as_str() {
+        "pass" => true,
+        "fail" => false,
+        _ => {
+            return AppError::BadRequest("outcome must be pass or fail".to_owned()).into_response();
+        }
+    };
+    let saved = state.clone();
+    let task_id = body.task_id.clone();
+    let model_id = model.clone();
+    let write = tokio::task::spawn_blocking(move || {
+        let store = saved.store().ok_or("persistence is off")?;
+        store.save_task_model_outcome(&task_id, &model_id, passed, now_ms())
+    })
+    .await;
+    match write {
+        Ok(Ok((pass_total, fail_total))) => {
+            let mut scores = state.task_model_scores().as_ref().clone();
+            scores.insert(
+                format!("{}\0{}", body.task_id, strip_window_suffix(&model).0),
+                i8::try_from(
+                    i64::from(pass_total)
+                        .saturating_sub(i64::from(fail_total))
+                        .clamp(-2, 2),
+                )
+                .unwrap_or(0),
+            );
+            state.set_task_model_scores(scores);
+            Json(serde_json::json!({
+                "task_id": body.task_id,
+                "model": model,
+                "outcome": body.outcome,
+                "passed": pass_total,
+                "failed": fail_total
+            }))
+            .into_response()
+        }
+        Ok(Err(error)) => AppError::Internal(error).into_response(),
+        Err(error) => AppError::Internal(error.to_string()).into_response(),
+    }
+}
+
+fn valid_task_id(value: &[u8]) -> bool {
+    (1..=128).contains(&value.len())
+        && value
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
 /// `GET /api/smart-auto/decisions?limit=N`: the newest Smart Auto routes, newest first.
@@ -513,6 +586,10 @@ fn resolve_caller(body: &mut ResolveBody) -> Result<SmartAutoHeaders, AppError> 
     })
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "The resolve path keeps one dry-run routing pipeline in view"
+)]
 fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveReply, AppError> {
     let caller = resolve_caller(&mut body)?;
     let tier = caller.policy.tier.unwrap_or_default();
@@ -576,6 +653,8 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
         &usage,
         &live.signals,
         None,
+        &state.task_model_scores(),
+        None,
         now,
     )
     .ok_or_else(|| {
@@ -595,6 +674,8 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
         std::slice::from_ref(&decision.model.qualified_id),
         &usage,
         &live.signals,
+        None,
+        &state.task_model_scores(),
         RESOLVE_ALTERNATIVES,
     );
     Ok(ResolveReply {
@@ -810,6 +891,45 @@ mod tests {
         assert!(!is_scope_key_prefix(&"f".repeat(65)));
         assert!(!is_scope_key_prefix("0123ABCD"));
         assert!(!is_scope_key_prefix("0123abcg"));
+    }
+
+    #[tokio::test]
+    async fn task_outcome_updates_persistent_and_in_memory_state() {
+        let hub = with_models(Persistence::Sqlite, &[ALPHA]);
+        let response = report_task_outcome(
+            State(hub.state.clone()),
+            Json(TaskOutcomeBody {
+                task_id: "task-1".to_owned(),
+                model: ALPHA.to_owned(),
+                outcome: "pass".to_owned(),
+            }),
+        )
+        .await;
+        let (status, body) = json_of(response).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["passed"], 1);
+        assert_eq!(
+            hub.state
+                .task_model_scores()
+                .get("task-1\0alpha/claude-sonnet-4.5"),
+            Some(&1)
+        );
+    }
+
+    #[tokio::test]
+    async fn task_outcome_rejects_invalid_inputs() {
+        let hub = with_models(Persistence::Sqlite, &[ALPHA]);
+        let response = report_task_outcome(
+            State(hub.state.clone()),
+            Json(TaskOutcomeBody {
+                task_id: "bad task".to_owned(),
+                model: ALPHA.to_owned(),
+                outcome: "maybe".to_owned(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

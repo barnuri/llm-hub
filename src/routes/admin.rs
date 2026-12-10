@@ -63,6 +63,17 @@ pub async fn healthz() -> &'static str {
     "ok"
 }
 
+/// Readiness probe. Needs no key. Returns 503 until the first model refresh finishes.
+#[utoipa::path(get, path = "/readyz", tag = "system", summary = "Readiness", security(()),
+    responses((status = 200, description = "The hub finished startup", body = String), (status = 503, description = "The hub is still starting", body = String)))]
+pub async fn readyz(State(state): State<AppState>) -> (StatusCode, &'static str) {
+    if state.first_refresh().initialized() {
+        (StatusCode::OK, "ok")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "starting")
+    }
+}
+
 /// Which build is running. Needs no key, like `/healthz`.
 #[utoipa::path(get, path = "/api/build", tag = "system", summary = "Running build", security(()),
     responses((status = 200, description = "`git_sha`, `built_at` and `version` of the running binary", body = Object)))]
@@ -282,7 +293,11 @@ pub async fn upsert_profile(
     State(state): State<AppState>,
     Json(input): Json<ProfileInput>,
 ) -> Result<Json<Value>, AppError> {
-    upsert_profile_in(&state, input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    upsert_profile_in(&state, input, env_file, reload_config)
 }
 
 fn upsert_profile_in(
@@ -409,7 +424,11 @@ pub async fn add_provider(
     State(state): State<AppState>,
     Json(input): Json<ProviderInput>,
 ) -> Result<Json<Value>, AppError> {
-    add_provider_in(&state, input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    add_provider_in(&state, input, env_file, reload_config)
 }
 
 fn add_provider_in(
@@ -468,7 +487,11 @@ pub async fn set_default_fallbacks(
     State(state): State<AppState>,
     Json(input): Json<FallbacksInput>,
 ) -> Result<Json<Value>, AppError> {
-    set_default_fallbacks_in(&state, &input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    set_default_fallbacks_in(&state, &input, env_file, reload_config)
 }
 
 fn set_default_fallbacks_in(
@@ -503,7 +526,11 @@ pub async fn set_copilot_prices(
     State(state): State<AppState>,
     Json(input): Json<CopilotPricesInput>,
 ) -> Result<Json<Value>, AppError> {
-    set_copilot_prices_in(&state, &input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    set_copilot_prices_in(&state, &input, env_file, reload_config)
 }
 
 fn set_copilot_prices_in(
@@ -538,7 +565,11 @@ pub async fn set_keep_warm(
     State(state): State<AppState>,
     Json(input): Json<KeepWarmInput>,
 ) -> Result<Json<Value>, AppError> {
-    set_keep_warm_in(&state, &input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    set_keep_warm_in(&state, &input, env_file, reload_config)
 }
 
 fn set_keep_warm_in(
@@ -605,7 +636,11 @@ pub async fn set_media_fallback(
     State(state): State<AppState>,
     Json(input): Json<MediaFallbackInput>,
 ) -> Result<Json<Value>, AppError> {
-    set_media_fallback_in(&state, &input, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    set_media_fallback_in(&state, &input, env_file, reload_config)
 }
 
 fn set_media_fallback_in(
@@ -655,7 +690,11 @@ pub async fn delete_profile(
     State(state): State<AppState>,
     UrlPath(name): UrlPath<String>,
 ) -> Result<Json<Value>, AppError> {
-    delete_profile_in(&state, &name, state.runtime().env_file(), reload_config)
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    delete_profile_in(&state, &name, env_file, reload_config)
 }
 
 fn delete_profile_in(
@@ -1634,6 +1673,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 

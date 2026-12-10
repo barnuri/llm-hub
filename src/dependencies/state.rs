@@ -65,6 +65,8 @@ struct Inner {
     model_usage: ArcSwap<HashMap<String, u64>>,
     /// Verified solver passes and fails per model id, refreshed with the usage counts.
     model_verdicts: ArcSwap<HashMap<String, (u32, u32)>>,
+    /// Bounded task/model outcome score, keyed by `(task_id, model)` with `\0` separator.
+    task_model_scores: ArcSwap<HashMap<String, i8>>,
     /// Failures, error rates and speed of each model, written by the request path.
     model_health: ModelHealth,
     /// Cost score (0 to 10) of each model from the price book, rebuilt with the model list.
@@ -229,6 +231,7 @@ impl AppState {
             model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
             model_usage: ArcSwap::from_pointee(HashMap::new()),
             model_verdicts: ArcSwap::from_pointee(HashMap::new()),
+            task_model_scores: ArcSwap::from_pointee(HashMap::new()),
             model_health: ModelHealth::default(),
             model_costs: ArcSwap::from_pointee(HashMap::new()),
             model_prices: ArcSwap::from_pointee(HashMap::new()),
@@ -334,6 +337,14 @@ impl AppState {
 
     pub(crate) fn set_model_verdicts(&self, verdicts: HashMap<String, (u32, u32)>) {
         self.0.model_verdicts.store(Arc::new(verdicts));
+    }
+
+    pub(crate) fn task_model_scores(&self) -> Arc<HashMap<String, i8>> {
+        self.0.task_model_scores.load_full()
+    }
+
+    pub(crate) fn set_task_model_scores(&self, scores: HashMap<String, i8>) {
+        self.0.task_model_scores.store(Arc::new(scores));
     }
 
     pub fn stats(&self) -> &StatsRegistry {

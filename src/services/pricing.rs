@@ -854,6 +854,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         };
 
         let parts = outcome_cost_parts(&book, &outcome);
@@ -947,6 +949,8 @@ mod tests {
             role: None,
             data_policy: None,
             served_provider: None,
+            traceparent: None,
+            task_id: None,
         });
         let mut snap = registry.snapshot("live", false);
         apply_costs(&mut snap, &book);
