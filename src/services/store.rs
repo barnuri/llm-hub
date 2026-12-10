@@ -479,6 +479,7 @@ impl Store {
         let (cache_write_source, uncached_input_tokens) =
             crate::services::stats::cache_write_label(outcome);
         let cache_uncached_input_tokens = crate::services::stats::uncached_input_for(outcome);
+        let peer = outcome.source.as_deref() == Some("peer");
         let row = UsageRow {
             ts_ms: now_ms(),
             model: outcome.model_key.clone(),
@@ -486,10 +487,10 @@ impl Store {
             status: outcome.status,
             latency_ms: outcome.latency_ms,
             ttft_ms: outcome.ttft_ms,
-            tokens_in: outcome.tokens_in,
-            tokens_out: outcome.tokens_out,
-            cache_read_tokens: outcome.cache_read_tokens,
-            cache_write_tokens: outcome.cache_write_tokens,
+            tokens_in: if peer { 0 } else { outcome.tokens_in },
+            tokens_out: if peer { 0 } else { outcome.tokens_out },
+            cache_read_tokens: if peer { 0 } else { outcome.cache_read_tokens },
+            cache_write_tokens: if peer { 0 } else { outcome.cache_write_tokens },
             cache_write_source,
             uncached_input_tokens,
             cache_uncached_input_tokens: Some(cache_uncached_input_tokens),
@@ -500,6 +501,7 @@ impl Store {
             worker: outcome.worker.clone(),
             data_policy: outcome.data_policy.clone(),
             served_provider: outcome.served_provider.clone(),
+            source: outcome.source.clone(),
         };
         match self {
             Store::Sqlite(conn) => {
@@ -510,8 +512,8 @@ impl Store {
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
                             routed_by, attempt, role, cache_write_source, uncached_input_tokens,
-                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider, source
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -537,6 +539,7 @@ impl Store {
                             outcome.task_id.as_deref(),
                             row.data_policy,
                             row.served_provider,
+                            row.source,
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -665,7 +668,8 @@ impl Store {
                         &format!(
                             "SELECT COALESCE(SUM(CASE WHEN {NOT_KEEP_WARM} THEN 1 ELSE 0 END), 0),
                                     COALESCE(SUM(CASE WHEN {NOT_KEEP_WARM} AND status >= 400 THEN 1 ELSE 0 END), 0),
-                                    COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0)
+                                    COALESCE(SUM(CASE WHEN source != 'peer' OR source IS NULL THEN tokens_in ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN source != 'peer' OR source IS NULL THEN tokens_out ELSE 0 END), 0)
                              FROM requests",
                             NOT_KEEP_WARM = Self::not_keep_warm_sql()
                         ),
@@ -684,7 +688,7 @@ impl Store {
                     .prepare(&format!(
                         "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                                 ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                                cache_write_source, uncached_input_tokens, data_policy, served_provider
+                                cache_write_source, uncached_input_tokens, data_policy, served_provider, source
                          FROM requests WHERE {} ORDER BY id DESC LIMIT ?1",
                         Self::not_keep_warm_sql()
                     ))
@@ -746,7 +750,7 @@ impl Store {
                 let mut list_sql = format!(
                     "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                            cache_write_source, uncached_input_tokens, data_policy, served_provider, id, {}
+                            cache_write_source, uncached_input_tokens, data_policy, served_provider, source, id, {}
                      FROM requests WHERE status >= {ERROR_STATUS_MIN} AND {}",
                     Self::resolved_ms_sql(),
                     Self::not_keep_warm_sql()
@@ -766,8 +770,8 @@ impl Store {
                 let recent = stmt
                     .query_map(rusqlite::params_from_iter(list_params), |r| {
                         Ok(ErrorEntry {
-                            id: Some(r.get(18)?),
-                            resolved_ms: r.get::<_, Option<i64>>(19)?.map(db_u64),
+                            id: Some(r.get(19)?),
+                            resolved_ms: r.get::<_, Option<i64>>(20)?.map(db_u64),
                             row: map_usage_row(r)?,
                         })
                     })
@@ -1223,6 +1227,7 @@ impl Store {
                     served_provider: row.get(2)?,
                     traceparent: row.get(9)?,
                     task_id: Some(row.get(11)?),
+                    source: None,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -1421,7 +1426,7 @@ impl Store {
                     "SELECT model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, ts_ms, error, client, session_id, worker,
                             routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens,
-                            traceparent, task_id, data_policy, served_provider
+                            traceparent, task_id, data_policy, served_provider, source
                      FROM requests WHERE 1=1",
                 );
                 let mut params: Vec<rusqlite::types::Value> = Vec::new();
@@ -3004,6 +3009,7 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
         "served_provider",
         "ALTER TABLE requests ADD COLUMN served_provider TEXT",
     )?;
+    add("source", "ALTER TABLE requests ADD COLUMN source TEXT")?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_worker ON requests(worker)",
         [],
@@ -3063,6 +3069,7 @@ fn map_request_outcome(r: &rusqlite::Row<'_>) -> rusqlite::Result<RequestOutcome
         task_id: r.get::<_, Option<String>>(20).unwrap_or(None),
         data_policy: r.get::<_, Option<String>>(21).unwrap_or(None),
         served_provider: r.get::<_, Option<String>>(22).unwrap_or(None),
+        source: r.get::<_, Option<String>>(23).ok().flatten(),
     })
 }
 
@@ -3090,6 +3097,7 @@ fn request_outcome_from_usage_row(row: &UsageRow) -> RequestOutcome {
         served_provider: row.served_provider.clone(),
         traceparent: None,
         task_id: None,
+        source: row.source.clone(),
     }
 }
 
@@ -3132,6 +3140,7 @@ fn map_usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
         worker: r.get::<_, Option<String>>(13).unwrap_or(None),
         data_policy: r.get::<_, Option<String>>(16).unwrap_or(None),
         served_provider: r.get::<_, Option<String>>(17).unwrap_or(None),
+        source: r.get::<_, Option<String>>(18).ok().flatten(),
     })
 }
 
@@ -3164,7 +3173,24 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
+    }
+
+    #[test]
+    fn peer_requests_persist_source_without_local_tokens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("peer.db");
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        let mut outcome = sample_outcome();
+        outcome.source = Some("peer".into());
+        store.record(&outcome).unwrap();
+        let saved = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+        assert_eq!(saved[0].source.as_deref(), Some("peer"));
+        assert_eq!(saved[0].tokens_in, 0);
+        assert_eq!(saved[0].tokens_out, 0);
+        assert_eq!(saved[0].cache_read_tokens, 0);
+        assert_eq!(saved[0].cache_write_tokens, 0);
     }
 
     #[test]
@@ -5106,6 +5132,7 @@ mod tier_role_tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
     }
 

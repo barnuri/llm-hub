@@ -33,6 +33,7 @@ impl LiveFeed {
         let cost_usd = outcome_cost_parts(&book, outcome).total();
         let (cache_write_source, uncached_input_tokens) =
             crate::services::stats::cache_write_label(outcome);
+        let peer = outcome.source.as_deref() == Some("peer");
         let row = UsageRow {
             ts_ms: now_ms(),
             model: outcome.model_key.clone(),
@@ -40,10 +41,10 @@ impl LiveFeed {
             status: outcome.status,
             latency_ms: outcome.latency_ms,
             ttft_ms: outcome.ttft_ms,
-            tokens_in: outcome.tokens_in,
-            tokens_out: outcome.tokens_out,
-            cache_read_tokens: outcome.cache_read_tokens,
-            cache_write_tokens: outcome.cache_write_tokens,
+            tokens_in: if peer { 0 } else { outcome.tokens_in },
+            tokens_out: if peer { 0 } else { outcome.tokens_out },
+            cache_read_tokens: if peer { 0 } else { outcome.cache_read_tokens },
+            cache_write_tokens: if peer { 0 } else { outcome.cache_write_tokens },
             cache_write_source,
             uncached_input_tokens,
             cache_uncached_input_tokens: Some(crate::services::stats::uncached_input_for(outcome)),
@@ -54,6 +55,7 @@ impl LiveFeed {
             worker: outcome.worker.clone(),
             data_policy: outcome.data_policy.clone(),
             served_provider: outcome.served_provider.clone(),
+            source: outcome.source.clone(),
         };
         let _ = self.sender.send(row);
     }
@@ -98,6 +100,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
     }
 

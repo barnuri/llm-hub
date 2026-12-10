@@ -100,6 +100,7 @@ mod tests {
                 served_provider: None,
                 traceparent: None,
                 task_id: None,
+                source: None,
             })
             .unwrap();
         let state = state_with_store(store);

@@ -48,6 +48,9 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
   const [excludeModels, setExcludeModels] = useState(existing?.exclude_models.join(",") ?? "");
   const [enabled, setEnabled] = useState(existing?.enabled ?? true);
   const [keepWarm, setKeepWarm] = useState(existing?.keep_warm ?? true);
+  const [peer, setPeer] = useState(existing?.peer ?? false);
+  const [peerAllowLan, setPeerAllowLan] = useState(existing?.peer_allow_lan ?? false);
+  const [peerSmartAuto, setPeerSmartAuto] = useState(existing?.peer_smart_auto ?? false);
   const [errors, setErrors] = useState<FormErrors>({});
   const [saving, setSaving] = useState(false);
   const firstField = useRef<HTMLInputElement>(null);
@@ -83,6 +86,9 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
           exclude_models: excludeModels.split(",").map((s) => s.trim()).filter(Boolean),
           enabled,
           keep_warm: keepWarm,
+          peer,
+          peer_allow_lan: peerAllowLan,
+          peer_smart_auto: peerSmartAuto,
         }),
       });
       onToast(existing ? "Profile saved" : "Profile added");
@@ -94,7 +100,7 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
     }
   };
 
-  const title = existing ? `Edit profile ${existing.name}` : "Add profile";
+  const title = existing ? `Edit profile ${existing.name}` : peer ? "Connect hub" : "Add profile";
   const keyPlaceholder = existing?.api_key_masked ? `current: ${existing.api_key_masked}` : undefined;
 
   return (
@@ -106,6 +112,9 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
       }
     >
       <form onSubmit={save} noValidate aria-label={title}>
+        <div className="profile-form-checks">
+          <Checkbox checked={peer} onChange={setPeer} label="Connect another llm-hub" />
+        </div>
         <div className="field">
           <label htmlFor="f-name">Name (becomes the model prefix)</label>
           <input
@@ -145,7 +154,7 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
           <FieldError id="f-url" error={errors.baseUrl} />
         </div>
         <div className="field">
-          <label htmlFor="f-apikey">API key {existing ? "(leave empty to keep current)" : ""}</label>
+          <label htmlFor="f-apikey">{peer ? "Hub key (optional)" : "API key"} {existing ? "(leave empty to keep current)" : ""}</label>
           <input
             id="f-apikey"
             className="input"
@@ -176,10 +185,15 @@ export function ProfileFormPanel({ existing, onSaved, onCancel, onToast }: Profi
             onChange={(event) => setExcludeModels(event.target.value)}
           />
         </div>
+        {peer && baseUrl.trim().startsWith("http://") ? (
+          <p className="note">Plain HTTP sends hub traffic without TLS unless the peer uses loopback or Tailscale.</p>
+        ) : null}
         <div className="profile-form-foot">
           <div className="profile-form-checks">
             <Checkbox checked={enabled} onChange={setEnabled} label="Enabled" />
-            <Checkbox checked={keepWarm} onChange={setKeepWarm} label="Keep prompt cache warm" />
+            {!peer ? <Checkbox checked={keepWarm} onChange={setKeepWarm} label="Keep prompt cache warm" /> : null}
+            {peer ? <Checkbox checked={peerAllowLan} onChange={setPeerAllowLan} label="Allow plain HTTP on LAN" /> : null}
+            {peer ? <Checkbox checked={peerSmartAuto} onChange={setPeerSmartAuto} label="Include peer models in Smart Auto" /> : null}
           </div>
           <div className="profile-form-buttons">
             <button type="button" className="btn small" onClick={onCancel}>

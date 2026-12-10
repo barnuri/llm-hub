@@ -241,6 +241,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
         state.record_outcome(&outcome, None);
         let Json(settings) = super::settings(

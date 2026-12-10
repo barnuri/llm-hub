@@ -118,6 +118,9 @@ pub async fn list_profiles(State(state): State<AppState>) -> Json<Value> {
                 "idle": state.is_upstream_idle(&p.name),
                 "managed": p.managed.is_some(),
                 "copilot": p.copilot.is_some(),
+                "peer": p.peer.as_ref().is_some_and(|peer| peer.enabled),
+                "peer_allow_lan": p.peer.as_ref().is_some_and(|peer| peer.allow_lan),
+                "peer_smart_auto": p.peer.as_ref().is_some_and(|peer| peer.smart_auto),
                 "running": state.managed().is_running(&p.name)
                     || !running_local_models(&state, &p.name).is_empty(),
             })
@@ -321,6 +324,21 @@ fn upsert_profile_apply(
     upsert_profile_apply_with_metadata(state, input, None, env_file, reload)
 }
 
+fn peer_profile_settings(
+    input: &ProfileInput,
+    existing: Option<&ProfileConfig>,
+) -> Option<crate::configs::PeerConfig> {
+    match input.peer {
+        None => existing.and_then(|profile| profile.peer.clone()),
+        Some(false) => None,
+        Some(true) => Some(crate::configs::PeerConfig {
+            enabled: true,
+            allow_lan: input.peer_allow_lan.unwrap_or(false),
+            smart_auto: input.peer_smart_auto.unwrap_or(false),
+        }),
+    }
+}
+
 fn upsert_profile_apply_with_metadata(
     state: &AppState,
     input: ProfileInput,
@@ -340,6 +358,7 @@ fn upsert_profile_apply_with_metadata(
     }
 
     let existing = config.profile(&name);
+    let peer = peer_profile_settings(&input, existing);
     let uses_copilot_auth = existing.is_some_and(|p| p.copilot.is_some());
     if uses_copilot_auth && input.api_key.as_deref().is_some_and(|k| !k.is_empty()) {
         return Err(AppError::BadRequest(format!(
@@ -355,10 +374,16 @@ fn upsert_profile_apply_with_metadata(
         .display_name
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let base_url = if let Some(peer) = &peer {
+        crate::configs::PeerConfig::normalize_url(&input.base_url, peer.allow_lan)
+            .map_err(AppError::BadRequest)?
+    } else {
+        input.base_url.trim().trim_end_matches('/').to_string()
+    };
     let profile = ProfileConfig {
         name,
         display_name,
-        base_url: input.base_url.trim().trim_end_matches('/').to_string(),
+        base_url,
         api_key,
         extra_headers: input.headers.unwrap_or_default().into_iter().collect(),
         timeout_ms: input.timeout_ms,
@@ -398,6 +423,7 @@ fn upsert_profile_apply_with_metadata(
         known_quota_requests_per_day: metadata
             .and_then(|preset| preset.requests_per_day)
             .or_else(|| existing.and_then(|profile| profile.known_quota_requests_per_day)),
+        peer,
     };
     if !profile.base_url.starts_with("http://") && !profile.base_url.starts_with("https://") {
         return Err(AppError::BadRequest(
@@ -457,6 +483,9 @@ fn add_provider_in(
             keep_warm: Some(profile.keep_warm),
             models: Some(profile.static_models),
             exclude_models: Some(profile.exclude_models),
+            peer: None,
+            peer_allow_lan: None,
+            peer_smart_auto: None,
         },
         Some(preset),
         env_file,
@@ -746,6 +775,17 @@ pub async fn test_profile(
         .ok_or_else(|| AppError::Internal("no client".into()))?;
 
     let started = std::time::Instant::now();
+    if profile.peer.is_some() {
+        let snapshot = crate::services::peer::probe(&client, profile).await;
+        state.set_upstream_health(&name, snapshot.reachable, &snapshot.message);
+        state.set_peer_snapshot(&name, snapshot.clone());
+        return Ok(Json(json!({
+            "ok": snapshot.reachable,
+            "latency_ms": elapsed_ms(started),
+            "models": snapshot.models,
+            "message": snapshot.message,
+        })));
+    }
     if let Some(local) = &profile.local {
         return Ok(Json(probe_local_registry(
             &state,
@@ -1696,6 +1736,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
     }
 
@@ -1749,6 +1790,43 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn peer_settings_can_be_explicitly_removed() {
+        let existing = ProfileConfig {
+            name: "peer".into(),
+            display_name: None,
+            base_url: "https://peer.example".into(),
+            api_key: String::new(),
+            extra_headers: Vec::new(),
+            timeout_ms: None,
+            enabled: true,
+            static_models: Vec::new(),
+            pricing: crate::configs::TokenRates::default(),
+            model_prices: HashMap::new(),
+            managed: None,
+            copilot: None,
+            peer: Some(crate::configs::PeerConfig {
+                enabled: true,
+                allow_lan: false,
+                smart_auto: true,
+            }),
+            keep_warm: false,
+            exclude_models: Vec::new(),
+            first_byte_timeout_ms: None,
+            tuner: crate::configs::LocalTunerConfig::default(),
+            local: None,
+            budget_monthly_usd: None,
+            quota_cooldown: None,
+            bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
+        };
+        let mut input = profile_input("peer", "https://peer.example", None);
+        input.peer = Some(false);
+        assert!(peer_profile_settings(&input, Some(&existing)).is_none());
+    }
+
     fn profile_input(name: &str, base_url: &str, api_key: Option<&str>) -> ProfileInput {
         ProfileInput {
             name: name.to_string(),
@@ -1761,6 +1839,9 @@ mod tests {
             keep_warm: None,
             models: None,
             exclude_models: None,
+            peer: None,
+            peer_allow_lan: None,
+            peer_smart_auto: None,
         }
     }
 

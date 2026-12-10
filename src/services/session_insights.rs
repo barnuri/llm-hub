@@ -1170,6 +1170,7 @@ mod tests {
                     served_provider: None,
                     traceparent: None,
                     task_id: None,
+                    source: None,
                 })
                 .unwrap()
                 .unwrap();
@@ -1265,6 +1266,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
         let first = store
             .record(&outcome(Some("demo-worker"), 0))
@@ -1428,6 +1430,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
         let id = store.record(&outcome).unwrap().unwrap();
         let mut demo_shape = shape(true, 400);

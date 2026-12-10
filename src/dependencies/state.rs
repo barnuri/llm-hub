@@ -73,6 +73,8 @@ struct Inner {
     model_costs: ArcSwap<HashMap<String, u8>>,
     /// Price card of each model, rebuilt with the model list, so routing never rebuilds the book.
     model_prices: ArcSwap<HashMap<String, crate::configs::PriceCard>>,
+    /// Peer metadata refreshed by the background model fan-out.
+    peer_snapshots: DashMap<String, Arc<crate::services::peer::PeerSnapshot>>,
     /// profile name -> reachable, updated on every models fan-out.
     upstream_health: DashMap<String, bool>,
     /// Managed profiles stopped on purpose at the last models fan-out.
@@ -235,6 +237,7 @@ impl AppState {
             model_health: ModelHealth::default(),
             model_costs: ArcSwap::from_pointee(HashMap::new()),
             model_prices: ArcSwap::from_pointee(HashMap::new()),
+            peer_snapshots: DashMap::new(),
             upstream_health: DashMap::new(),
             idle_upstreams: dashmap::DashSet::new(),
             upstream_models: DashMap::new(),
@@ -844,6 +847,28 @@ impl AppState {
 
     pub fn is_upstream_idle(&self, profile: &str) -> bool {
         self.0.idle_upstreams.contains(profile)
+    }
+
+    pub fn peer_snapshot(&self, profile: &str) -> Option<Arc<crate::services::peer::PeerSnapshot>> {
+        self.0
+            .peer_snapshots
+            .get(profile)
+            .map(|entry| Arc::clone(&entry))
+    }
+
+    pub fn set_peer_snapshot(&self, profile: &str, snapshot: crate::services::peer::PeerSnapshot) {
+        self.0
+            .peer_snapshots
+            .insert(profile.to_string(), Arc::new(snapshot));
+    }
+
+    pub fn peer_policy(
+        &self,
+        profile: &str,
+        model: &str,
+    ) -> Option<crate::services::data_policy::DataPolicy> {
+        self.peer_snapshot(profile)
+            .map(|snapshot| snapshot.policy_for(model))
     }
 
     pub fn upstream_health(&self) -> HashMap<String, bool> {

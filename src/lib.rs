@@ -468,6 +468,12 @@ GitHub Copilot upstream:
   llm-hub copilot login [--profile NAME]   sign in with the GitHub device flow
   llm-hub copilot logout [--profile NAME]  remove the saved GitHub token
 
+Peer hubs:
+  llm-hub peer add <name> <url> [--key K] [--allow-lan] [--smart-auto]
+  llm-hub peer list
+  llm-hub peer remove <name>
+  llm-hub peer test <name>
+
 Other:
   llm-hub cutoff add --scope NAME --at TIME
                                   schedule a provider or all cutoff
@@ -514,6 +520,14 @@ async fn run_cli_command() -> bool {
             let args: Vec<String> = std::env::args().skip(3).collect();
             if let Err(error) = services::bench::cli::run(args).await {
                 eprintln!("llm-hub local bench: {error}");
+                std::process::exit(1);
+            }
+            true
+        }
+        Some("peer") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            if let Err(error) = services::peer_cli::run(&args).await {
+                eprintln!("peer: {error}");
                 std::process::exit(1);
             }
             true
@@ -1477,6 +1491,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         });
 
         let chunk = response.chunk().await.unwrap().unwrap();

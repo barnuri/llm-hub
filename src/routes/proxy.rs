@@ -159,14 +159,18 @@ struct RequestMetadata {
 /// The status codes that count as a success for Smart Auto affinity.
 const SUCCESS_STATUS_RANGE: std::ops::Range<u16> = 200..300;
 
-fn outcome_provider_fields(state: &AppState, profile: &str) -> (Option<String>, Option<String>) {
+fn outcome_provider_fields(
+    state: &AppState,
+    profile: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
     state
         .config()
         .profile(profile)
-        .map_or((None, None), |profile| {
+        .map_or((None, None, None), |profile| {
             (
                 Some(profile.data_policy.as_str().to_owned()),
                 profile.provider.clone(),
+                profile.peer.as_ref().map(|_| "peer".to_owned()),
             )
         })
 }
@@ -344,7 +348,8 @@ pub(crate) async fn attempt_loop(
         input,
         prompt_tokens: estimated_prompt_tokens(input.0, input.1, bodies.original.len()),
     };
-    let chain = filter_data_policy(&config, chain, headers)?;
+    validate_peer_chain(&config, &chain, headers)?;
+    let chain = filter_data_policy(state, &config, chain, headers)?;
     let chain = servable_chain(state, &config, chain, &needs)?;
     // Media fallback scans the parsed body once per request, and only when it is on.
     let media_fallback = config.media_fallback.active()
@@ -1088,6 +1093,14 @@ fn resolve_hub(
         signals.estimated_prompt_tokens,
         signals.has_image,
     );
+    pool.retain(|descriptor| {
+        let Some((profile, _)) = descriptor.qualified_id.split_once('/') else {
+            return false;
+        };
+        config
+            .profile(profile)
+            .is_none_or(|profile| profile.peer.as_ref().is_none_or(|peer| peer.smart_auto))
+    });
     if let Some(profiles) = &profiles {
         pool.retain(|descriptor| profiles.allows(&descriptor.qualified_id));
     }
@@ -1423,7 +1436,49 @@ enum Refusal {
     Guarded(String),
 }
 
+fn validate_peer_chain(
+    config: &HubConfig,
+    chain: &[ModelId],
+    headers: &HeaderMap,
+) -> Result<(), AppError> {
+    let Some(peer) = chain
+        .iter()
+        .filter_map(|model| config.profile(&model.profile))
+        .find(|profile| profile.peer.is_some())
+    else {
+        return Ok(());
+    };
+    let identity = peer
+        .peer
+        .as_ref()
+        .map(|_| crate::configs::PeerConfig::identity_url(&peer.base_url))
+        .unwrap_or_default();
+    let via = headers
+        .get(crate::services::peer::VIA_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if via.split(',').any(|value| value.trim() == identity) {
+        return Err(AppError::Rejected(
+            StatusCode::LOOP_DETECTED,
+            format!("peer loop detected for {}", peer.name),
+        ));
+    }
+    let hops = headers
+        .get(crate::services::peer::HOP_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if hops >= crate::services::peer::MAX_HOPS {
+        return Err(AppError::Rejected(
+            StatusCode::LOOP_DETECTED,
+            "peer hop limit exceeded (maximum 2)".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 fn filter_data_policy(
+    state: &AppState,
     config: &HubConfig,
     chain: Vec<ModelId>,
     headers: &HeaderMap,
@@ -1438,9 +1493,13 @@ fn filter_data_policy(
     let filtered = chain
         .into_iter()
         .filter(|model| {
-            config
-                .profile(&model.profile)
-                .is_some_and(|profile| profile.data_policy == DataPolicy::NoTrain)
+            config.profile(&model.profile).is_some_and(|profile| {
+                if profile.peer.is_some() {
+                    state.peer_policy(&profile.name, &model.model) == Some(DataPolicy::NoTrain)
+                } else {
+                    profile.data_policy == DataPolicy::NoTrain
+                }
+            })
         })
         .collect::<Vec<_>>();
     if filtered.is_empty() {
@@ -2661,7 +2720,7 @@ async fn review_deliver(
             .unwrap_or(0)
     };
     let (attempt, role) = outcome_attempt(selection.as_ref());
-    let (data_policy, served_provider) = outcome_provider_fields(state, &solver.profile);
+    let (data_policy, served_provider, source) = outcome_provider_fields(state, &solver.profile);
     let reviewed_outcome = RequestOutcome {
         profile: solver.profile.clone(),
         model_key: outcome.served.qualified(),
@@ -2685,6 +2744,7 @@ async fn review_deliver(
         served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
+        source,
     };
     if let Some(mut commit) = commit {
         commit.prefix_tokens =
@@ -3430,7 +3490,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         usage.cache_write_tokens,
     )
     .0;
-    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
+    let (data_policy, served_provider, source) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key,
@@ -3454,6 +3514,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         served_provider,
         traceparent: None,
         task_id: None,
+        source,
     };
     let cost_usd =
         crate::services::pricing::outcome_cost_parts(&state.pricing_book(), &outcome).total();
@@ -3834,6 +3895,44 @@ struct UpstreamRequest<'a> {
     session_token: Option<&'a str>,
 }
 
+fn prepare_peer_headers(headers: &mut HeaderMap, profile: &ProfileConfig) -> Result<(), String> {
+    if profile.peer.is_none() {
+        return Err(format!("profile {} is not a peer", profile.name));
+    }
+    let identity = crate::configs::PeerConfig::identity_url(&profile.base_url);
+    let via = headers
+        .get(crate::services::peer::VIA_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if via.iter().any(|value| value == &identity) {
+        return Err(format!("peer loop detected for {}", profile.name));
+    }
+    let hops = headers
+        .get(crate::services::peer::HOP_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if hops >= crate::services::peer::MAX_HOPS {
+        return Err("peer hop limit exceeded (maximum 2)".to_string());
+    }
+    headers.insert(
+        crate::services::peer::HOP_HEADER,
+        HeaderValue::from_str(&(hops + 1).to_string()).map_err(|e| e.to_string())?,
+    );
+    let mut identities = via;
+    identities.push(identity);
+    headers.insert(
+        crate::services::peer::VIA_HEADER,
+        HeaderValue::from_str(&identities.join(",")).map_err(|e| e.to_string())?,
+    );
+    Ok(())
+}
+
 impl UpstreamRequest<'_> {
     /// Returns the response and the Copilot bearer it was sent with. The
     /// timeout covers the credential lookup as well as the upstream call.
@@ -3854,6 +3953,9 @@ impl UpstreamRequest<'_> {
         body: Bytes,
     ) -> Result<(reqwest::Response, Option<String>), String> {
         let mut forwarded = filter_request_headers(self.headers);
+        if self.profile.peer.is_some() {
+            prepare_peer_headers(&mut forwarded, self.profile)?;
+        }
         if self.force_identity_encoding {
             forwarded.insert("accept-encoding", HeaderValue::from_static("identity"));
         }
@@ -4180,7 +4282,7 @@ fn build_response(
     let path = upstream_path.to_owned();
     let learn_model = model_id.clone();
     let (attempt, role) = outcome_attempt(selection.as_ref());
-    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
+    let (data_policy, served_provider, source) = outcome_provider_fields(state, &model_id.profile);
     let outcome_seed = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -4204,6 +4306,7 @@ fn build_response(
         served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
+        source,
     };
 
     let (summary_sender, summary_receiver) = tokio::sync::oneshot::channel::<StreamSummary>();
@@ -4863,7 +4966,7 @@ async fn build_anthropic_response(
     let usage = scrape_usage(&raw);
     let latency_ms = crate::utils::time::elapsed_ms(started);
     let (attempt, role) = outcome_attempt(selection.as_ref());
-    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
+    let (data_policy, served_provider, source) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -4894,6 +4997,7 @@ async fn build_anthropic_response(
         served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
+        source,
     };
     log_failure(
         &outcome,
@@ -5107,7 +5211,7 @@ fn record_failure(
 ) {
     let latency_ms = crate::utils::time::elapsed_ms(started);
     let (attempt, role) = outcome_attempt(selection);
-    let (data_policy, served_provider) = outcome_provider_fields(state, &model_id.profile);
+    let (data_policy, served_provider, source) = outcome_provider_fields(state, &model_id.profile);
     let outcome = RequestOutcome {
         profile: model_id.profile.clone(),
         model_key: model_id.qualified(),
@@ -5131,6 +5235,7 @@ fn record_failure(
         served_provider,
         traceparent: metadata.traceparent,
         task_id: metadata.task_id,
+        source,
     };
     let upstream_end = if status == 0 {
         UpstreamEnd::Error
@@ -5143,6 +5248,18 @@ fn record_failure(
     if let Some(store) = state.store() {
         let _ = store.record(&outcome);
     }
+}
+
+fn oversized_request_headers(
+    headers: &HeaderMap,
+    profile: &ProfileConfig,
+) -> Result<HeaderMap, AppError> {
+    let mut forwarded = filter_request_headers(headers);
+    if profile.peer.is_some() {
+        prepare_peer_headers(&mut forwarded, profile)
+            .map_err(|error| AppError::Rejected(StatusCode::LOOP_DETECTED, error))?;
+    }
+    Ok(forwarded)
 }
 
 async fn passthrough_oversized(
@@ -5193,7 +5310,7 @@ async fn passthrough_oversized(
     };
 
     let upstream_path = path_and_query.strip_prefix("/v1").unwrap_or(path_and_query);
-    let mut forwarded = filter_request_headers(headers);
+    let mut forwarded = oversized_request_headers(headers, profile)?;
     let (base, copilot_bearer) = upstream_auth::resolve(
         state,
         &client,
@@ -5447,6 +5564,38 @@ mod tests {
     use crate::services::store::Store;
 
     #[test]
+    fn peer_headers_reject_loops_and_excess_hops() {
+        let profile = HubConfig::from_map(&HashMap::from([
+            (
+                "LLM_HUB_PEER_BASE_URL".to_owned(),
+                "https://peer.example".to_owned(),
+            ),
+            ("LLM_HUB_PEER_PEER".to_owned(), "true".to_owned()),
+        ]))
+        .unwrap()
+        .profiles
+        .remove(0);
+        let mut headers = HeaderMap::new();
+        prepare_peer_headers(&mut headers, &profile).unwrap();
+        assert_eq!(headers.get(crate::services::peer::HOP_HEADER).unwrap(), "1");
+        assert_eq!(
+            headers.get(crate::services::peer::VIA_HEADER).unwrap(),
+            "https://peer.example"
+        );
+        assert!(prepare_peer_headers(&mut headers, &profile).is_err());
+        headers.remove(crate::services::peer::VIA_HEADER);
+        headers.insert(
+            crate::services::peer::HOP_HEADER,
+            HeaderValue::from_static("2"),
+        );
+        assert!(
+            prepare_peer_headers(&mut headers, &profile)
+                .unwrap_err()
+                .contains("hop limit")
+        );
+    }
+
+    #[test]
     fn no_train_policy_keeps_only_eligible_attempts_and_503s_an_empty_chain() {
         let vars = HashMap::from([
             ("LLM_HUB_PROFILES".to_owned(), "train,private".to_owned()),
@@ -5478,10 +5627,18 @@ mod tests {
             ModelId::parse("private/model").unwrap(),
         ];
 
-        let filtered = filter_data_policy(&config, chain, &headers).unwrap();
+        let runtime_dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config.clone(),
+            None,
+            crate::HubRuntime::in_dir(runtime_dir.path(), vars),
+        )
+        .unwrap();
+        let filtered = filter_data_policy(&state, &config, chain, &headers).unwrap();
 
         assert_eq!(filtered, vec![ModelId::parse("private/model").unwrap()]);
         let error = filter_data_policy(
+            &state,
             &config,
             vec![ModelId::parse("train/model").unwrap()],
             &headers,
