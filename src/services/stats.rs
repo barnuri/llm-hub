@@ -152,6 +152,10 @@ pub struct RequestOutcome {
     pub attempt: Option<String>,
     /// The `snake_case` work role of a Smart Auto turn. `None` when the route has no role.
     pub role: Option<String>,
+    /// Validated W3C trace context supplied by the caller.
+    pub traceparent: Option<String>,
+    /// Validated task identifier supplied by the caller.
+    pub task_id: Option<String>,
 }
 
 impl StatsRegistry {
@@ -658,6 +662,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 

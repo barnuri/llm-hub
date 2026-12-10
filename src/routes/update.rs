@@ -84,10 +84,14 @@ pub async fn set_schedule(
     State(state): State<AppState>,
     Json(input): Json<UpdateScheduleInput>,
 ) -> Result<Json<Value>, AppError> {
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
     set_schedule_in(
         &state,
         &input,
-        state.runtime().env_file(),
+        env_file,
         crate::routes::admin::reload_config,
     )
 }
@@ -115,10 +119,14 @@ pub async fn set_auto(
     State(state): State<AppState>,
     Json(input): Json<UpdateAutoInput>,
 ) -> Result<Json<Value>, AppError> {
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
     set_auto_in(
         &state,
         &input,
-        state.runtime().env_file(),
+        env_file,
         crate::routes::admin::reload_config,
     )
 }

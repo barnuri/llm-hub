@@ -91,11 +91,23 @@ impl SmartAutoRouter {
         anchor: Option<(&SmartAutoAffinity, &AffinityKey)>,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
         requested: Option<EffortLevel>,
         now: Instant,
     ) -> Option<RouteDecision<'a>> {
         let tier = policy.tier.unwrap_or_default();
-        let choice = Self::choose(pool, policy, signals, anchor, usage, live, now)?;
+        let choice = Self::choose(
+            pool,
+            policy,
+            signals,
+            anchor,
+            usage,
+            live,
+            task_id,
+            task_scores,
+            now,
+        )?;
         let turn = choice.turn;
         let effort = SmartAutoEffort::select(
             tier,
@@ -104,7 +116,7 @@ impl SmartAutoRouter {
             requested,
             &choice.model.effort_levels,
         );
-        let why = Self::why(pool, tier, &choice, usage, live);
+        let why = Self::why(pool, tier, &choice, usage, live, task_id, task_scores);
         Some(RouteDecision {
             model: choice.model,
             role: turn.role,
@@ -125,6 +137,8 @@ impl SmartAutoRouter {
         choice: &Choice<'_>,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
     ) -> SelectionWhy {
         let turn = choice.turn;
         let score = SmartAutoSuitability::breakdown(
@@ -139,13 +153,23 @@ impl SmartAutoRouter {
             .copied()
             .filter(|model| !std::ptr::eq(*model, choice.model))
             .collect();
-        others.sort_by_key(|model| Reverse(Self::rank(model, tier, turn, usage, live)));
+        others.sort_by_key(|model| {
+            Reverse(Self::rank(
+                model,
+                tier,
+                turn,
+                usage,
+                live,
+                task_id,
+                task_scores,
+            ))
+        });
         let runners_up = others
             .into_iter()
             .take(Self::RECORDED_RUNNERS_UP)
             .map(|model| RankedModel {
                 model: model.qualified_id.clone(),
-                score: Self::rank(model, tier, turn, usage, live).0,
+                score: Self::rank(model, tier, turn, usage, live, task_id, task_scores).0,
             })
             .collect();
         SelectionWhy {
@@ -156,6 +180,10 @@ impl SmartAutoRouter {
         }
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Task feedback is a per-request routing input alongside usage and live health"
+    )]
     fn choose<'a>(
         pool: &[&'a ModelDescriptor],
         policy: &SmartAutoPolicy,
@@ -163,6 +191,8 @@ impl SmartAutoRouter {
         anchor: Option<(&SmartAutoAffinity, &AffinityKey)>,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
         now: Instant,
     ) -> Option<Choice<'a>> {
         let tier = policy.tier.unwrap_or_default();
@@ -183,8 +213,18 @@ impl SmartAutoRouter {
             None => None,
         };
         let released = outcome == Some(DirectiveOutcome::Cleared);
-        let mut choice =
-            Self::choose_by_rules(pool, policy, signals, anchor, usage, live, now, released)?;
+        let mut choice = Self::choose_by_rules(
+            pool,
+            policy,
+            signals,
+            anchor,
+            usage,
+            live,
+            task_id,
+            task_scores,
+            now,
+            released,
+        )?;
         choice.directive = outcome;
         Some(choice)
     }
@@ -224,6 +264,11 @@ impl SmartAutoRouter {
         clippy::too_many_arguments,
         reason = "Each input is a separate per-request value; a bundle would only rename them"
     )]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "One function preserves the ordered directive and affinity rules before task feedback"
+    )]
     fn choose_by_rules<'a>(
         pool: &[&'a ModelDescriptor],
         policy: &SmartAutoPolicy,
@@ -231,6 +276,8 @@ impl SmartAutoRouter {
         anchor: Option<(&SmartAutoAffinity, &AffinityKey)>,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
         now: Instant,
         released: bool,
     ) -> Option<Choice<'a>> {
@@ -251,8 +298,17 @@ impl SmartAutoRouter {
             Err(miss) => {
                 let turn = SmartAutoRoles::classify_user_text(signals, policy.role);
                 let incumbent = Self::incumbent(pool, anchor, turn.role, now);
-                let (model, reason) =
-                    Self::pick(pool, tier, turn, incumbent, usage, live, RouteReason::Fresh)?;
+                let (model, reason) = Self::pick(
+                    pool,
+                    tier,
+                    turn,
+                    incumbent,
+                    usage,
+                    live,
+                    task_id,
+                    task_scores,
+                    RouteReason::Fresh,
+                )?;
                 let (model, reason) = if reason == RouteReason::Fresh
                     && Self::starts_conversation(signals)
                     && Self::draw(live.explore_bp, rand::random::<u32>())
@@ -324,6 +380,8 @@ impl SmartAutoRouter {
             incumbent,
             usage,
             live,
+            task_id,
+            task_scores,
             RouteReason::RoleSwitch,
         )?;
         let reason = if std::ptr::eq(model, pinned) {
@@ -400,6 +458,10 @@ impl SmartAutoRouter {
         Self::find(pool, &affinity.incumbent(key, role, pool, now)?)
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Selection inputs are consumed once to preserve incumbent precedence"
+    )]
     fn pick<'a>(
         pool: &[&'a ModelDescriptor],
         tier: SmartAutoTier,
@@ -407,12 +469,15 @@ impl SmartAutoRouter {
         incumbent: Option<&'a ModelDescriptor>,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
         otherwise: RouteReason,
     ) -> Option<(&'a ModelDescriptor, RouteReason)> {
         if let Some(incumbent) = incumbent {
             return Some((incumbent, RouteReason::Incumbent));
         }
-        Self::best(pool, tier, turn, usage, live).map(|model| (model, otherwise))
+        Self::best_with_feedback(pool, tier, turn, usage, live, task_id, task_scores)
+            .map(|model| (model, otherwise))
     }
 
     /// A first user turn with no tool loop: switching model here costs no warm prompt cache.
@@ -457,7 +522,7 @@ impl SmartAutoRouter {
             .max_by_key(|model| {
                 (
                     Reverse(Self::requests(model, usage)),
-                    Self::rank(model, tier, turn, usage, live),
+                    Self::rank(model, tier, turn, usage, live, None, &HashMap::new()),
                 )
             })
     }
@@ -467,6 +532,10 @@ impl SmartAutoRouter {
     /// profile when the pool has one, because a gateway that hangs usually hangs for all of its
     /// models. At most `limit` come back.
     #[must_use]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Fallback ordering uses the same per-request inputs as primary routing"
+    )]
     pub fn runners_up(
         pool: &[&ModelDescriptor],
         tier: SmartAutoTier,
@@ -474,6 +543,8 @@ impl SmartAutoRouter {
         taken: &[String],
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
         limit: usize,
     ) -> Vec<String> {
         let taken: Vec<&str> = taken.iter().map(|id| strip_window_suffix(id).0).collect();
@@ -482,7 +553,17 @@ impl SmartAutoRouter {
             .copied()
             .filter(|model| !taken.contains(&strip_window_suffix(&model.qualified_id).0))
             .collect();
-        ranked.sort_by_key(|model| Reverse(Self::rank(model, tier, turn, usage, live)));
+        ranked.sort_by_key(|model| {
+            Reverse(Self::rank(
+                model,
+                tier,
+                turn,
+                usage,
+                live,
+                task_id,
+                task_scores,
+            ))
+        });
         let picked_profile = pool
             .iter()
             .find(|model| taken.first() == Some(&strip_window_suffix(&model.qualified_id).0))
@@ -501,6 +582,20 @@ impl SmartAutoRouter {
             .collect()
     }
 
+    fn best_with_feedback<'a>(
+        pool: &[&'a ModelDescriptor],
+        tier: SmartAutoTier,
+        turn: RoleDecision,
+        usage: &HashMap<String, u64>,
+        live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
+    ) -> Option<&'a ModelDescriptor> {
+        pool.iter()
+            .copied()
+            .max_by_key(|model| Self::rank(model, tier, turn, usage, live, task_id, task_scores))
+    }
+
     /// The highest score, then the fewest usage points, then the lowest qualified id.
     fn best<'a>(
         pool: &[&'a ModelDescriptor],
@@ -511,7 +606,7 @@ impl SmartAutoRouter {
     ) -> Option<&'a ModelDescriptor> {
         pool.iter()
             .copied()
-            .max_by_key(|model| Self::rank(model, tier, turn, usage, live))
+            .max_by_key(|model| Self::rank(model, tier, turn, usage, live, None, &HashMap::new()))
     }
 
     /// The ranking key: the score, then the fewest usage points (a tie goes to the less-tried
@@ -522,17 +617,42 @@ impl SmartAutoRouter {
         turn: RoleDecision,
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
+        task_id: Option<&str>,
+        task_scores: &HashMap<String, i8>,
     ) -> (u32, Reverse<u32>, Reverse<&'m str>) {
         (
-            SmartAutoSuitability::score(
+            (i32::try_from(SmartAutoSuitability::score(
                 &model.qualified_id,
                 turn.role,
                 turn.plan_backed,
                 tier,
                 live.get(&model.qualified_id),
-            ),
+            ))
+            .unwrap_or(i32::MAX)
+                + Self::task_score(model, task_id, task_scores) * 20)
+                .max(0)
+                .cast_unsigned(),
             Reverse(Self::usage_points(model, usage)),
             Reverse(model.qualified_id.as_str()),
+        )
+    }
+
+    fn task_score(
+        model: &ModelDescriptor,
+        task_id: Option<&str>,
+        scores: &HashMap<String, i8>,
+    ) -> i32 {
+        let Some(task_id) = task_id else {
+            return 0;
+        };
+        i32::from(
+            scores
+                .get(&format!(
+                    "{task_id}\0{}",
+                    strip_window_suffix(&model.qualified_id).0
+                ))
+                .copied()
+                .unwrap_or(0),
         )
     }
 
@@ -627,6 +747,8 @@ mod tests {
             &HashMap::new(),
             &LiveSignals::default(),
             None,
+            &HashMap::new(),
+            None,
             Instant::now(),
         )
         .unwrap()
@@ -647,6 +769,8 @@ mod tests {
             Some((affinity, &key)),
             &HashMap::new(),
             &LiveSignals::default(),
+            None,
+            &HashMap::new(),
             None,
             now,
         )
@@ -842,6 +966,8 @@ mod tests {
             &HashMap::new(),
             &live,
             None,
+            &HashMap::new(),
+            None,
             now,
         )
         .unwrap()
@@ -972,11 +1098,51 @@ mod tests {
             None,
             &HashMap::new(),
             &LiveSignals::default(),
+            None,
+            &HashMap::new(),
             Some(EffortLevel::Low),
             Instant::now(),
         )
         .unwrap();
         assert_eq!(requested.effort, Some(EffortLevel::Low));
+    }
+
+    #[test]
+    fn task_feedback_breaks_a_near_tie_but_not_a_directive() {
+        let owned = models(&["acme/model-a", "acme/model-b"]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let scores = HashMap::from([("task-1\0acme/model-b".to_owned(), 2)]);
+
+        let routed = SmartAutoRouter::route(
+            &pool,
+            &policy(SmartAutoTier::Balance),
+            &signals(PLANNING_TEXT, 1, false),
+            None,
+            &HashMap::new(),
+            &LiveSignals::default(),
+            Some("task-1"),
+            &scores,
+            None,
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(routed.model.qualified_id, "acme/model-b");
+
+        let directed = SmartAutoRouter::route(
+            &pool,
+            &policy(SmartAutoTier::Balance),
+            &signals("use model-a. plan storage", 1, false),
+            None,
+            &HashMap::new(),
+            &LiveSignals::default(),
+            Some("task-1"),
+            &scores,
+            None,
+            Instant::now(),
+        )
+        .unwrap();
+        assert_eq!(directed.model.qualified_id, "acme/model-a");
+        assert!(directed.user_pin);
     }
 
     #[test]
@@ -997,6 +1163,8 @@ mod tests {
             &usage,
             &LiveSignals::default(),
             None,
+            &HashMap::new(),
+            None,
             Instant::now(),
         )
         .unwrap();
@@ -1016,6 +1184,8 @@ mod tests {
             None,
             usage,
             &LiveSignals::default().with_exploration(explore_bp),
+            None,
+            &HashMap::new(),
             None,
             Instant::now(),
         )
@@ -1083,6 +1253,8 @@ mod tests {
             &HashMap::new(),
             live,
             None,
+            &HashMap::new(),
+            None,
             Instant::now(),
         )
         .unwrap()
@@ -1121,6 +1293,8 @@ mod tests {
             &taken,
             &HashMap::new(),
             live,
+            None,
+            &HashMap::new(),
             limit,
         )
     }
@@ -1192,6 +1366,8 @@ mod tests {
             None,
             &HashMap::new(),
             &LiveSignals::default(),
+            None,
+            &HashMap::new(),
             None,
             Instant::now(),
         )
@@ -1388,6 +1564,8 @@ mod tests {
             &HashMap::new(),
             &LiveSignals::default(),
             None,
+            &HashMap::new(),
+            None,
             Instant::now(),
         );
         assert_eq!(decision, None);
@@ -1404,6 +1582,8 @@ mod tests {
             None,
             &HashMap::new(),
             &LiveSignals::default(),
+            None,
+            &HashMap::new(),
             None,
             Instant::now(),
         )
@@ -1546,6 +1726,8 @@ mod tests {
                 Some((&affinity, &key)),
                 &usage,
                 &LiveSignals::default(),
+                None,
+                &HashMap::new(),
                 None,
                 started,
             );
