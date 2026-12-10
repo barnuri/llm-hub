@@ -247,11 +247,11 @@ function Install-Binary([string] $Folder) {
     return $destination
 }
 
-function Set-ManagedEnv([string] $File, [string] $Key, [string] $Value) {
+function Set-ManagedEnv([string] $File, [string] $Key, [string] $Value, [bool] $ReplaceValue) {
     $lines = if (Test-Path -LiteralPath $File) { @(Get-Content -LiteralPath $File) } else { @() }
     $pattern = "^$([regex]::Escape($Key))="
     $hasValue = $lines | Where-Object { $_ -match $pattern } | Select-Object -First 1
-    if ($hasValue -and -not $ForceEnv) {
+    if ($hasValue -and -not $ReplaceValue) {
         Write-Ok "$Key already set (use -ForceEnv to replace)"
         return
     }
@@ -297,15 +297,15 @@ function Set-Copilot([string] $SettingsDir, [string] $Executable) {
     Write-Ok "gh at $gh"
 
     Write-Step 'Copilot 2/4 profile settings'
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_BASE_URL" 'https://api.githubcopilot.com'
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_DISPLAY_NAME" 'GitHub Copilot'
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_AUTH" $AuthFlow
-    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GH_PATH" $gh
+    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_BASE_URL" 'https://api.githubcopilot.com' $script:ReplaceManagedEnv
+    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_DISPLAY_NAME" 'GitHub Copilot' $script:ReplaceManagedEnv
+    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_AUTH" $AuthFlow $script:ReplaceManagedEnv
+    Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GH_PATH" $gh $script:ReplaceManagedEnv
     if ($DeviceLogin) {
-        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'login'
+        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'login' $script:ReplaceManagedEnv
     }
     else {
-        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'auto'
+        Set-ManagedEnv (Join-Path $SettingsDir '.env') "${prefix}_GITHUB_TOKEN_SOURCE" 'auto' $script:ReplaceManagedEnv
     }
 
     Push-Location $SettingsDir
@@ -385,6 +385,7 @@ $resolvedInstallDir = Resolve-InstallDir $InstallDir
 $resolvedSettingsDir = Resolve-SettingsDir
 $resolvedBinary = Join-Path $resolvedInstallDir 'llm-hub.exe'
 $script:RequestProxy = if ($Proxy) { $Proxy } else { $null }
+$script:ReplaceManagedEnv = [bool] $ForceEnv
 
 if ($Purge -and -not $Uninstall) {
     Stop-Install '-Purge requires -Uninstall.'
@@ -460,7 +461,7 @@ $envFile = Join-Path $resolvedSettingsDir '.env'
 if (-not (Test-Path -LiteralPath $envFile)) {
     [IO.File]::WriteAllText($envFile, '', (New-Object Text.UTF8Encoding($false)))
 }
-Set-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true'
+Set-ManagedEnv $envFile 'LLM_HUB_PERSISTENT' 'true' $script:ReplaceManagedEnv
 Write-Ok ".env at $envFile"
 
 if ($Copilot) {
