@@ -237,6 +237,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         };
         state.record_outcome(&outcome, None);
         let Json(settings) = super::settings(

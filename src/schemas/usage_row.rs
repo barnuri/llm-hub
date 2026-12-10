@@ -30,6 +30,10 @@ pub struct UsageRow {
     pub session_id: Option<String>,
     /// Salted Claude Code session key, the same value `selection_events.worker` stores.
     pub worker: Option<String>,
+    #[serde(default)]
+    pub data_policy: Option<String>,
+    #[serde(default)]
+    pub served_provider: Option<String>,
 }
 
 // UsageRow needs Deserialize only for the JSON store file.
@@ -66,6 +70,10 @@ impl<'de> Deserialize<'de> for UsageRow {
             session_id: Option<String>,
             #[serde(default)]
             worker: Option<String>,
+            #[serde(default)]
+            data_policy: Option<String>,
+            #[serde(default)]
+            served_provider: Option<String>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(UsageRow {
@@ -87,6 +95,8 @@ impl<'de> Deserialize<'de> for UsageRow {
             client: raw.client,
             session_id: raw.session_id,
             worker: raw.worker,
+            data_policy: raw.data_policy,
+            served_provider: raw.served_provider,
         })
     }
 }

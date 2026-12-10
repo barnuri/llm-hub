@@ -210,6 +210,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         };
         state.store().unwrap().record(&outcome).unwrap();
         save_verdict(&state, "a1", "p/z[1m]", OutcomeCode::TestsPassed);

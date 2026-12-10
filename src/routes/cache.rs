@@ -96,6 +96,8 @@ mod tests {
                 routed_by: None,
                 attempt: None,
                 role: None,
+                data_policy: None,
+                served_provider: None,
             })
             .unwrap();
         let state = state_with_store(store);

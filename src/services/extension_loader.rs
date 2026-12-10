@@ -228,6 +228,7 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         };
         let mut ctx = AttemptCtx::new(target, &headers, Bytes::new(), &mut ext_state);
         state.extensions().attempt(&mut ctx);
@@ -262,6 +263,7 @@ mod tests {
             sources.compose(None).names(),
             [
                 "copilot-context-code",
+                "data-policy",
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",
@@ -287,6 +289,7 @@ mod tests {
             sources.compose(Some(rules)).names(),
             [
                 "copilot-context-code",
+                "data-policy",
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",
@@ -337,6 +340,7 @@ mod tests {
             state.extensions().names(),
             [
                 "copilot-context-code",
+                "data-policy",
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",

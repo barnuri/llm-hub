@@ -972,10 +972,10 @@ mod tests {
         state.set_extensions(crate::services::extension_toggles::sample_set());
 
         let running = state.extensions();
-        assert_eq!(running.names().len(), 5);
-        assert_eq!(state.extension_statuses().len(), 7);
+        assert_eq!(running.names().len(), 6);
+        assert_eq!(state.extension_statuses().len(), 8);
         let statuses = state.extension_statuses();
-        let rules = statuses[5].rules.as_ref().unwrap();
+        let rules = statuses[6].rules.as_ref().unwrap();
         assert!(rules.iter().any(|rule| rule.name == "tag" && !rule.enabled));
     }
 
@@ -1017,13 +1017,13 @@ mod tests {
         let second = toggle_state(&[], Some(open()));
 
         assert!(!second.extensions().names().contains(&"upstream-limits"));
-        assert_eq!(second.extensions().names().len(), 3);
+        assert_eq!(second.extensions().names().len(), 4);
     }
 
     #[test]
     fn a_changed_env_list_refilters_the_running_set() {
         let state = toggle_state(&[], None);
-        assert_eq!(state.extensions().names().len(), 4);
+        assert_eq!(state.extensions().names().len(), 5);
 
         state
             .swap_config(
@@ -1037,6 +1037,6 @@ mod tests {
             .unwrap();
 
         assert!(state.extensions().names().is_empty());
-        assert_eq!(state.extension_statuses().len(), 4);
+        assert_eq!(state.extension_statuses().len(), 5);
     }
 }

@@ -45,6 +45,12 @@ pub struct ProfileConfig {
     /// `true`/`false`. `None` auto-detects: on for any non-Copilot profile whenever the sent model
     /// looks like Bedrock Claude (`bedrock/claude-*` or `anthropic.claude-*`).
     pub bedrock_chat_cache: Option<bool>,
+    /// The provider's data-handling policy. Unknown values resolve to `may-train`.
+    pub data_policy: crate::services::data_policy::DataPolicy,
+    /// Stable provider identity used by provider APIs. `None` for legacy profiles.
+    pub provider: Option<String>,
+    /// Known daily request quota from a built-in provider preset.
+    pub known_quota_requests_per_day: Option<u64>,
 }
 
 impl ProfileConfig {
@@ -110,6 +116,9 @@ mod tests {
             budget_monthly_usd: None,
             quota_cooldown: None,
             bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
         }
     }
 

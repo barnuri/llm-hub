@@ -52,6 +52,8 @@ impl LiveFeed {
             session_id: None,
             client: outcome.client.clone(),
             worker: outcome.worker.clone(),
+            data_policy: outcome.data_policy.clone(),
+            served_provider: outcome.served_provider.clone(),
         };
         let _ = self.sender.send(row);
     }
@@ -92,6 +94,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         }
     }
 

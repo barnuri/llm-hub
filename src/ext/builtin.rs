@@ -2,6 +2,7 @@
 //! response last.
 
 mod copilot_context_code;
+mod data_policy;
 mod local_not_ready;
 mod payload_too_large;
 mod upstream_limits;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 
 use crate::ext::Extension;
 use copilot_context_code::CopilotContextCode;
+use data_policy::DataPolicy;
 use local_not_ready::LocalNotReady;
 use payload_too_large::PayloadTooLarge;
 use upstream_limits::UpstreamLimits;
@@ -22,6 +24,7 @@ pub(crate) struct AttemptNote(pub String);
 pub(crate) fn builtins() -> Vec<Arc<dyn Extension>> {
     vec![
         Arc::new(CopilotContextCode),
+        Arc::new(DataPolicy),
         Arc::new(PayloadTooLarge),
         Arc::new(LocalNotReady),
         Arc::new(UpstreamLimits),
@@ -29,8 +32,9 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Extension>> {
 }
 
 /// The phases each built-in runs in, by name. The UI shows them.
-const BUILTIN_PHASES: [(&str, &[&str]); 4] = [
+const BUILTIN_PHASES: [(&str, &[&str]); 5] = [
     ("copilot-context-code", &["response"]),
+    ("data-policy", &["request", "attempt"]),
     ("payload-too-large", &["response"]),
     ("local-not-ready", &["response"]),
     ("upstream-limits", &["response"]),

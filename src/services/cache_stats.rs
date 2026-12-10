@@ -363,6 +363,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         }
     }
 
@@ -600,6 +602,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         };
         store.record(&old).unwrap();
         old.ts_ms = 2 * HOUR_MS;

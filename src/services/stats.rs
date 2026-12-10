@@ -152,6 +152,10 @@ pub struct RequestOutcome {
     pub attempt: Option<String>,
     /// The `snake_case` work role of a Smart Auto turn. `None` when the route has no role.
     pub role: Option<String>,
+    /// Provider data policy attached to the profile that served this request.
+    pub data_policy: Option<String>,
+    /// Stable provider identity for the served profile.
+    pub served_provider: Option<String>,
 }
 
 impl StatsRegistry {
@@ -658,6 +662,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         }
     }
 

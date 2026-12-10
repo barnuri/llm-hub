@@ -450,6 +450,8 @@ impl Store {
             client: outcome.client.clone(),
             session_id: outcome.session_id.clone(),
             worker: outcome.worker.clone(),
+            data_policy: outcome.data_policy.clone(),
+            served_provider: outcome.served_provider.clone(),
         };
         match self {
             Store::Sqlite(conn) => {
@@ -460,8 +462,8 @@ impl Store {
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
                             routed_by, attempt, role, cache_write_source, uncached_input_tokens,
-                            cache_uncached_input_tokens
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                            cache_uncached_input_tokens, data_policy, served_provider
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -482,7 +484,9 @@ impl Store {
                             outcome.role.as_deref(),
                             row.cache_write_source.as_str(),
                             db_i64(row.uncached_input_tokens),
-                            row.cache_uncached_input_tokens.map(db_i64)
+                            row.cache_uncached_input_tokens.map(db_i64),
+                            row.data_policy,
+                            row.served_provider,
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -630,7 +634,7 @@ impl Store {
                     .prepare(&format!(
                         "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                                 ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                                cache_write_source, uncached_input_tokens
+                                cache_write_source, uncached_input_tokens, data_policy, served_provider
                          FROM requests WHERE {} ORDER BY id DESC LIMIT ?1",
                         Self::not_keep_warm_sql()
                     ))
@@ -692,7 +696,7 @@ impl Store {
                 let mut list_sql = format!(
                     "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                            cache_write_source, uncached_input_tokens, id, {}
+                            cache_write_source, uncached_input_tokens, data_policy, served_provider, id, {}
                      FROM requests WHERE status >= {ERROR_STATUS_MIN} AND {}",
                     Self::resolved_ms_sql(),
                     Self::not_keep_warm_sql()
@@ -712,8 +716,8 @@ impl Store {
                 let recent = stmt
                     .query_map(rusqlite::params_from_iter(list_params), |r| {
                         Ok(ErrorEntry {
-                            id: Some(r.get(16)?),
-                            resolved_ms: r.get::<_, Option<i64>>(17)?.map(db_u64),
+                            id: Some(r.get(18)?),
+                            resolved_ms: r.get::<_, Option<i64>>(19)?.map(db_u64),
                             row: map_usage_row(r)?,
                         })
                     })
@@ -1197,7 +1201,8 @@ impl Store {
                 let mut sql = String::from(
                     "SELECT model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, ts_ms, error, client, session_id, worker,
-                            routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens
+                            routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens,
+                            data_policy, served_provider
                      FROM requests WHERE 1=1",
                 );
                 let mut params: Vec<rusqlite::types::Value> = Vec::new();
@@ -2551,6 +2556,14 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
         "cache_uncached_input_tokens",
         "ALTER TABLE requests ADD COLUMN cache_uncached_input_tokens INTEGER",
     )?;
+    add(
+        "data_policy",
+        "ALTER TABLE requests ADD COLUMN data_policy TEXT CONSTRAINT ck_requests_data_policy CHECK (data_policy IS NULL OR data_policy IN ('no-train', 'may-train'))",
+    )?;
+    add(
+        "served_provider",
+        "ALTER TABLE requests ADD COLUMN served_provider TEXT",
+    )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_worker ON requests(worker)",
         [],
@@ -2606,6 +2619,8 @@ fn map_request_outcome(r: &rusqlite::Row<'_>) -> rusqlite::Result<RequestOutcome
         routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
         attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
         role: r.get::<_, Option<String>>(16).unwrap_or(None),
+        data_policy: r.get::<_, Option<String>>(19).unwrap_or(None),
+        served_provider: r.get::<_, Option<String>>(20).unwrap_or(None),
     })
 }
 
@@ -2629,6 +2644,8 @@ fn request_outcome_from_usage_row(row: &UsageRow) -> RequestOutcome {
         routed_by: None,
         attempt: None,
         role: None,
+        data_policy: row.data_policy.clone(),
+        served_provider: row.served_provider.clone(),
     }
 }
 
@@ -2669,6 +2686,8 @@ fn map_usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
         client: r.get::<_, Option<String>>(11).unwrap_or(None),
         session_id: r.get::<_, Option<String>>(12).unwrap_or(None),
         worker: r.get::<_, Option<String>>(13).unwrap_or(None),
+        data_policy: r.get::<_, Option<String>>(16).unwrap_or(None),
+        served_provider: r.get::<_, Option<String>>(17).unwrap_or(None),
     })
 }
 
@@ -2697,6 +2716,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
         }
     }
 
@@ -2719,6 +2740,58 @@ mod tests {
         let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
 
         assert_eq!(crate::services::stats::uncached_input_for(&outcomes[0]), 70);
+    }
+
+    #[test]
+    fn sqlite_migrates_legacy_requests_and_reads_null_provider_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE requests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts_ms INTEGER NOT NULL,
+                    model TEXT NOT NULL,
+                    profile TEXT NOT NULL,
+                    status INTEGER NOT NULL,
+                    latency_ms INTEGER NOT NULL,
+                    tokens_in INTEGER NOT NULL,
+                    tokens_out INTEGER NOT NULL
+                );",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out)
+                 VALUES (1, 'old/model', 'old', 200, 1, 2, 3)",
+                [],
+            )
+            .unwrap();
+        drop(connection);
+
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        assert_eq!(outcomes[0].data_policy, None);
+        assert_eq!(outcomes[0].served_provider, None);
+    }
+
+    #[test]
+    fn recorded_outcomes_keep_provider_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.db");
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        let mut outcome = sample_outcome();
+        outcome.data_policy = Some("no-train".into());
+        outcome.served_provider = Some("zen".into());
+
+        store.record(&outcome).unwrap();
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+
+        assert_eq!(outcomes[0].data_policy.as_deref(), Some("no-train"));
+        assert_eq!(outcomes[0].served_provider.as_deref(), Some("zen"));
     }
 
     #[test]
@@ -2751,6 +2824,8 @@ mod tests {
         let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
 
         assert_eq!(crate::services::stats::uncached_input_for(&outcomes[0]), 70);
+        assert_eq!(outcomes[0].data_policy, None);
+        assert_eq!(outcomes[0].served_provider, None);
     }
 
     #[test]
@@ -4393,6 +4468,8 @@ mod tier_role_tests {
             routed_by: routed_by.map(Into::into),
             attempt: attempt.map(Into::into),
             role: role.map(Into::into),
+            data_policy: None,
+            served_provider: None,
         }
     }
 
