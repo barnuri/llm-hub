@@ -4,6 +4,8 @@ pub mod copilot_cli_launcher;
 pub mod harness;
 pub mod hub_client;
 pub mod hub_endpoint;
+pub mod openai_launcher;
+pub mod opencode_harness_launcher;
 pub mod opencode_launcher;
 pub mod opencode_shared;
 pub mod pi_launcher;
@@ -16,6 +18,8 @@ use self::copilot_cli_launcher::CopilotCliLauncher;
 use self::harness::Harness;
 use self::hub_client::HubClient;
 use self::hub_endpoint::HubEndpoint;
+use self::openai_launcher::OpenAiLauncher;
+use self::opencode_harness_launcher::OpencodeHarnessLauncher;
 use self::opencode_launcher::OpencodeLauncher;
 use self::opencode_shared::OpencodeShared;
 use self::pi_launcher::PiLauncher;
@@ -197,6 +201,10 @@ async fn build_spec(
             let extension = PiLauncher::write_extension(&lookup)?;
             PiLauncher::spec(endpoint, args, &extension, client.profiles())
         }
+        Harness::Aider => OpenAiLauncher::aider(endpoint, preset_args(args, smart_auto)?),
+        Harness::Goose => OpenAiLauncher::goose(endpoint, preset_args(args, smart_auto)?),
+        Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, preset_args(args, smart_auto)?),
+        Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, preset_args(args, smart_auto)?),
     };
     Ok(spec)
 }
