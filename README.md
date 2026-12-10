@@ -21,7 +21,20 @@ of OpenAI-compatible APIs into one `/v1/models` and routes each request by its p
    curl -fsSL https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.sh | sh
    ```
 
-   For release binaries and Windows, see [Install](docs/service-and-updates.md#install).
+   **Windows PowerShell 5.1 or 7:**
+
+   ```powershell
+   irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1 | iex
+   ```
+
+   The command needs no admin rights and installs a logon service in Task Scheduler. To install
+   without starting a service or to select a settings folder, pass flags through a script block:
+
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -NoService -Dir C:\x
+   ```
+
+   See [Install](docs/service-and-updates.md#install) for offline, update and uninstall options.
 
 2. Write a `.env` with one profile in the directory the hub will run from:
 

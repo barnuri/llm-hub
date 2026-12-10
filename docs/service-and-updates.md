@@ -4,11 +4,45 @@
 
 Pick one way:
 
-- **Install script**, macOS and Linux only:
+- **Install script**, macOS and Linux:
 
   ```sh
   curl -fsSL https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.sh | sh
   ```
+
+- **Install script**, Windows PowerShell 5.1 or 7:
+
+  ```powershell
+  irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1 | iex
+  ```
+
+  The script downloads the latest `llm-hub-windows-x86_64.exe`, verifies a release checksum when
+  one exists, and reports when the release publishes no checksum. It saves `llm-hub.exe` under
+  `%LOCALAPPDATA%\llm-hub\bin`, adds that folder to the USER PATH, and creates `$HOME\llm-hub\.env`
+  with managed defaults. It does not need admin rights or an execution-policy change.
+
+  Pass flags through a script block:
+
+  ```powershell
+  & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -NoService -Dir C:\x
+  ```
+
+  `-InstallDir C:\bin` and `LLM_HUB_INSTALL_DIR` override the binary folder. `-ForceEnv` replaces
+  managed `.env` values. `-Copilot` mirrors the Unix installer's GitHub Copilot setup and supports
+  `-Profile`, `-AuthFlow`, `-DeviceLogin`, and `-SkipGhLogin`.
+
+  CI and offline installs can use a local binary:
+
+  ```powershell
+  & .\scripts\install.ps1 -BinaryPath C:\download\llm-hub.exe -Dir C:\data
+  & .\scripts\install.ps1 -SkipDownload -InstallDir C:\bin -Dir C:\data -NoService
+  & .\scripts\install.ps1 -SkipInstall -NoService
+  ```
+
+  `-SkipDownload` uses `-BinaryPath` or an existing `llm-hub` on PATH. `-SkipInstall` uses only an
+  existing `llm-hub`. `-Proxy http://proxy.example:8080` selects an explicit proxy for downloads.
+  The script also reads `HTTPS_PROXY` and `HTTP_PROXY`. Certificate failures stop the install with
+  a message to configure the corporate certificate or proxy. The script never bypasses TLS checks.
 
 - **Release binary.** Download it from [releases](https://github.com/barnuri/llm-hub/releases).
   On Windows, download `llm-hub-windows-x86_64.exe` and rename it to `llm-hub.exe`.
@@ -55,6 +89,30 @@ Logs go to `logs/llm-hub.log` in that directory. Managed processes log to `logs/
 
 Run `service install` again after an update to pick up changes to the service definition. It is
 safe to run on an installed service.
+
+The Windows install script installs and starts that task, waits for
+`http://127.0.0.1:8888/healthz`, and prints the version, URL and `logs\llm-hub.log` path. The script
+is safe to run again. It replaces the binary with the latest release and preserves existing `.env`
+values unless `-ForceEnv` is set. `-NoService` skips Task Scheduler setup.
+
+When Tailscale is on PATH, the installer prints the PC's Tailscale IPv4 address and this peer
+command. Use it only when the peer feature is installed:
+
+```text
+llm-hub peer add <name> http://<this-ip>:8888
+```
+
+For inbound access, run the printed firewall command only from an elevated PowerShell. It allows
+TCP 8888 from the Tailscale `100.64.0.0/10` range only. The installer never changes the firewall.
+
+To remove the Windows task, USER PATH entry and executable while keeping the settings folder:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -Uninstall
+```
+
+Use the same `-InstallDir` or `LLM_HUB_INSTALL_DIR` used during install. Add `-Purge` to remove the
+settings folder too.
 
 ### Deploy without dropping requests
 
@@ -147,5 +205,10 @@ inside a git checkout of llm-hub. A `PATH` link that points into the checkout co
 
 ### Windows
 
-Windows cannot overwrite a running `.exe`. The updater renames it to `llm-hub.old.exe` first and
-removes that file on the next update.
+The PowerShell quick installer always selects the latest published release when run again. Existing
+managed `.env` values stay unchanged unless `-ForceEnv` is set. An installed service keeps its
+settings directory.
+
+Windows cannot overwrite a running `.exe`. The built-in updater renames it to `llm-hub.old.exe`
+first and removes that file on the next update. Scheduled updates use the Windows Task Scheduler
+reinstall path because Windows does not support the handover flow.
