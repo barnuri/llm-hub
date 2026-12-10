@@ -69,7 +69,7 @@ function Resolve-SettingsDir {
     return Join-Path (Get-UserHome) 'llm-hub'
 }
 
-function Get-PathEntries([string] $Value) {
+function Split-PathEntry([string] $Value) {
     if (-not $Value) {
         return @()
     }
@@ -82,7 +82,7 @@ function Test-PathEntryEqual([string] $Left, [string] $Right) {
 
 function Add-UserPath([string] $Folder) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $entries = Get-PathEntries $userPath
+    $entries = Split-PathEntry $userPath
     if (-not ($entries | Where-Object { Test-PathEntryEqual $_ $Folder })) {
         $newPath = if ($userPath) { "$userPath;$Folder" } else { $Folder }
         [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
@@ -92,7 +92,7 @@ function Add-UserPath([string] $Folder) {
         Write-Ok "$Folder is already in the USER PATH"
     }
 
-    $sessionEntries = Get-PathEntries $env:Path
+    $sessionEntries = Split-PathEntry $env:Path
     if (-not ($sessionEntries | Where-Object { Test-PathEntryEqual $_ $Folder })) {
         $env:Path = if ($env:Path) { "$Folder;$env:Path" } else { $Folder }
     }
@@ -100,10 +100,10 @@ function Add-UserPath([string] $Folder) {
 
 function Remove-UserPath([string] $Folder) {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $kept = @(Get-PathEntries $userPath | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
+    $kept = @(Split-PathEntry $userPath | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
     [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
 
-    $sessionKept = @(Get-PathEntries $env:Path | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
+    $sessionKept = @(Split-PathEntry $env:Path | Where-Object { -not (Test-PathEntryEqual $_ $Folder) })
     $env:Path = $sessionKept -join ';'
     Write-Ok "removed $Folder from the USER PATH"
 }
