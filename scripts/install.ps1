@@ -198,6 +198,15 @@ function Get-ReleaseChecksum($Release, [string] $AssetName) {
     return $null
 }
 
+function Move-RunningBinaryAside([string] $Destination) {
+    if (-not (Test-Path -LiteralPath $Destination)) {
+        return
+    }
+    $previous = Join-Path (Split-Path $Destination -Parent) 'llm-hub.old.exe'
+    Move-Item -LiteralPath $Destination -Destination $previous -Force
+    Write-InstallerMessage "  previous binary kept at $previous"
+}
+
 function Install-Binary([string] $Folder) {
     New-Item -ItemType Directory -Force -Path $Folder | Out-Null
     $destination = Join-Path $Folder 'llm-hub.exe'
@@ -217,6 +226,7 @@ function Install-Binary([string] $Folder) {
             Assert-InstallFailure "Binary path does not exist: $source"
         }
         if ([IO.Path]::GetFullPath($destination) -ne $source) {
+            Move-RunningBinaryAside $destination
             Copy-Item -LiteralPath $source -Destination $destination -Force
         }
         Write-Ok "installed local binary from $source"
@@ -241,6 +251,7 @@ function Install-Binary([string] $Folder) {
         else {
             Write-InstallerMessage "  note: release $($release.tag_name) publishes no checksum for $ReleaseAsset"
         }
+        Move-RunningBinaryAside $destination
         Move-Item -LiteralPath $temporary -Destination $destination -Force
         Write-Ok "installed latest release $($release.tag_name)"
         $temporary = $null
@@ -354,7 +365,7 @@ function Initialize-Copilot([string] $SettingsDir, [string] $Executable, [string
     }
 }
 
-function Test-Health {
+function Test-Health([string] $SettingsFolder) {
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
     while ([DateTime]::UtcNow -lt $deadline) {
         try {
@@ -368,7 +379,7 @@ function Test-Health {
         }
         Start-Sleep -Milliseconds 500
     }
-    Assert-InstallFailure "llm-hub did not answer $HealthUrl within 60 seconds. Check $SettingsDir\logs\llm-hub.log."
+    Assert-InstallFailure "llm-hub did not answer $HealthUrl within 60 seconds. Check $(Join-Path $SettingsFolder 'logs\llm-hub.log')."
 }
 
 function Write-TailscaleHelp {
@@ -414,14 +425,31 @@ if ($Uninstall) {
             }
         }
         else {
-            Write-Ok 'llm-hub is not installed; no service command was run'
+            Write-Ok 'llm-hub binary not found; removing any leftover scheduled task and launcher files'
+            & schtasks.exe /End /TN llm-hub 2>$null | Out-Null
+            & schtasks.exe /Delete /TN llm-hub /F 2>$null | Out-Null
+            if ($env:LOCALAPPDATA) {
+                $launcherFolder = Join-Path $env:LOCALAPPDATA 'llm-hub'
+                foreach ($launcherFile in @('llm-hub-service.cmd', 'llm-hub-service.xml')) {
+                    $launcherPath = Join-Path $launcherFolder $launcherFile
+                    if (Test-Path -LiteralPath $launcherPath) {
+                        Remove-Item -LiteralPath $launcherPath -Force
+                    }
+                }
+            }
         }
     }
 
     Write-Step 'installed files'
     Clear-UserPath $resolvedInstallDir
     if (Test-Path -LiteralPath $resolvedBinary) {
-        Remove-Item -LiteralPath $resolvedBinary -Force
+        try {
+            Remove-Item -LiteralPath $resolvedBinary -Force
+        }
+        catch {
+            Move-RunningBinaryAside $resolvedBinary
+            Write-InstallerMessage '  binary was running; previous binary kept as llm-hub.old.exe'
+        }
         Write-Ok "removed $resolvedBinary"
     }
     else {
@@ -474,6 +502,7 @@ if ($Copilot) {
     Initialize-Copilot $resolvedSettingsDir $resolvedBinary $AuthFlow ([bool] $DeviceLogin) ([bool] $SkipGhLogin) ([bool] $SkipInstall)
 }
 
+$serviceSettingsDir = $resolvedSettingsDir
 Write-Step 'background service'
 if ($NoService) {
     Write-Ok 'skipped (-NoService)'
@@ -486,8 +515,17 @@ else {
     finally {
         Pop-Location
     }
-    Write-Ok 'background service installed and running'
-    Test-Health
+    if ($env:LOCALAPPDATA) {
+        $launcherFile = Join-Path (Join-Path $env:LOCALAPPDATA 'llm-hub') 'llm-hub-service.cmd'
+        if (Test-Path -LiteralPath $launcherFile) {
+            $cdLine = Get-Content -LiteralPath $launcherFile | Where-Object { $_ -like 'cd /d *' } | Select-Object -First 1
+            if ($cdLine -match '^cd /d "(.+)"$') {
+                $serviceSettingsDir = $Matches[1]
+            }
+        }
+    }
+    Test-Health $serviceSettingsDir
+    Write-Ok 'background service installed and running (health check passed)'
 }
 
 Write-InstallerMessage "`nDone."
@@ -497,7 +535,7 @@ if (-not $version) {
 }
 Write-InstallerMessage "  Version: $version"
 Write-InstallerMessage "  URL: $HealthUrl"
-Write-InstallerMessage "  Logs: $(Join-Path $resolvedSettingsDir 'logs\llm-hub.log')"
+Write-InstallerMessage "  Logs: $(Join-Path $serviceSettingsDir 'logs\llm-hub.log')"
 if ($Copilot) {
     Write-InstallerMessage "  Start Claude Code on Copilot: cd `"$resolvedSettingsDir`"; llm-hub claude $CopilotProfile/auto"
 }

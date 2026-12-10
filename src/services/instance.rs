@@ -238,7 +238,7 @@ pub fn running_server(bind: &str) -> Option<u32> {
 /// Whether `pid` runs an executable with this process's file name. A stale pid
 /// file can name a recycled PID that now runs something else entirely.
 #[cfg(windows)]
-fn pid_runs_this_exe(pid: u32) -> bool {
+pub(crate) fn pid_runs_this_exe(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -270,7 +270,7 @@ fn pid_runs_this_exe(pid: u32) -> bool {
 }
 
 #[cfg(not(windows))]
-fn pid_runs_this_exe(_pid: u32) -> bool {
+pub(crate) fn pid_runs_this_exe(_pid: u32) -> bool {
     true
 }
 
@@ -370,8 +370,28 @@ pub fn terminate(pid: u32) {
     }
 }
 
-/// Windows has no SIGTERM, so this does nothing there.
-#[cfg(not(unix))]
+/// Windows has no SIGTERM: terminate the process outright. Callers verify the
+/// PID belongs to a hub before they pass it here.
+#[cfg(windows)]
+pub fn terminate(pid: u32) {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    if pid == 0 {
+        return;
+    }
+    // SAFETY: opens a terminate-only handle to one process, terminates it, then closes the handle.
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle.is_null() {
+            return;
+        }
+        TerminateProcess(handle, 1);
+        CloseHandle(handle);
+    }
+}
+
+/// No termination path on the remaining platforms.
+#[cfg(not(any(unix, windows)))]
 pub fn terminate(_pid: u32) {}
 
 /// Parent-exit watch for the server. A successor skips it: its parent is the process it replaces,
@@ -447,6 +467,21 @@ mod tests {
     #[test]
     fn this_process_runs_this_exe() {
         assert!(pid_runs_this_exe(std::process::id()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn terminating_a_process_stops_it() {
+        let mut other = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start another executable");
+
+        terminate(other.id());
+        let status = other.wait().expect("wait for the other executable");
+
+        assert!(!status.success(), "the other executable must stop");
     }
 
     #[test]

@@ -880,6 +880,7 @@ mod platform {
             "schtasks",
             &["/Create", "/TN", SERVICE_NAME, "/XML", &task_arg, "/F"],
         )?;
+        stop_running_hub();
         run("schtasks", &["/Run", "/TN", SERVICE_NAME])?;
         println!("service {SERVICE_NAME} installed and running");
         Ok(())
@@ -891,10 +892,32 @@ mod platform {
         super::windows_task_working_dir(&xml)
     }
 
-    pub fn uninstall() -> Result<(), String> {
+    /// Ends the task and the hub it leaves orphaned: `schtasks /End` stops the
+    /// `cmd` launcher, whose hub child keeps running (and keeps the port)
+    /// unless the recorded hub PID is terminated too.
+    fn stop_running_hub() {
+        use crate::consts::{SERVICE_BIND, SERVICE_PORT};
+
         if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
             println!("note: {e} (service may not be running)");
         }
+        let bind = format!("{SERVICE_BIND}:{SERVICE_PORT}");
+        let recorded = crate::services::instance::read_pid(&bind)
+            .filter(|pid| *pid != std::process::id())
+            .filter(|pid| crate::services::instance::pid_runs_this_exe(*pid));
+        if let Some(pid) = recorded {
+            crate::services::instance::terminate(pid);
+            for _ in 0..20 {
+                if !crate::services::instance::pid_alive(pid) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        }
+    }
+
+    pub fn uninstall() -> Result<(), String> {
+        stop_running_hub();
         run("schtasks", &["/Delete", "/TN", SERVICE_NAME, "/F"])?;
         let launcher = launcher_path()?;
         for file in [launcher.with_extension("xml"), launcher] {
@@ -915,9 +938,7 @@ mod platform {
 
     /// Ends the running instance, then runs the task again. A failed end means nothing ran.
     pub fn restart() -> Result<(), String> {
-        if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
-            println!("note: {e} (service may not be running)");
-        }
+        stop_running_hub();
         run("schtasks", &["/Run", "/TN", SERVICE_NAME])
     }
 

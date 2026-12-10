@@ -29,7 +29,7 @@ $required = @(
     'LLM_HUB_INSTALL_DIR'
 )
 foreach ($text in $required) {
-    if (-not $content.Contains($text, [StringComparison]::Ordinal)) {
+    if ($content.IndexOf($text, [StringComparison]::Ordinal) -lt 0) {
         throw "scripts/install.ps1 is missing '$text'."
     }
 }
