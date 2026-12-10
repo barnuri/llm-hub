@@ -20,6 +20,8 @@ use crate::services::launch::codex_launcher::CodexLauncher;
 use crate::services::launch::copilot_cli_launcher::CopilotCliLauncher;
 use crate::services::launch::harness::Harness;
 use crate::services::launch::hub_endpoint::HubEndpoint;
+use crate::services::launch::openai_launcher::OpenAiLauncher;
+use crate::services::launch::opencode_harness_launcher::OpencodeHarnessLauncher;
 use crate::services::launch::opencode_launcher::OpencodeLauncher;
 use crate::services::launch::pi_launcher::PiLauncher;
 
@@ -215,6 +217,30 @@ fn build_spec(
             "--print".to_owned(),
             prompt.to_owned(),
         ]),
+        Harness::Aider => LaunchArgs::parse(vec![
+            model.to_owned(),
+            "--yes-always".to_owned(),
+            prompt.to_owned(),
+        ]),
+        Harness::Goose => LaunchArgs::parse(vec![
+            model.to_owned(),
+            "run".to_owned(),
+            prompt.to_owned(),
+            "--interactive=false".to_owned(),
+        ]),
+        Harness::Cline => LaunchArgs::parse(vec![
+            model.to_owned(),
+            "--json".to_owned(),
+            "--auto-approve".to_owned(),
+            "true".to_owned(),
+            prompt.to_owned(),
+        ]),
+        Harness::Kilo => LaunchArgs::parse(vec![
+            model.to_owned(),
+            "run".to_owned(),
+            "--auto".to_owned(),
+            prompt.to_owned(),
+        ]),
     };
     let profiles = ProfileFilter::default();
     let smart_auto = SmartAutoFlags::default();
@@ -237,6 +263,10 @@ fn build_spec(
                 .map_err(|error| format!("cannot write pi extension: {error}"))?;
             PiLauncher::spec(endpoint, args, &extension, &profiles)
         }
+        Harness::Aider => OpenAiLauncher::aider(endpoint, args),
+        Harness::Goose => OpenAiLauncher::goose(endpoint, args),
+        Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, args),
+        Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, args),
     };
     let (program, args, env) = launch.command_parts();
     let mut env = env.to_vec();
@@ -526,6 +556,10 @@ mod tests {
             Harness::Opencode,
             Harness::CopilotCli,
             Harness::Pi,
+            Harness::Aider,
+            Harness::Goose,
+            Harness::Cline,
+            Harness::Kilo,
         ] {
             let spec = build_spec(harness, &endpoint, "local/m", "fix it", home.path()).unwrap();
             assert_eq!(
@@ -536,6 +570,10 @@ mod tests {
                     Harness::Opencode => "opencode",
                     Harness::CopilotCli => "copilot",
                     Harness::Pi => "pi",
+                    Harness::Aider => "aider",
+                    Harness::Goose => "goose",
+                    Harness::Cline => "cline",
+                    Harness::Kilo => "kilo",
                 }
             );
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
@@ -545,6 +583,10 @@ mod tests {
                 Harness::Opencode => vec!["run"],
                 Harness::CopilotCli => vec!["--yolo"],
                 Harness::Pi => vec!["--print"],
+                Harness::Aider => vec!["--yes-always"],
+                Harness::Goose => vec!["--interactive=false"],
+                Harness::Cline => vec!["--auto-approve", "true"],
+                Harness::Kilo => vec!["--auto"],
             };
             assert!(
                 spec.args

@@ -6,15 +6,23 @@ pub enum Harness {
     Opencode,
     CopilotCli,
     Pi,
+    Aider,
+    Goose,
+    Cline,
+    Kilo,
 }
 
 impl Harness {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 9] = [
         Self::Claude,
         Self::Codex,
         Self::Opencode,
         Self::CopilotCli,
         Self::Pi,
+        Self::Aider,
+        Self::Goose,
+        Self::Cline,
+        Self::Kilo,
     ];
 
     /// The harness that `llm-hub <command>` names, if any.
@@ -34,6 +42,10 @@ impl Harness {
             Self::Opencode => "opencode",
             Self::CopilotCli => "copilot-cli",
             Self::Pi => "pi",
+            Self::Aider => "aider",
+            Self::Goose => "goose",
+            Self::Cline => "cline",
+            Self::Kilo => "kilo",
         }
     }
 }
