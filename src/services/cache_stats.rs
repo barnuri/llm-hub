@@ -363,6 +363,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 
@@ -600,6 +602,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            traceparent: None,
+            task_id: None,
         };
         store.record(&old).unwrap();
         old.ts_ms = 2 * HOUR_MS;

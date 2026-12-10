@@ -30,5 +30,7 @@ RUN --mount=type=cache,id=llm-hub-cargo-registry,target=/usr/local/cargo/registr
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --link --from=builder /llm-hub /llm-hub
 EXPOSE 8410
-ENV LLM_HUB_BIND=0.0.0.0
+ENV LLM_HUB_BIND=0.0.0.0 \
+    LLM_HUB_HEADLESS=true \
+    LLM_HUB_CONFIG_READONLY=true
 ENTRYPOINT ["/llm-hub"]

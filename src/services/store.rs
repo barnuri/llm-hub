@@ -346,6 +346,16 @@ impl Store {
                 CONSTRAINT ck_attempt_outcomes_source CHECK (source IN ('heuristic', 'review', 'client'))
             );
             CREATE INDEX IF NOT EXISTS idx_attempt_outcomes_ts ON attempt_outcomes(ts_ms);
+            CREATE TABLE IF NOT EXISTS task_model_outcomes (
+                task_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                passed INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                updated_ms INTEGER NOT NULL,
+                PRIMARY KEY (task_id, model)
+            );
+            CREATE INDEX IF NOT EXISTS idx_task_model_outcomes_updated
+                ON task_model_outcomes(updated_ms);
             CREATE TABLE IF NOT EXISTS install_settings (
                 name TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -460,8 +470,8 @@ impl Store {
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
                             routed_by, attempt, role, cache_write_source, uncached_input_tokens,
-                            cache_uncached_input_tokens
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+                            cache_uncached_input_tokens, traceparent, task_id
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -482,7 +492,9 @@ impl Store {
                             outcome.role.as_deref(),
                             row.cache_write_source.as_str(),
                             db_i64(row.uncached_input_tokens),
-                            row.cache_uncached_input_tokens.map(db_i64)
+                            row.cache_uncached_input_tokens.map(db_i64),
+                            outcome.traceparent.as_deref(),
+                            outcome.task_id.as_deref()
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1096,6 +1108,80 @@ impl Store {
         Ok(())
     }
 
+    /// Records one task/model outcome and returns its cumulative pass/fail totals.
+    pub fn save_task_model_outcome(
+        &self,
+        task_id: &str,
+        model: &str,
+        passed: bool,
+        ts_ms: u64,
+    ) -> Result<(u32, u32), String> {
+        let Store::Sqlite(conn) = self else {
+            return Err("task outcomes require sqlite persistence".to_owned());
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        guard
+            .execute(
+                "INSERT INTO task_model_outcomes (task_id, model, passed, failed, updated_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(task_id, model) DO UPDATE SET
+                   passed = task_model_outcomes.passed + excluded.passed,
+                   failed = task_model_outcomes.failed + excluded.failed,
+                   updated_ms = excluded.updated_ms",
+                rusqlite::params![
+                    task_id,
+                    model,
+                    i64::from(passed),
+                    i64::from(!passed),
+                    db_i64(ts_ms)
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        guard
+            .query_row(
+                "SELECT passed, failed FROM task_model_outcomes WHERE task_id = ?1 AND model = ?2",
+                rusqlite::params![task_id, model],
+                |row| {
+                    Ok((
+                        u32::try_from(row.get::<_, i64>(0)?).unwrap_or(u32::MAX),
+                        u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+                    ))
+                },
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    /// Bounded task/model scores for the latest 10,000 updated pairs in the last 30 days.
+    pub fn task_model_scores(&self, since_ms: u64) -> Result<HashMap<String, i8>, String> {
+        let Store::Sqlite(conn) = self else {
+            return Ok(HashMap::new());
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT task_id, model, passed, failed FROM task_model_outcomes
+                 WHERE updated_ms >= ?1 ORDER BY updated_ms DESC LIMIT 10000",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([db_i64(since_ms)], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut scores = HashMap::new();
+        for row in rows.flatten() {
+            let (task_id, model, passed, failed) = row;
+            let balance = i8::try_from(passed.saturating_sub(failed).clamp(-2, 2)).unwrap_or(0);
+            scores.insert(format!("{task_id}\0{model}"), balance);
+        }
+        Ok(scores)
+    }
+
     /// Stored outcomes for `attempts`, keyed by attempt. Unknown attempts are absent.
     pub fn load_attempt_outcomes(
         &self,
@@ -1197,7 +1283,8 @@ impl Store {
                 let mut sql = String::from(
                     "SELECT model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, ts_ms, error, client, session_id, worker,
-                            routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens
+                            routed_by, attempt, role, uncached_input_tokens, cache_uncached_input_tokens,
+                            traceparent, task_id
                      FROM requests WHERE 1=1",
                 );
                 let mut params: Vec<rusqlite::types::Value> = Vec::new();
@@ -2528,6 +2615,11 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
     )?;
     add("attempt", "ALTER TABLE requests ADD COLUMN attempt TEXT")?;
     add(
+        "traceparent",
+        "ALTER TABLE requests ADD COLUMN traceparent TEXT",
+    )?;
+    add("task_id", "ALTER TABLE requests ADD COLUMN task_id TEXT")?;
+    add(
         "role",
         "ALTER TABLE requests ADD COLUMN role TEXT CONSTRAINT ck_requests_role CHECK (role IS NULL OR role IN ('planning', 'investigation', 'implementation', 'validation', 'conversation'))",
     )?;
@@ -2606,6 +2698,8 @@ fn map_request_outcome(r: &rusqlite::Row<'_>) -> rusqlite::Result<RequestOutcome
         routed_by: r.get::<_, Option<String>>(14).unwrap_or(None),
         attempt: r.get::<_, Option<String>>(15).unwrap_or(None),
         role: r.get::<_, Option<String>>(16).unwrap_or(None),
+        traceparent: r.get::<_, Option<String>>(19).unwrap_or(None),
+        task_id: r.get::<_, Option<String>>(20).unwrap_or(None),
     })
 }
 
@@ -2629,6 +2723,8 @@ fn request_outcome_from_usage_row(row: &UsageRow) -> RequestOutcome {
         routed_by: None,
         attempt: None,
         role: None,
+        traceparent: None,
+        task_id: None,
     }
 }
 
@@ -2697,6 +2793,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            traceparent: None,
+            task_id: None,
         }
     }
 
@@ -3438,6 +3536,41 @@ mod tests {
         assert_eq!(outcomes[0].role.as_deref(), Some("investigation"));
         assert_eq!(outcomes[1].attempt, None);
         assert_eq!(outcomes[1].role, None);
+    }
+
+    #[test]
+    fn trace_and_task_metadata_round_trip_on_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metadata.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let mut outcome = sample_outcome();
+        outcome.traceparent =
+            Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".into());
+        outcome.task_id = Some("task-42".into());
+        store.record(&outcome).unwrap();
+
+        let outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
+        assert_eq!(outcomes[0].traceparent, outcome.traceparent);
+        assert_eq!(outcomes[0].task_id, outcome.task_id);
+    }
+
+    #[test]
+    fn task_model_outcomes_accumulate_and_bound_scores() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("outcomes.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+
+        store
+            .save_task_model_outcome("task-1", "acme/model", true, now_ms())
+            .unwrap();
+        for offset in 1..=5 {
+            store
+                .save_task_model_outcome("task-1", "acme/model", false, now_ms() + offset)
+                .unwrap();
+        }
+
+        let scores = store.task_model_scores(0).unwrap();
+        assert_eq!(scores.get("task-1\0acme/model"), Some(&-2));
     }
 
     #[test]
@@ -4393,6 +4526,8 @@ mod tier_role_tests {
             routed_by: routed_by.map(Into::into),
             attempt: attempt.map(Into::into),
             role: role.map(Into::into),
+            traceparent: None,
+            task_id: None,
         }
     }
 

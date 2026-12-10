@@ -2780,6 +2780,57 @@
         }
       }
     },
+    "/api/outcomes": {
+      "post": {
+        "tags": [
+          "smart-auto"
+        ],
+        "summary": "Report task model outcome",
+        "operationId": "report_task_outcome",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskOutcomeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/profiles": {
       "get": {
         "tags": [
@@ -5934,6 +5985,28 @@
           "engine": {
             "type": "string",
             "description": "The engine name: `llama` or `mistralrs`."
+          }
+        }
+      },
+      "TaskOutcomeBody": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "model",
+          "outcome"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Qualified model id, for example `copilot/claude-sonnet-4-5`."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`pass` records success; `fail` records failure."
+          },
+          "task_id": {
+            "type": "string",
+            "description": "The bounded task identifier used on routed requests."
           }
         }
       },

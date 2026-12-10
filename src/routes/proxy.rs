@@ -118,7 +118,10 @@ const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
 const HEADER_COPILOT_SESSION_TOKEN: &str = "copilot-session-token";
 /// Claude Code names its conversation in this request header.
 const HEADER_CLAUDE_CODE_SESSION_ID: &str = "x-claude-code-session-id";
+const HEADER_TRACEPARENT: &str = "traceparent";
+const HEADER_TASK_ID: &str = "x-llm-hub-task";
 const CLAUDE_CODE_SESSION_ID_MAX_LEN: usize = 128;
+const TASK_ID_MAX_LEN: usize = 128;
 const IDENTITY_ENCODING: &str = "identity";
 /// Copilot's Claude model ids, as sent upstream.
 const CLAUDE_MODEL_PREFIX: &str = "claude";
@@ -144,6 +147,13 @@ const JSON_CONTENT_TYPE: &str = "application/json";
 /// The glob that matches every model of a profile.
 const EVERY_MODEL_GLOB: &str = "*";
 static NO_BODY: Value = Value::Null;
+
+#[derive(Clone, Debug, Default)]
+struct RequestMetadata {
+    traceparent: Option<String>,
+    task_id: Option<String>,
+}
+
 /// The status codes that count as a success for Smart Auto affinity.
 const SUCCESS_STATUS_RANGE: std::ops::Range<u16> = 200..300;
 
@@ -330,6 +340,10 @@ pub(crate) async fn attempt_loop(
     }
     let client = client_signature(headers);
     let session_id = claude_code_session_id(headers);
+    let metadata = RequestMetadata {
+        traceparent: traceparent(headers),
+        task_id: task_id(headers),
+    };
     // The Smart Auto template already holds the worker key of the caller's worker id, else its session.
     let worker = smart
         .as_ref()
@@ -632,6 +646,7 @@ pub(crate) async fn attempt_loop(
                                 transition.filter(|_| succeeded),
                                 routed_by.clone(),
                                 request_state.clone(),
+                                metadata.clone(),
                             )
                             .await?
                         }
@@ -653,6 +668,7 @@ pub(crate) async fn attempt_loop(
                                 routed_by.clone(),
                                 stream_lease,
                                 request_state.clone(),
+                                metadata.clone(),
                             )
                             .await
                         }
@@ -711,6 +727,7 @@ pub(crate) async fn attempt_loop(
                     worker.clone(),
                     session_id.clone(),
                     routed_by.clone(),
+                    metadata.clone(),
                     selection.as_ref(),
                     LogPaths {
                         client: client_path,
@@ -739,6 +756,7 @@ pub(crate) async fn attempt_loop(
                     worker.clone(),
                     session_id.clone(),
                     routed_by.clone(),
+                    metadata.clone(),
                     selection.as_ref(),
                     LogPaths {
                         client: client_path,
@@ -1078,6 +1096,8 @@ fn resolve_hub(
         anchor,
         &usage,
         &live.signals,
+        task_id(headers).as_deref(),
+        &state.task_model_scores(),
         requested,
         Instant::now(),
     )
@@ -1208,6 +1228,8 @@ fn resolve_hub(
         &taken,
         &usage,
         &live.signals,
+        task_id(headers).as_deref(),
+        &state.task_model_scores(),
         IMPLICIT_FALLBACKS,
     ));
     Ok(HubResolution::Concrete {
@@ -2202,11 +2224,44 @@ fn claude_code_session_id(headers: &HeaderMap) -> Option<String> {
         .get(HEADER_CLAUDE_CODE_SESSION_ID)
         .or_else(|| headers.get(crate::consts::HEADER_SESSION_ID))?
         .as_bytes();
-    let valid = (1..=CLAUDE_CODE_SESSION_ID_MAX_LEN).contains(&value.len())
+    valid_identifier(value, CLAUDE_CODE_SESSION_ID_MAX_LEN)
+        .then(|| String::from_utf8_lossy(value).into_owned())
+}
+
+fn valid_identifier(value: &[u8], max_len: usize) -> bool {
+    (1..=max_len).contains(&value.len())
         && value
             .iter()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    valid.then(|| String::from_utf8_lossy(value).into_owned())
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn task_id(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(HEADER_TASK_ID)?.as_bytes();
+    valid_identifier(value, TASK_ID_MAX_LEN).then(|| String::from_utf8_lossy(value).into_owned())
+}
+
+fn traceparent(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(HEADER_TRACEPARENT)?.to_str().ok()?;
+    let mut parts = value.split('-');
+    let version = parts.next()?;
+    let trace_id = parts.next()?;
+    let parent_id = parts.next()?;
+    let flags = parts.next()?;
+    if parts.next().is_some()
+        || version.len() != 2
+        || version == "ff"
+        || trace_id.len() != 32
+        || trace_id.bytes().all(|b| b == b'0')
+        || parent_id.len() != 16
+        || parent_id.bytes().all(|b| b == b'0')
+        || flags.len() != 2
+        || ![version, trace_id, parent_id, flags]
+            .iter()
+            .all(|part| part.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    Some(value.to_ascii_lowercase())
 }
 
 /// The salted worker key for the caller's Claude Code session: the same value
@@ -2268,6 +2323,7 @@ async fn deliver(
     routed_by: String,
     keep_warm: Option<KeepWarmLease>,
     request_state: Option<Arc<Extensions>>,
+    metadata: RequestMetadata,
 ) -> Response {
     let (route, plan, upstream_path) = (attempt.route, attempt.plan, attempt.path.as_str());
     let is_sse = is_event_stream(&response);
@@ -2292,6 +2348,7 @@ async fn deliver(
             prompt_body,
             routed_by,
             request_state,
+            metadata,
         )
         .await
     } else {
@@ -2314,6 +2371,7 @@ async fn deliver(
             routed_by,
             keep_warm,
             request_state,
+            metadata,
         )
     };
     if let Some(applied) = plan.header_value() {
@@ -2381,6 +2439,7 @@ async fn review_deliver(
     selection: Option<SelectionEvent>,
     routed_by: String,
     request_state: Option<Arc<Extensions>>,
+    metadata: RequestMetadata,
 ) -> Result<Response, AppError> {
     let Some(graph) = plan.review.as_ref() else {
         return Err(AppError::UpstreamUnavailable(
@@ -2511,6 +2570,8 @@ async fn review_deliver(
         routed_by: Some(routed_by),
         attempt,
         role,
+        traceparent: metadata.traceparent,
+        task_id: metadata.task_id,
     };
     if let Some(mut commit) = commit {
         commit.prefix_tokens =
@@ -2618,6 +2679,10 @@ async fn attempt_single(
         ROUTED_BY_PINNED.to_owned(),
         None,
         None,
+        RequestMetadata {
+            traceparent: traceparent(headers),
+            task_id: task_id(headers),
+        },
     ))
 }
 
@@ -3271,6 +3336,8 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         routed_by: Some(ROUTED_BY_PINNED.to_owned()),
         attempt: None,
         role: None,
+        traceparent: None,
+        task_id: None,
     };
     let cost_usd =
         crate::services::pricing::outcome_cost_parts(&state.pricing_book(), &outcome).total();
@@ -3964,6 +4031,7 @@ fn build_response(
     routed_by: String,
     keep_warm: Option<KeepWarmLease>,
     request_state: Option<Arc<Extensions>>,
+    metadata: RequestMetadata,
 ) -> Response {
     let status = upstream.status();
     let limit_model =
@@ -4015,6 +4083,8 @@ fn build_response(
         routed_by: Some(routed_by),
         attempt,
         role,
+        traceparent: metadata.traceparent,
+        task_id: metadata.task_id,
     };
 
     let (summary_sender, summary_receiver) = tokio::sync::oneshot::channel::<StreamSummary>();
@@ -4586,6 +4656,7 @@ async fn build_anthropic_response(
     prompt_body: Option<Bytes>,
     routed_by: String,
     request_state: Option<Arc<Extensions>>,
+    metadata: RequestMetadata,
 ) -> Response {
     let upstream_status = upstream.status();
     let limit_model = prompt_limit_model(
@@ -4699,6 +4770,8 @@ async fn build_anthropic_response(
         routed_by: Some(routed_by),
         attempt,
         role,
+        traceparent: metadata.traceparent,
+        task_id: metadata.task_id,
     };
     log_failure(
         &outcome,
@@ -4905,6 +4978,7 @@ fn record_failure(
     worker: Option<String>,
     session_id: Option<String>,
     routed_by: String,
+    metadata: RequestMetadata,
     selection: Option<&SelectionEvent>,
     paths: LogPaths<'_>,
     request_state: Option<&Arc<Extensions>>,
@@ -4930,6 +5004,8 @@ fn record_failure(
         routed_by: Some(routed_by),
         attempt,
         role,
+        traceparent: metadata.traceparent,
+        task_id: metadata.task_id,
     };
     let upstream_end = if status == 0 {
         UpstreamEnd::Error
@@ -5053,6 +5129,10 @@ async fn passthrough_oversized(
         ROUTED_BY_PINNED.to_owned(),
         None,
         None,
+        RequestMetadata {
+            traceparent: traceparent(headers),
+            task_id: task_id(headers),
+        },
     ))
 }
 
@@ -5240,6 +5320,35 @@ mod tests {
 
     use super::*;
     use crate::services::store::Store;
+
+    #[test]
+    fn request_metadata_accepts_valid_trace_and_task_headers() {
+        let trace = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_TRACEPARENT, HeaderValue::from_static(trace));
+        headers.insert(HEADER_TASK_ID, HeaderValue::from_static("task-42.prod"));
+
+        assert_eq!(traceparent(&headers).as_deref(), Some(trace));
+        assert_eq!(task_id(&headers).as_deref(), Some("task-42.prod"));
+    }
+
+    #[test]
+    fn request_metadata_rejects_invalid_headers() {
+        let cases = [
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+            "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "00-xyz92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        ];
+        for value in cases {
+            let mut headers = HeaderMap::new();
+            headers.insert(HEADER_TRACEPARENT, HeaderValue::from_static(value));
+            assert_eq!(traceparent(&headers), None, "accepted {value}");
+        }
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_TASK_ID, HeaderValue::from_static("bad task"));
+        assert_eq!(task_id(&headers), None);
+    }
 
     #[test]
     fn timeout_reason_matches_bare_and_prefixed_forms() {
