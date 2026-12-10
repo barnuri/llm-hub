@@ -233,6 +233,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
         state.store().unwrap().record(&outcome).unwrap();
         save_verdict(&state, "a1", "p/z[1m]", OutcomeCode::TestsPassed);

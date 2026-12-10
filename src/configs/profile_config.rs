@@ -51,6 +51,8 @@ pub struct ProfileConfig {
     pub provider: Option<String>,
     /// Known daily request quota from a built-in provider preset.
     pub known_quota_requests_per_day: Option<u64>,
+    /// Operator settings when this profile connects another llm-hub.
+    pub peer: Option<crate::configs::PeerConfig>,
 }
 
 impl ProfileConfig {
@@ -119,6 +121,7 @@ mod tests {
             data_policy: crate::services::data_policy::DataPolicy::default(),
             provider: None,
             known_quota_requests_per_day: None,
+            peer: None,
         }
     }
 

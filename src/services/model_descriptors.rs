@@ -209,6 +209,7 @@ mod tests {
             model_prices: HashMap::new(),
             managed: None,
             copilot,
+            peer: None,
             keep_warm: true,
             exclude_models: Vec::new(),
             first_byte_timeout_ms: None,

@@ -367,6 +367,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         }
     }
 
@@ -608,6 +609,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
         store.record(&old).unwrap();
         old.ts_ms = 2 * HOUR_MS;

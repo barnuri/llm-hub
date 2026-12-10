@@ -19,4 +19,7 @@ pub struct ProfileInput {
     pub models: Option<Vec<String>>,
     /// Globs over bare model ids to exclude from everywhere. Omitted on update => keep the current list.
     pub exclude_models: Option<Vec<String>>,
+    pub peer: Option<bool>,
+    pub peer_allow_lan: Option<bool>,
+    pub peer_smart_auto: Option<bool>,
 }

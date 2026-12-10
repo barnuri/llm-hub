@@ -274,6 +274,9 @@ pub fn apply_costs(snapshot: &mut StatsSnapshot, book: &PricingBook) {
 /// Prices one stored request at its own tier. Every per-request cost sum goes through this.
 #[must_use]
 pub fn outcome_cost_parts(book: &PricingBook, outcome: &RequestOutcome) -> CostParts {
+    if outcome.source.as_deref() == Some("peer") {
+        return CostParts::default();
+    }
     let uncached_in = outcome.uncached_input_tokens.unwrap_or_else(|| {
         split_cached_input_for(
             &outcome.model_key,
@@ -737,6 +740,7 @@ mod tests {
             model_prices,
             managed: None,
             copilot: None,
+            peer: None,
             keep_warm: true,
             exclude_models: Vec::new(),
             first_byte_timeout_ms: None,
@@ -856,6 +860,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         };
 
         let parts = outcome_cost_parts(&book, &outcome);
@@ -951,6 +956,7 @@ mod tests {
             served_provider: None,
             traceparent: None,
             task_id: None,
+            source: None,
         });
         let mut snap = registry.snapshot("live", false);
         apply_costs(&mut snap, &book);
@@ -1111,6 +1117,20 @@ mod tests {
     }
 
     #[test]
+    fn peer_outcomes_have_no_local_cost() {
+        let book = PricingBook::default();
+        let outcome = RequestOutcome {
+            profile: "peer".into(),
+            model_key: "peer/model".into(),
+            tokens_in: 1_000,
+            tokens_out: 1_000,
+            source: Some("peer".into()),
+            ..RequestOutcome::default()
+        };
+        assert_eq!(outcome_cost_parts(&book, &outcome), CostParts::default());
+    }
+
+    #[test]
     fn usd_trims_trailing_zeros() {
         assert_eq!(usd(4.0), "$4");
         assert_eq!(usd(1.75), "$1.75");
@@ -1143,6 +1163,7 @@ mod tests {
             worker: None,
             data_policy: None,
             served_provider: None,
+            source: None,
         }
     }
 
