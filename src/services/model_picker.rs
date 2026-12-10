@@ -44,7 +44,7 @@ async fn refresh_verdicts(state: &AppState) {
     let worker_state = state.clone();
     let result = tokio::task::spawn_blocking(move || {
         let store = worker_state.store()?;
-        match store.solver_verdicts(Some(now_ms().saturating_sub(USAGE_WINDOW_MS))) {
+        match store.usage_verdicts(Some(now_ms().saturating_sub(USAGE_WINDOW_MS))) {
             Ok(verdicts) => Some(tally_verdicts(&verdicts)),
             Err(error) => {
                 tracing::warn!(%error, "solver verdict refresh failed, keeping the last tally");

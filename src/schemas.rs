@@ -90,6 +90,7 @@ pub mod stage_error;
 pub mod stage_record;
 pub mod stage_reply;
 pub mod stop_reason;
+pub mod task_usage_report;
 pub mod turn_signals;
 pub mod upstream_model;
 pub mod usage_report;

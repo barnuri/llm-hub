@@ -1389,7 +1389,7 @@ async fn insights_window(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    let outcomes = store
+    let mut outcomes = store
         .filtered_outcomes(&StatsFilter {
             since_ms,
             profile: profile.clone(),
@@ -1398,11 +1398,26 @@ async fn insights_window(
             range_label: range.to_string(),
         })
         .map_err(AppError::Internal)?;
+    outcomes.extend(
+        store
+            .native_usage_outcomes(since_ms)
+            .map_err(AppError::Internal)?
+            .into_iter()
+            .filter(|outcome| {
+                profile
+                    .as_deref()
+                    .is_none_or(|wanted| outcome.profile == wanted)
+            }),
+    );
+    outcomes.sort_by_key(|outcome| outcome.ts_ms);
     let catalog = insights_catalog(state, profile.as_deref()).await;
     let book = state.pricing_book();
-    let costs = model_costs(&outcomes, &book);
+    let native_costs = store
+        .native_usage_costs(since_ms)
+        .map_err(AppError::Internal)?;
+    let costs = model_costs(&outcomes, &book, &native_costs);
     let verdicts = store
-        .solver_verdicts(since_ms)
+        .usage_verdicts(since_ms)
         .map_err(AppError::Internal)?
         .into_iter()
         .filter(|verdict| {
@@ -1428,6 +1443,7 @@ async fn insights_window(
 fn model_costs(
     outcomes: &[RequestOutcome],
     book: &crate::services::pricing::PricingBook,
+    native_costs: &HashMap<String, f64>,
 ) -> insights::ModelCosts {
     let mut costs = insights::ModelCosts::new();
     for outcome in outcomes
@@ -1440,7 +1456,12 @@ fn model_costs(
                 usd: 0.0,
                 free: book.is_local_model(&outcome.model_key),
             });
-        entry.usd += crate::services::pricing::outcome_cost_parts(book, outcome).total();
+        entry.usd += outcome
+            .traceparent
+            .as_deref()
+            .and_then(|trace_id| native_costs.get(trace_id))
+            .copied()
+            .unwrap_or_else(|| crate::services::pricing::outcome_cost_parts(book, outcome).total());
     }
     costs
 }
@@ -1601,12 +1622,25 @@ mod tests {
             outcome("llama/b", 200),
         ];
 
-        let costs = model_costs(&outcomes, &book);
+        let costs = model_costs(&outcomes, &book, &HashMap::new());
 
         assert!((costs["cloud/a"].usd - 0.002).abs() < 1e-9);
         assert!(!costs["cloud/a"].free);
         assert!(costs["llama/b"].free);
         assert!(costs["llama/b"].usd.abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn model_costs_use_reported_native_cost() {
+        let mut native = outcome("native/model", 200);
+        native.traceparent = Some("4bf92f3577b34da6a3ce929d0e0e4736".into());
+        let costs = model_costs(
+            &[native],
+            &PricingBook::default(),
+            &HashMap::from([("4bf92f3577b34da6a3ce929d0e0e4736".to_owned(), 0.01)]),
+        );
+
+        assert!((costs["native/model"].usd - 0.01).abs() < f64::EPSILON);
     }
 
     fn record(state: &AppState, outcomes: &[RequestOutcome]) -> Vec<i64> {
