@@ -530,8 +530,8 @@ pub fn render_windows_launcher(exe: &Path, cwd: &Path) -> String {
     allow(dead_code, reason = "Only the Windows service manager uses it")
 )]
 pub fn render_windows_task_xml(launcher: &Path, cwd: &Path, user: &str) -> String {
-    let launcher = xml_escape(launcher.display());
-    let cwd = xml_escape(cwd.display());
+    let launcher = xml_escape(plain_windows_path(launcher));
+    let cwd = xml_escape(plain_windows_path(cwd));
     let user = xml_escape(user);
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
@@ -606,13 +606,26 @@ fn xml_unescape(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// `canonicalize` yields a verbatim path (`\\?\C:\...` or `\\?\UNC\share`) on
+/// Windows, which `cmd.exe` cannot execute. The plain form names the same file.
+fn plain_windows_path(path: &Path) -> String {
+    let display = path.display().to_string();
+    if let Some(share) = display.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
+    match display.strip_prefix(r"\\?\") {
+        Some(rest) => rest.to_string(),
+        None => display,
+    }
+}
+
 /// A batch file expands `%NAME%` even inside quotes; `%%` is a literal `%`.
 #[cfg_attr(
     not(windows),
     allow(dead_code, reason = "Only the Windows service manager uses it")
 )]
 fn cmd_escape(path: &Path) -> String {
-    path.display().to_string().replace('%', "%%")
+    plain_windows_path(path).replace('%', "%%")
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -1173,6 +1186,42 @@ mod tests {
                 "",
             ]
         );
+    }
+
+    #[test]
+    fn windows_launcher_strips_verbatim_prefix() {
+        let out = render_windows_launcher(
+            Path::new(r"\\?\C:\hub\llm-hub.exe"),
+            Path::new(r"\\?\C:\Users\me\hub data"),
+        );
+
+        assert!(!out.contains(r"\\?\"));
+        assert!(
+            out.contains(r#""C:\hub\llm-hub.exe" >> "C:\Users\me\hub data\logs\llm-hub.log" 2>&1"#)
+        );
+    }
+
+    #[test]
+    fn windows_launcher_strips_verbatim_unc_prefix() {
+        let out = render_windows_launcher(
+            Path::new(r"\\?\UNC\server\share\llm-hub.exe"),
+            Path::new(r"C:\hub"),
+        );
+
+        assert!(!out.contains(r"\\?\UNC\"));
+        assert!(out.contains(r#""\\server\share\llm-hub.exe""#));
+    }
+
+    #[test]
+    fn windows_task_xml_strips_verbatim_prefix() {
+        let out = render_windows_task_xml(
+            Path::new(r"\\?\C:\Users\me\AppData\Local\llm-hub\llm-hub-service.cmd"),
+            Path::new(r"\\?\C:\hub"),
+            r"DESKTOP\me",
+        );
+
+        assert!(!out.contains(r"\\?\C:\"));
+        assert!(out.contains(r"<WorkingDirectory>C:\hub</WorkingDirectory>"));
     }
 
     #[test]
