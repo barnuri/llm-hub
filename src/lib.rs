@@ -736,6 +736,9 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(routes::opencode::catalog_with_window_cap))
         .route("/v1/models/{*id}", get(routes::proxy::get_model_by_id))
         .routes(routes!(admin::list_profiles, admin::upsert_profile))
+        .routes(routes!(admin::add_provider))
+        .routes(routes!(admin::test_provider))
+        .routes(routes!(admin::provider_health))
         .routes(routes!(admin::set_local_model_engine))
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))
@@ -1470,6 +1473,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
             traceparent: None,
             task_id: None,
         });

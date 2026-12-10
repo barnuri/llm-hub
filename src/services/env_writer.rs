@@ -109,6 +109,19 @@ pub fn upsert_profile(
             profile.exclude_models.join(","),
         ));
     }
+    new_vars.push((
+        format!("{upper}_DATA_POLICY"),
+        profile.data_policy.as_str().to_owned(),
+    ));
+    if let Some(provider) = &profile.provider {
+        new_vars.push((format!("{upper}_PROVIDER"), provider.clone()));
+    }
+    if let Some(quota) = profile.known_quota_requests_per_day {
+        new_vars.push((
+            format!("{upper}_KNOWN_QUOTA_REQUESTS_PER_DAY"),
+            quota.to_string(),
+        ));
+    }
     for (key, value) in new_vars {
         lines.push(format!("{PREFIX}{key}={value}"));
     }
@@ -299,6 +312,9 @@ mod tests {
             budget_monthly_usd: None,
             quota_cooldown: None,
             bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
         }
     }
 

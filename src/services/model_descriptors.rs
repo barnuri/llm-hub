@@ -217,6 +217,9 @@ mod tests {
             budget_monthly_usd: None,
             quota_cooldown: None,
             bedrock_chat_cache: None,
+            data_policy: crate::services::data_policy::DataPolicy::default(),
+            provider: None,
+            known_quota_requests_per_day: None,
         }
     }
 

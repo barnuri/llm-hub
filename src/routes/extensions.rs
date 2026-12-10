@@ -110,9 +110,9 @@ mod tests {
     async fn list_shows_every_extension_with_its_rules() {
         let Json(list) = list(State(state("upstream-limits"))).await;
 
-        assert_eq!(list.extensions.len(), 7);
-        assert_eq!(list.extensions[3].disabled_by, Some(DisabledBy::Env));
-        assert_eq!(list.extensions[5].rules.as_ref().unwrap().len(), 2);
+        assert_eq!(list.extensions.len(), 8);
+        assert_eq!(list.extensions[4].disabled_by, Some(DisabledBy::Env));
+        assert_eq!(list.extensions[6].rules.as_ref().unwrap().len(), 2);
     }
 
     #[tokio::test]
@@ -122,12 +122,12 @@ mod tests {
         let Json(off) = set_extension(State(state.clone()), Path("team-gate".into()), input(false))
             .await
             .unwrap();
-        assert_eq!(off.extensions[4].disabled_by, Some(DisabledBy::Ui));
+        assert_eq!(off.extensions[5].disabled_by, Some(DisabledBy::Ui));
         assert!(!state.extensions().names().contains(&"team-gate"));
         let Json(rule_off) = set_rule(State(state.clone()), Path("tag".into()), input(false))
             .await
             .unwrap();
-        let rules = rule_off.extensions[5].rules.as_ref().unwrap();
+        let rules = rule_off.extensions[6].rules.as_ref().unwrap();
         assert_eq!(rules[1].disabled_by, Some(DisabledBy::Ui));
 
         for (result, expected) in [

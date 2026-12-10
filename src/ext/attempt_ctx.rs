@@ -14,6 +14,7 @@ pub struct AttemptCtx<'a> {
     api: Api,
     client_path: &'a str,
     upstream_path: &'a str,
+    data_policy: crate::services::data_policy::DataPolicy,
     headers: Cow<'a, HeaderMap>,
     body: JsonBody,
     state: &'a mut Extensions,
@@ -28,6 +29,7 @@ pub(crate) struct AttemptTarget<'a> {
     pub api: Api,
     pub client_path: &'a str,
     pub upstream_path: &'a str,
+    pub data_policy: crate::services::data_policy::DataPolicy,
 }
 
 impl<'a> AttemptCtx<'a> {
@@ -43,6 +45,7 @@ impl<'a> AttemptCtx<'a> {
             api: target.api,
             client_path: target.client_path,
             upstream_path: target.upstream_path,
+            data_policy: target.data_policy,
             headers: Cow::Borrowed(headers),
             body: JsonBody::new(body),
             state,
@@ -87,6 +90,12 @@ impl<'a> AttemptCtx<'a> {
     #[must_use]
     pub fn upstream_path(&self) -> &str {
         self.upstream_path
+    }
+
+    /// The provider data policy for this attempt.
+    #[must_use]
+    pub fn data_policy(&self) -> crate::services::data_policy::DataPolicy {
+        self.data_policy
     }
 
     /// The headers for this attempt, before the hub adds upstream auth and removes its control headers.
@@ -154,6 +163,7 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         }
     }
 

@@ -390,6 +390,7 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         };
         let mut ctx = AttemptCtx::new(target, &headers, Bytes::new(), &mut state);
         set.attempt(&mut ctx)
@@ -728,6 +729,7 @@ mod tests {
             running.names(),
             [
                 "copilot-context-code",
+                "data-policy",
                 "payload-too-large",
                 "local-not-ready",
                 "team-gate",
@@ -745,13 +747,14 @@ mod tests {
             api: Api::Chat,
             client_path: "/v1/chat/completions",
             upstream_path: "/chat/completions",
+            data_policy: crate::services::data_policy::DataPolicy::default(),
         };
         let mut ctx = AttemptCtx::new(target, &headers, Bytes::new(), &mut state);
         running.attempt(&mut ctx);
         assert!(ctx.into_parts().0.is_none(), "the rule `tag` is off");
 
         let restored = full.filtered(&toggles(&[]));
-        assert_eq!(restored.names().len(), 6);
+        assert_eq!(restored.names().len(), 7);
         assert_eq!(restored.rules().unwrap().len(), 2);
         assert!(restored.hooks().is_some());
     }
@@ -760,7 +763,7 @@ mod tests {
     fn turning_the_rules_off_removes_the_rules_extension() {
         let running = sample_set().filtered(&toggles(&["rules", "team-*"]));
 
-        assert_eq!(running.names().len(), 4);
+        assert_eq!(running.names().len(), 5);
         assert!(running.hooks().is_some());
     }
 
@@ -782,8 +785,8 @@ mod tests {
         let kinds = set.kinds();
 
         assert_eq!(kinds[0], ("copilot-context-code", ExtensionKind::Builtin));
-        assert_eq!(kinds[4], ("team-gate", ExtensionKind::Library));
-        assert_eq!(kinds[5], ("rules", ExtensionKind::Rules));
+        assert_eq!(kinds[5], ("team-gate", ExtensionKind::Library));
+        assert_eq!(kinds[6], ("rules", ExtensionKind::Rules));
         assert_eq!(
             ExtensionSet::new(vec![Arc::new(Silent)]).kinds(),
             [("silent", ExtensionKind::Library)]

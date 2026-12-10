@@ -49,6 +49,13 @@ use crate::services::store::{StatsFilter, TierRoleRow, hash_key, now_ms};
 use crate::utils::hex::to_hex;
 use crate::utils::time::elapsed_ms;
 
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ProviderInput {
+    pub provider: String,
+    pub api_key: String,
+    pub name: Option<String>,
+}
+
 /// Liveness probe. Needs no key.
 #[utoipa::path(get, path = "/healthz", tag = "system", summary = "Liveness", security(()),
     responses((status = 200, description = "The text `ok`", body = String)))]
@@ -311,6 +318,16 @@ fn upsert_profile_apply(
     env_file: &Path,
     reload: impl Fn(&AppState) -> Result<(), AppError>,
 ) -> Result<Json<Value>, AppError> {
+    upsert_profile_apply_with_metadata(state, input, None, env_file, reload)
+}
+
+fn upsert_profile_apply_with_metadata(
+    state: &AppState,
+    input: ProfileInput,
+    metadata: Option<&crate::services::provider_presets::ProviderPreset>,
+    env_file: &Path,
+    reload: impl Fn(&AppState) -> Result<(), AppError>,
+) -> Result<Json<Value>, AppError> {
     let config = state.config();
     if config.config_readonly {
         return Err(AppError::ReadOnly);
@@ -371,6 +388,16 @@ fn upsert_profile_apply(
         budget_monthly_usd: existing.and_then(|p| p.budget_monthly_usd),
         quota_cooldown: existing.and_then(|p| p.quota_cooldown),
         bedrock_chat_cache: existing.and_then(|p| p.bedrock_chat_cache),
+        data_policy: metadata
+            .map(|preset| preset.policy)
+            .or_else(|| existing.map(|profile| profile.data_policy))
+            .unwrap_or_default(),
+        provider: metadata
+            .map(|preset| preset.name.to_owned())
+            .or_else(|| existing.and_then(|profile| profile.provider.clone())),
+        known_quota_requests_per_day: metadata
+            .and_then(|preset| preset.requests_per_day)
+            .or_else(|| existing.and_then(|profile| profile.known_quota_requests_per_day)),
     };
     if !profile.base_url.starts_with("http://") && !profile.base_url.starts_with("https://") {
         return Err(AppError::BadRequest(
@@ -385,6 +412,74 @@ fn upsert_profile_apply(
     env_writer::upsert_profile(env_file, &profile, &names).map_err(AppError::Internal)?;
     reload(state)?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[utoipa::path(get, path = "/api/providers/health", tag = "providers", summary = "Provider health and quota", responses((status = 200, description = "Cached provider health and quota rows", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn provider_health(State(state): State<AppState>) -> Json<Value> {
+    Json(crate::services::provider_health::health(&state))
+}
+
+#[utoipa::path(post, path = "/api/providers", tag = "providers", summary = "Add a preset provider", request_body(content = ProviderInput, description = "Provider preset and API key", content_type = "application/json"), responses((status = 200, description = "The saved provider profile", body = Object), (status = 400, description = "Unknown provider or invalid input.", body = ErrorBody), (status = 403, description = "Config is read-only.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn add_provider(
+    State(state): State<AppState>,
+    Json(input): Json<ProviderInput>,
+) -> Result<Json<Value>, AppError> {
+    let env_file = state
+        .runtime()
+        .writable_env_file()
+        .map_err(|_| AppError::ReadOnly)?;
+    add_provider_in(&state, input, env_file, reload_config)
+}
+
+fn add_provider_in(
+    state: &AppState,
+    input: ProviderInput,
+    env_file: &Path,
+    reload: impl Fn(&AppState) -> Result<(), AppError>,
+) -> Result<Json<Value>, AppError> {
+    let preset = crate::services::provider_presets::find(&input.provider)
+        .ok_or_else(|| AppError::BadRequest(format!("unknown provider: {}", input.provider)))?;
+    let mut profile = preset.profile(input.api_key);
+    if let Some(name) = input.name {
+        name.trim().clone_into(&mut profile.name);
+    }
+    let name = profile.name.clone();
+    let _saved = upsert_profile_apply_with_metadata(
+        state,
+        ProfileInput {
+            name: name.clone(),
+            display_name: profile.display_name,
+            base_url: profile.base_url,
+            api_key: Some(profile.api_key),
+            headers: Some(profile.extra_headers.into_iter().collect()),
+            timeout_ms: profile.timeout_ms,
+            enabled: Some(profile.enabled),
+            keep_warm: Some(profile.keep_warm),
+            models: Some(profile.static_models),
+            exclude_models: Some(profile.exclude_models),
+        },
+        Some(preset),
+        env_file,
+        reload,
+    )?;
+    let config = state.config();
+    let saved = config.profile(&name).ok_or_else(|| {
+        AppError::Internal(format!("saved provider profile {name} was not loaded"))
+    })?;
+    Ok(Json(json!({
+        "ok": true,
+        "provider": preset.name,
+        "profile": saved.name,
+        "data_policy": saved.data_policy.as_str(),
+    })))
+}
+
+#[utoipa::path(post, path = "/api/providers/{name}/test", tag = "providers", summary = "Test a provider upstream", params(("name" = String, Path, description = "Provider profile name")), responses((status = 200, description = "Test result with status and latency", body = Object), (status = 404, description = "Not found.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn test_provider(
+    state: State<AppState>,
+    name: UrlPath<String>,
+) -> Result<Json<Value>, AppError> {
+    test_profile(state, name).await
 }
 
 #[utoipa::path(post, path = "/api/fallbacks", tag = "profiles", summary = "Set the default fallback chain", request_body(content = FallbacksInput, description = "Ordered model ids", content_type = "application/json"), responses((status = 200, description = "Saved", body = Object), (status = 400, description = "Invalid request.", body = ErrorBody), (status = 403, description = "Config is read-only (LLM_HUB_CONFIG_READONLY=true).", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
@@ -1506,6 +1601,7 @@ mod tests {
     use crate::routes::models::MODELS_PATH;
     use crate::services::copilot_headers::HEADER_API_VERSION;
     use crate::services::credential_store::CredentialStore;
+    use crate::services::data_policy::DataPolicy;
     use crate::services::fake_gh_cli::FakeGhCli;
     use crate::services::gh_cli::GhOutcome;
     use crate::services::memory_credential_store::MemoryCredentialStore;
@@ -1596,6 +1692,8 @@ mod tests {
             routed_by: None,
             attempt: None,
             role: None,
+            data_policy: None,
+            served_provider: None,
             traceparent: None,
             task_id: None,
         }
@@ -1959,6 +2057,43 @@ mod tests {
         assert_eq!(groq["copilot"], false);
         assert_eq!(groq["running"], false);
         assert_eq!(body["auth_enabled"], true);
+    }
+
+    #[test]
+    fn add_provider_uses_preset_metadata_and_rejects_unknown_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_file(&dir, &[]);
+        let state = state_with(&[], None);
+
+        let Json(body) = add_provider_in(
+            &state,
+            ProviderInput {
+                provider: "zen".into(),
+                api_key: "secret".into(),
+                name: Some("private-zen".into()),
+            },
+            &env,
+            reload_from(&env),
+        )
+        .unwrap();
+
+        assert_eq!(body["provider"], "zen");
+        assert_eq!(body["profile"], "private-zen");
+        let saved = state.config().profile("private-zen").unwrap().clone();
+        assert_eq!(saved.data_policy, DataPolicy::NoTrain);
+        assert_eq!(saved.provider.as_deref(), Some("zen"));
+        let error = add_provider_in(
+            &state,
+            ProviderInput {
+                provider: "unknown".into(),
+                api_key: "secret".into(),
+                name: None,
+            },
+            &env,
+            reload_from(&env),
+        )
+        .unwrap_err();
+        assert!(matches!(error, AppError::BadRequest(_)));
     }
 
     #[test]

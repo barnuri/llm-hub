@@ -183,6 +183,22 @@ mod tests {
     #[test]
     fn committed_spec_passes_openapi_parser_if_available() {
         let Ok(bunx) = which_bunx() else { return };
+        let Some(home) = std::env::var_os("HOME") else {
+            return;
+        };
+        let cache = std::path::PathBuf::from(home).join(".bun/install/cache");
+        let Ok(entries) = std::fs::read_dir(cache) else {
+            return;
+        };
+        let has_cached_parser = entries.filter_map(Result::ok).any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("apidevtools+swagger-cli")
+        });
+        if !has_cached_parser {
+            return;
+        }
         let out = std::process::Command::new(bunx)
             .args(["--bun", "@apidevtools/swagger-cli", "validate", SPEC_FILE])
             .output();
@@ -191,7 +207,9 @@ mod tests {
             + &String::from_utf8_lossy(&out.stderr);
         // No network or registry: skip rather than fail.
         if !out.status.success()
-            && (text.contains("downloading package manifest") || text.contains("registry"))
+            && (text.contains("downloading package manifest")
+                || text.contains("downloading tarball")
+                || text.contains("registry"))
         {
             return;
         }
