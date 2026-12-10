@@ -4,6 +4,9 @@ A profile is one upstream. Its routing id is the profile name, and its models ap
 `/v1/models` as `<profile>/<model>`. Every per-profile variable is in
 [Configuration](configuration.md#per-profile).
 
+With `LLM_HUB_HEADLESS=true`, the hub reads profiles from the process environment only, since it
+reads no `.env` file. Set every `LLM_HUB_<NAME>_*` variable in the environment.
+
 ## OpenAI-compatible profiles
 
 Each `LLM_HUB_<NAME>_BASE_URL` makes one profile. `<NAME>` is the profile name in upper case,

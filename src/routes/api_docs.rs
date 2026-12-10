@@ -74,7 +74,8 @@ impl Modify for HubSecurity {
         title = "llm-hub",
         description = "Single-binary LLM proxy. One port speaks OpenAI chat completions, OpenAI Responses and Anthropic Messages, and routes by `<profile>/<model>`. \
 The `/api/*` routes feed the dashboard. The dashboard itself (any other GET path) is a web UI and is not part of this document.\n\n\
-Auth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `/api/*`, `/openapi.json` and `/api-docs` request needs a key. With neither, auth is off and any or no key is accepted. `/healthz` never needs a key.",
+Auth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `/api/*`, `/openapi.json` and `/api-docs` request needs a key. With neither, auth is off and any or no key is accepted. `/healthz` never needs a key.\n\n\
+Headless: with `LLM_HUB_HEADLESS=true` the hub reads configuration from its process environment only. Config writes under `/api/*` return 403.",
         license(name = "MIT", identifier = "MIT"),
     ),
     paths(crate::routes::admin::healthz, crate::routes::proxy::get_model_by_id, proxy_get, proxy_post, proxy_put, proxy_patch, proxy_delete),
@@ -224,6 +225,14 @@ mod tests {
                     .find(|c| c.is_file())
             })
             .ok_or(())
+    }
+
+    #[test]
+    fn spec_documents_headless_mode() {
+        let (_, spec) = generate();
+        let description = spec["info"]["description"].as_str().unwrap();
+        assert!(description.contains("LLM_HUB_HEADLESS=true"));
+        assert!(description.contains("Config writes under `/api/*` return 403"));
     }
 
     #[test]
