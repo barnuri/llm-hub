@@ -27,6 +27,9 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/api/profiles` | Create or update a profile in `.env`. | key |
 | DELETE | `/api/profiles/{name}` | Delete a profile from `.env`. | key |
 | POST | `/api/profiles/{name}/test` | Test a profile's upstream. | key |
+| POST | `/api/providers` | Add a provider preset. Body: `provider`, `api_key`, optional `name`. | key |
+| POST | `/api/providers/{name}/test` | Test a saved provider profile. | key |
+| GET | `/api/providers/health` | Cached provider health, quotas, cooldowns, data policy and per-model metrics. | key |
 | POST | `/api/fallbacks` | Set the default fallback chain. See [Fallbacks](fallbacks-and-transforms.md#fallbacks). | key |
 | POST | `/api/local/models/{profile}/{model}/gate` | Run one local model gate in the background. Body: optional `engine` (`llama` or `mistralrs`; defaults to the registry engine). Returns 202, or 409 while that model is running or gated. | key |
 | GET | `/api/local/gate` | Latest gate records from the tuner map, keyed by `profile/model/engine`. | key |
@@ -38,7 +41,8 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | GET | `/api/smart-auto/history` | Smart Auto selection events after `since_seq`. Query: `workflow`, `worker`, `since_seq`, `limit`. See [Smart Auto](smart-auto.md#current-selection-and-history). | key |
 | GET | `/api/smart-auto/decisions` | Recent Smart Auto routes. Query: `limit`. See [Smart Auto](smart-auto.md#current-selection-and-history). | key |
 | GET | `/api/smart-auto/health` | What Smart Auto measured per model: failures, cooldown, error rate, speed, and the cost scores. See [Live signals](smart-auto.md#live-signals). | key |
-| GET | `/api/stats` | Request stats. Query: `range` (`live` default, `1d`, `7d`, `30d`, `all`), `profile`, `model`. | key |
+| POST | `/api/outcomes` | Record a task and model outcome. Body: `task_id`, `model`, `passed`. | key |
+| GET | `/api/stats` | Request stats. Query: `range` (`live` default, `1d`, `7d`, `30d`, `all`), `profile`, `model`. Rows include `data_policy`, `served_provider`, `traceparent` and `task_id` when present. | key |
 | GET | `/api/usage` | Usage history with costs. Needs persistence. | key |
 | GET | `/api/live` | Server-sent events: one `data:` line per finished request, as a usage row, with a `: keep-alive` comment every 15 s. Keep-warm pings are skipped. | key |
 | GET | `/api/errors` | Failed requests: `recent` rows and `groups` by normalized signature (ids, long numbers, timestamps and URL query strings masked; every 402 or "budget exceeded" reason is the one group `budget_exceeded`). Query: `range` (default `7d`). Needs persistence. | key |
@@ -71,7 +75,7 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | GET | `/api-docs/` | Interactive Swagger UI, assets embedded. | key |
 | GET | any other path | The web UI. | none |
 
-`POST /api/profiles`, `DELETE /api/profiles/{name}`, `POST /api/fallbacks`,
+`POST /api/profiles`, `POST /api/providers`, `DELETE /api/profiles/{name}`, `POST /api/fallbacks`,
 `POST /api/update/install`, `POST /api/update/auto` and `POST /api/update/schedule` fail while
 `LLM_HUB_CONFIG_READONLY=true`. The `/api/update/auto` and `/api/update/schedule` writes also fail
 when their process environment variables are set.
@@ -86,11 +90,64 @@ when their process environment variables are set.
 | `X-LLM-Hub-Retry-On` | request | Statuses that trigger a retry, for example `429,503`. |
 | `X-LLM-Hub-System-Prompt-Mode` | request | See [Request transforms](fallbacks-and-transforms.md#request-transforms). |
 | `X-LLM-Hub-Reasoning-Strip` | request | See [Request transforms](fallbacks-and-transforms.md#request-transforms). |
+| `X-LLM-Hub-Data-Policy` | request | Set to `no-train` to allow only matching provider profiles. The header is optional. The hub filters the primary and all fallbacks. |
+| `traceparent` | request | A valid W3C trace context. Invalid values are not stored or forwarded. |
+| `X-LLM-Hub-Task` | request | A task id made from 1–128 ASCII letters, digits, `.`, `_`, `-` or `/`. |
 | `X-LLM-Hub-Model` | response | The model that served the request. |
 | `X-LLM-Hub-Attempts` | response | Each attempt with its status. |
 | `X-LLM-Hub-Transforms` | response | The transforms that fired. Absent when none fired. |
 | `X-LLM-Hub-Auto-Pick`, `X-LLM-Hub-Auto-Reason` | response | See [Seeing the pick](copilot-auto.md#seeing-the-pick). |
 | `X-LLM-Hub-Smart-Auto-*` | request and response | Smart Auto policy, worker identity and the route. Stripped before the upstream. See [Smart Auto](smart-auto.md#request-headers). |
+
+The hub stores `traceparent` and `X-LLM-Hub-Task` with the request row. It does not forward either
+header to the upstream. Request rows also record the serving provider's data policy and stable
+provider name.
+
+## Provider setup responses
+
+`POST /api/providers` returns:
+
+```json
+{"ok":true,"provider":"zen","profile":"private-zen","data_policy":"no-train"}
+```
+
+The preset names are `cerebras`, `openrouter-free`, `mistral`, `zen` and `kilo`. The `name` input
+is optional. A missing or unknown provider policy reads as `may-train`.
+
+`POST /api/providers/{name}/test` uses the existing profile test route. Its result contains `ok`,
+`status`, `latency_ms` and model details when the upstream answered.
+
+`GET /api/providers/health` returns an object with a `providers` array. Each provider row has:
+
+```json
+{
+  "name": "zen",
+  "profile": "private-zen",
+  "display_name": "OpenCode Zen",
+  "enabled": true,
+  "healthy": true,
+  "data_policy": "no-train",
+  "remaining_requests": null,
+  "remaining_tokens": null,
+  "reset_at": null,
+  "cooled_for_ms": 0,
+  "cooled_until_ms": null,
+  "cooldown_reason": null,
+  "models": []
+}
+```
+
+## Task outcomes
+
+`POST /api/outcomes` records a pass or failure for one task and model:
+
+```json
+{"task_id":"issue-42","model":"profile/model","passed":true}
+```
+
+A task id can contain 1–128 ASCII letters, digits, `.`, `_`, `-` or `/`. The model must match a
+known model id. A later report updates the stored pass or fail count. Smart Auto uses these counts
+when it selects the model for the same task id.
 
 ## Hub authentication
 
