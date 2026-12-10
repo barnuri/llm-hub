@@ -1,7 +1,7 @@
 # Coding agents
 
-Five commands start a coding agent (a harness) against the hub. The table of commands is in the
-[README](../README.md#harness-commands).
+The hub can launch coding agents, also called harnesses, against its OpenAI-compatible endpoint.
+The table of commands is in the [README](../README.md#harness-commands).
 
 ## Shared rules
 
@@ -138,10 +138,25 @@ The extension reads `/v1/models` and registers an `llm-hub` provider. The comman
 `LLM_HUB_URL` and `LLM_HUB_API_KEY`, then runs
 `pi -e <extension> [--model llm-hub/<model>] <args>`.
 
+## Other coding agents
+
+The shared OpenAI launcher supports these harnesses:
+
+| Command | Harness | Default executable | Default model behavior |
+|---|---|---|---|
+| `llm-hub aider` | Aider | `aider` | Uses the named model, or `hub/smart-auto-balance`. |
+| `llm-hub goose` | Goose | `goose` | Sets an OpenAI provider through the Goose config for each run. |
+| `llm-hub cline` | Cline CLI | `cline` | Passes the hub model and OpenAI-compatible endpoint. |
+| `llm-hub kilo` | Kilo CLI | `kilo` | Passes the hub model and endpoint to the Kilo CLI. |
+
+The launcher supports Aider, Goose, Cline and Kilo. It sets the connection variables required by
+the selected harness. The harness must already be installed and authenticated if it needs a
+separate login. The launcher performs the shared health check before it starts the harness.
+
 ## Persistent setup: llm-hub setup
 
-`llm-hub setup <claude|codex|opencode|copilot-cli|pi> [--dry-run]` writes the harness's user
-config, so the plain command talks to the hub with no `llm-hub` in front. It reads the hub at
+`llm-hub setup <aider|claude|cline|codex|goose|kilo|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
+so the plain command talks to the hub with no `llm-hub` in front. It reads the hub at
 `LLM_HUB_URL` and `LLM_HUB_API_KEY`, like the launch commands, and stops when the hub does not
 answer. It merges into an existing file and keeps keys it does not own, writes through a temp file
 and a rename, and prints the path. A second run with the same hub changes nothing. `--dry-run`
@@ -153,7 +168,14 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 | `codex` | `$CODEX_HOME/config.toml`, else `~/.codex/config.toml` | `model_provider = "llm_hub"` and a `[model_providers.llm_hub]` table (`wire_api = "responses"`), each in a block marked `# >>> llm-hub`. A rerun replaces only those blocks and any top-level `model_provider` key. |
 | `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | `env.OPENCODE_MODELS_URL` and `env.LLM_HUB_API_KEY` in the shared service's `service.json`, so the service loads the hub catalog. The catalog carries the models and the hub's `/v1` address, so `opencode.json` and `opencode.jsonc` need no `llm-hub` entry: setup removes the `provider.llm-hub` block that earlier versions wrote there and keeps every other setting, comment and symlink. |
 | `copilot-cli` | none | Copilot CLI takes its provider from the environment only. The command prints the `export` lines and writes nothing. |
+| `aider` | none | Prints `OPENAI_BASE_URL` and `OPENAI_API_KEY` lines for your shell profile. |
+| `goose` | none | Prints `GOOSE_PROVIDER__TYPE`, `GOOSE_PROVIDER__HOST`, `GOOSE_PROVIDER__API_KEY` and `GOOSE_MODEL` lines for your shell profile. |
+| `cline` | `$CLINE_CONFIG_DIR/settings.json`, else `~/.config/cline/settings.json` | Hub endpoint, key and `hub/smart-auto-balance`. |
+| `kilo` | `$XDG_CONFIG_HOME/kilo/kilo.jsonc`, else `~/.config/kilo/kilo.jsonc` | Hub provider with the endpoint and key. |
 | `pi` | `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` | The `llm-hub` provider with every hub model, with the limits the launcher extension uses. |
+
+For Aider and Goose, `--dry-run` prints the same environment setup as a normal run. Those commands
+do not write a user config file.
 
 Profile and Smart Auto flags do not apply: the files hold no per-run headers.
 OpenCode setup accepts JSON with comments and trailing commas. Invalid configuration stays untouched.
