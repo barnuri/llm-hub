@@ -223,6 +223,8 @@ mod tests {
                     routed_by: None,
                     attempt: None,
                     role: None,
+                    traceparent: None,
+                    task_id: None,
                 })
                 .unwrap();
         }
@@ -287,6 +289,8 @@ mod tests {
                     routed_by: None,
                     attempt: None,
                     role: None,
+                    traceparent: None,
+                    task_id: None,
                 })
                 .unwrap();
         }
