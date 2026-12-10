@@ -23,6 +23,54 @@ LLM_HUB_GROQ_API_KEY=gsk_...
 If an upstream has no `/v1/models`, list its models in `LLM_HUB_<NAME>_MODELS`. An upstream that
 does not answer contributes its static list, or nothing, and the hub logs a warning.
 
+## Free provider presets
+
+The provider API and the Setup UI can add these presets by name:
+
+| Provider | Base URL | Data policy | Known daily requests | Static model filter |
+|---|---|---|---:|---|
+| `cerebras` | `https://api.cerebras.ai/v1` | `may-train` | 14,400 | `llama-3.3-70b`, `qwen-3-32b` |
+| `openrouter-free` | `https://openrouter.ai/api/v1` | `may-train` | 200 | `:free` |
+| `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
+| `zen` | `https://opencode.ai/zen/v1` | `no-train` | not known | model discovery |
+| `kilo` | `https://api.kilo.ai/openai/v1` | `no-train` | not known | model discovery |
+
+```sh
+curl -X POST http://127.0.0.1:8888/api/providers \
+  -H 'Content-Type: application/json' \
+  -d '{"provider":"cerebras","api_key":"..."}'
+```
+
+The optional `name` field gives the profile another name. The response includes the preset name,
+the saved profile name and its data policy. The hub writes the profile to `.env` and reloads the
+configuration. The route returns 403 when configuration is read-only.
+
+## Free model groups
+
+The hub advertises `free/auto` and `free/private` when at least one enabled provider profile is
+eligible:
+
+- `free/auto` includes every enabled provider preset profile.
+- `free/private` includes only profiles tagged `no-train`.
+
+A free group builds a fallback chain from models that the provider profiles advertise. It uses the
+profile order and model order. A request to an unknown group returns 400. A group with no eligible
+model returns 503.
+
+A profile has a data policy of `no-train` or `may-train`. The hub treats a missing or unknown profile
+policy as `may-train`. Send `X-LLM-Hub-Data-Policy: no-train` to filter the primary model and every
+fallback. When no eligible model remains, the hub returns 503. The header is optional. Without it,
+the hub applies normal fallback rules.
+
+## Provider health
+
+`GET /api/providers/health` returns cached provider rows. Each row includes the provider and profile
+names, display name, enabled state, upstream health, data policy, remaining request or token quota,
+reset time, cooldown and per-model error rate, cooldown and time to first token.
+
+Quota values come from provider usage data when the hub has them. A preset can supply a known daily
+request limit as a fallback. The route does not call an upstream provider.
+
 ## GitHub Copilot
 
 A Copilot subscription can serve as a profile, so `copilot/<model>` appears in `/v1/models` and
