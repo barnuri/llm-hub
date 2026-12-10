@@ -232,7 +232,46 @@ pub fn live_server(bind: &str) -> Option<u32> {
 /// The PID of the live hub serving `bind`, including this process. An update that runs inside
 /// the hub hands over from its own process.
 pub fn running_server(bind: &str) -> Option<u32> {
-    read_pid(bind).filter(|pid| pid_alive(*pid))
+    read_pid(bind).filter(|pid| pid_alive(*pid) && pid_runs_this_exe(*pid))
+}
+
+/// Whether `pid` runs an executable with this process's file name. A stale pid
+/// file can name a recycled PID that now runs something else entirely.
+#[cfg(windows)]
+fn pid_runs_this_exe(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let Some(own) = std::env::current_exe().ok().and_then(|exe| {
+        exe.file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+    }) else {
+        return true;
+    };
+    // SAFETY: opens a query-only handle, reads the image name into a local buffer, then closes it.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return true;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut len = 1024u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &raw mut len);
+        CloseHandle(handle);
+        if ok == 0 {
+            return true;
+        }
+        let image = PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]));
+        image
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().to_lowercase() == own)
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_runs_this_exe(_pid: u32) -> bool {
+    true
 }
 
 /// Waits while a live hub serves `bind`. Under a supervisor, the caller exits after this returns,
@@ -381,6 +420,33 @@ mod tests {
         std::fs::write(pid_file(bind), "999999999\n").expect("write the pid file");
         assert_eq!(live_server(bind), None);
         let _ = std::fs::remove_file(pid_file(bind));
+    }
+
+    // A recycled PID in a stale pid file runs another executable, not a hub.
+    #[cfg(windows)]
+    #[test]
+    fn a_pid_running_another_executable_is_not_a_live_server() {
+        let bind = "127.0.0.1:19";
+        let mut other = std::process::Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .expect("start another executable");
+        std::fs::write(pid_file(bind), format!("{}\n", other.id())).expect("write the pid file");
+
+        assert!(pid_alive(other.id()));
+        assert_eq!(running_server(bind), None);
+        assert_eq!(startup(bind), Startup::Serve);
+
+        let _ = other.kill();
+        let _ = other.wait();
+        let _ = std::fs::remove_file(pid_file(bind));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_process_runs_this_exe() {
+        assert!(pid_runs_this_exe(std::process::id()));
     }
 
     #[test]
