@@ -51,7 +51,19 @@ fn add_to_config(
     }
     crate::services::env_writer::upsert_profile(env_file, &profile, &names)?;
     println!("Added peer {name} at {}", profile.base_url);
+    if let Some(warning) = no_key_warning(name, &profile.api_key) {
+        eprintln!("{warning}");
+    }
     Ok(())
+}
+
+/// The warning for a peer added without `--key`: the peer then accepts any caller that reaches its URL.
+fn no_key_warning(name: &str, key: &str) -> Option<String> {
+    key.is_empty().then(|| {
+        format!(
+            "warning: peer {name} has no key. Anyone who can reach it may use your models. Re-add it with --key K."
+        )
+    })
 }
 
 fn peer_profile(
@@ -243,6 +255,14 @@ mod tests {
         );
         assert_eq!(parse_add_flags(&[]).unwrap(), (String::new(), false, false));
         assert_eq!(masked(""), "none");
+    }
+
+    #[test]
+    fn no_key_warning_names_the_peer_only_when_the_key_is_empty() {
+        let warning = no_key_warning("remote", "").unwrap();
+        assert!(warning.contains("peer remote has no key"));
+        assert!(warning.contains("--key"));
+        assert_eq!(no_key_warning("remote", "secret"), None);
     }
 
     #[test]
