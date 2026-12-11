@@ -3915,6 +3915,19 @@ struct UpstreamRequest<'a> {
     session_token: Option<&'a str>,
 }
 
+/// The URL an attempt is sent to. A peer hub serves client-facing `/v1/...`
+/// paths, so a stripped path regains `/v1` unless its base already ends there.
+fn upstream_url(base: &str, path: &str, profile: &ProfileConfig) -> String {
+    let base_root = base.trim_end_matches('/');
+    let needs_v1 =
+        profile.peer.is_some() && !path.starts_with("/v1") && !base_root.ends_with("/v1");
+    if needs_v1 {
+        format!("{base_root}/v1{path}")
+    } else {
+        format!("{base}{path}")
+    }
+}
+
 fn prepare_peer_headers(headers: &mut HeaderMap, profile: &ProfileConfig) -> Result<(), String> {
     if profile.peer.is_none() {
         return Err(format!("profile {} is not a peer", profile.name));
@@ -3996,7 +4009,7 @@ impl UpstreamRequest<'_> {
         )
         .await?;
         let base = self.api_base.unwrap_or(&base);
-        let url = format!("{base}{}", self.upstream_path);
+        let url = upstream_url(base, self.upstream_path, self.profile);
         let headers = to_reqwest_headers(&forwarded);
         let build = |body: Bytes| {
             let mut request = self
@@ -5342,7 +5355,7 @@ async fn passthrough_oversized(
     .await
     .map_err(AppError::UpstreamUnavailable)?;
     let base = lease.as_ref().map_or(base, local_api_base);
-    let url = format!("{base}{upstream_path}");
+    let url = upstream_url(&base, upstream_path, profile);
 
     let combined = futures_util::stream::iter(vec![Ok::<Bytes, axum::Error>(buffered)]).chain(rest);
     let mut request = client
@@ -5794,6 +5807,48 @@ mod tests {
                 AppError::UpstreamUnavailable(message) if message.contains("web page, not the API")
             ),
             "{error:?}"
+        );
+    }
+
+    #[test]
+    fn peer_upstream_url_restores_v1_only_for_hub_root_bases() {
+        let peer = HubConfig::from_map(&HashMap::from([
+            (
+                "LLM_HUB_PEER_BASE_URL".to_owned(),
+                "https://peer.example".to_owned(),
+            ),
+            ("LLM_HUB_PEER_PEER".to_owned(), "true".to_owned()),
+        ]))
+        .unwrap()
+        .profiles
+        .remove(0);
+        let plain = HubConfig::from_map(&HashMap::from([(
+            "LLM_HUB_PLAIN_BASE_URL".to_owned(),
+            "https://plain.test/v1".to_owned(),
+        )]))
+        .unwrap()
+        .profiles
+        .remove(0);
+
+        assert_eq!(
+            upstream_url("https://peer.example", "/chat/completions", &peer),
+            "https://peer.example/v1/chat/completions"
+        );
+        assert_eq!(
+            upstream_url("https://peer.example/", "/chat/completions", &peer),
+            "https://peer.example/v1/chat/completions"
+        );
+        assert_eq!(
+            upstream_url("https://peer.example", "/v1/messages", &peer),
+            "https://peer.example/v1/messages"
+        );
+        assert_eq!(
+            upstream_url("https://peer.example/v1", "/chat/completions", &peer),
+            "https://peer.example/v1/chat/completions"
+        );
+        assert_eq!(
+            upstream_url("https://plain.test/v1", "/chat/completions", &plain),
+            "https://plain.test/v1/chat/completions"
         );
     }
 

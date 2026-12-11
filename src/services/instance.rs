@@ -265,13 +265,25 @@ pub(crate) fn pid_runs_this_exe(pid: u32) -> bool {
         let image = PathBuf::from(String::from_utf16_lossy(&buffer[..len as usize]));
         image
             .file_name()
-            .is_some_and(|name| name.to_string_lossy().to_lowercase() == own)
+            .is_some_and(|name| exe_file_names_match(&name.to_string_lossy(), &own))
     }
 }
 
 #[cfg(not(windows))]
 pub(crate) fn pid_runs_this_exe(_pid: u32) -> bool {
     true
+}
+
+/// Whether an executable file name is this hub's, counting the `llm-hub.old.exe`
+/// a renamed-aside running binary carries until its replacement takes over.
+#[cfg(windows)]
+fn exe_file_names_match(image: &str, own: &str) -> bool {
+    let image = image.to_lowercase();
+    let own = own.to_lowercase();
+    image == own
+        || image
+            .strip_suffix(".old.exe")
+            .is_some_and(|stem| format!("{stem}.exe") == own)
 }
 
 /// Waits while a live hub serves `bind`. Under a supervisor, the caller exits after this returns,
@@ -467,6 +479,15 @@ mod tests {
     #[test]
     fn this_process_runs_this_exe() {
         assert!(pid_runs_this_exe(std::process::id()));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_renamed_aside_binary_still_counts_as_this_exe() {
+        assert!(exe_file_names_match("llm-hub.exe", "llm-hub.exe"));
+        assert!(exe_file_names_match("LLM-HUB.OLD.EXE", "llm-hub.exe"));
+        assert!(!exe_file_names_match("msedgewebview2.exe", "llm-hub.exe"));
+        assert!(!exe_file_names_match("llm-hub.old.exe", "other.exe"));
     }
 
     #[cfg(windows)]
