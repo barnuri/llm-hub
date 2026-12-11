@@ -375,8 +375,9 @@ fn upsert_profile_apply_with_metadata(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     let base_url = if let Some(peer) = &peer {
-        crate::configs::PeerConfig::normalize_url(&input.base_url, peer.allow_lan)
-            .map_err(AppError::BadRequest)?
+        let origin = crate::configs::PeerConfig::normalize_url(&input.base_url, peer.allow_lan)
+            .map_err(AppError::BadRequest)?;
+        crate::configs::PeerConfig::api_base_url(&origin)
     } else {
         input.base_url.trim().trim_end_matches('/').to_string()
     };
@@ -784,6 +785,8 @@ pub async fn test_profile(
             "latency_ms": elapsed_ms(started),
             "models": snapshot.models,
             "message": snapshot.message,
+            "smoke_status": snapshot.smoke_status,
+            "smoke_message": snapshot.smoke_message,
         })));
     }
     if let Some(local) = &profile.local {

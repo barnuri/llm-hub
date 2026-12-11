@@ -64,7 +64,7 @@ fn peer_profile(
     ProfileConfig {
         name: name.into(),
         display_name: Some(name.into()),
-        base_url: base_url.into(),
+        base_url: PeerConfig::api_base_url(base_url),
         api_key,
         extra_headers: Vec::new(),
         timeout_ms: None,
@@ -185,7 +185,14 @@ async fn test(name: &str) -> Result<(), String> {
 
 fn test_result(name: &str, snapshot: &peer::PeerSnapshot) -> Result<(), String> {
     if snapshot.reachable {
-        println!("{name}: reachable, {} models", snapshot.models.len());
+        let smoke = snapshot
+            .smoke_message
+            .as_deref()
+            .unwrap_or("smoke SKIP: peer has no models");
+        println!(
+            "{name}: reachable, {} models, {smoke}",
+            snapshot.models.len()
+        );
         Ok(())
     } else {
         Err(format!("{name}: {}", snapshot.message))
@@ -296,6 +303,12 @@ mod tests {
             ..peer::PeerSnapshot::default()
         };
         assert!(test_result("remote", &reachable).is_ok());
+        let mut no_models = reachable;
+        no_models.models.clear();
+        no_models.model_count = 0;
+        no_models.smoke_status = None;
+        no_models.smoke_message = Some("smoke SKIP: peer has no models".into());
+        assert!(test_result("remote", &no_models).is_ok());
         assert_eq!(
             test_result("remote", &peer::PeerSnapshot::failed("offline")).unwrap_err(),
             "remote: offline"
@@ -319,7 +332,7 @@ mod tests {
         );
         assert_eq!(profile.name, "remote");
         assert_eq!(profile.display_name.as_deref(), Some("remote"));
-        assert_eq!(profile.base_url, "https://peer.example");
+        assert_eq!(profile.base_url, "https://peer.example/v1");
         assert_eq!(profile.api_key, "secret");
         assert_eq!(profile.provider.as_deref(), Some("remote"));
         assert_eq!(
@@ -382,7 +395,7 @@ mod tests {
         let lines = peer_lines(&config).unwrap();
         assert_eq!(
             lines,
-            ["remote\thttps://peer.example\tsmart-auto=true\tkey=set"]
+            ["remote\thttps://peer.example/v1\tsmart-auto=true\tkey=set"]
         );
         assert!(!lines[0].contains("secret"));
     }

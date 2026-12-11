@@ -20,6 +20,8 @@ pub struct PeerSnapshot {
     pub models: Vec<String>,
     pub model_policies: HashMap<String, DataPolicy>,
     pub provider_health: Vec<Value>,
+    pub smoke_status: Option<u16>,
+    pub smoke_message: Option<String>,
 }
 
 impl PeerSnapshot {
@@ -57,13 +59,19 @@ pub async fn probe(client: &reqwest::Client, profile: &ProfileConfig) -> PeerSna
     let Some(peer) = &profile.peer else {
         return PeerSnapshot::failed("profile is not a peer");
     };
-    let base_url =
-        match crate::configs::PeerConfig::normalize_url(&profile.base_url, peer.allow_lan) {
-            Ok(url) => url,
-            Err(error) => return PeerSnapshot::failed(error),
-        };
+    let origin = match crate::configs::PeerConfig::normalize_url(&profile.base_url, peer.allow_lan)
+    {
+        Ok(url) => url,
+        Err(error) => return PeerSnapshot::failed(error),
+    };
+    let api_base = crate::configs::PeerConfig::api_base_url(&origin);
     let request = |path: &str| {
-        let mut request = client.get(format!("{base_url}{path}"));
+        let base = if path.starts_with("/api/") || path == "/healthz" {
+            origin.as_str()
+        } else {
+            api_base.as_str()
+        };
+        let mut request = client.get(format!("{base}{path}"));
         if !profile.api_key.is_empty() {
             request = request.bearer_auth(&profile.api_key);
         }
@@ -75,12 +83,15 @@ pub async fn probe(client: &reqwest::Client, profile: &ProfileConfig) -> PeerSna
         Ok(response) => return PeerSnapshot::failed(status_message("healthz", response.status())),
         Err(error) => return PeerSnapshot::failed(format!("peer health check failed: {error}")),
     };
-    let models_response = match request("/v1/models").send().await {
+    let models_response = match request("/models").send().await {
         Ok(response) => response,
         Err(error) => return PeerSnapshot::failed(format!("peer model check failed: {error}")),
     };
     if !models_response.status().is_success() {
         return PeerSnapshot::failed(status_message("/v1/models", models_response.status()));
+    }
+    if is_html_response(&models_response) {
+        return PeerSnapshot::failed(html_response_message("/v1/models"));
     }
     let models = match models_response.json::<ModelsResponse>().await {
         Ok(body) => body
@@ -92,6 +103,11 @@ pub async fn probe(client: &reqwest::Client, profile: &ProfileConfig) -> PeerSna
             return PeerSnapshot::failed(format!("peer model response is invalid: {error}"));
         }
     };
+    let (smoke_status, smoke_message) =
+        match smoke_test(client, profile, &api_base, models.first()).await {
+            Ok(result) => result,
+            Err(error) => return PeerSnapshot::failed(error),
+        };
     let provider_health = match request("/api/providers/health").send().await {
         Ok(response) if response.status().is_success() => response
             .json::<Value>()
@@ -108,6 +124,43 @@ pub async fn probe(client: &reqwest::Client, profile: &ProfileConfig) -> PeerSna
         model_policies: policies_from_health(&provider_health, &models),
         models,
         provider_health,
+        smoke_status,
+        smoke_message,
+    }
+}
+
+async fn smoke_test(
+    client: &reqwest::Client,
+    profile: &ProfileConfig,
+    api_base: &str,
+    model: Option<&String>,
+) -> Result<(Option<u16>, Option<String>), String> {
+    let Some(model) = model else {
+        return Ok((None, Some("smoke SKIP: peer has no models".to_string())));
+    };
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": "hi"}],
+        "max_tokens": 1,
+        "stream": false
+    });
+    let mut smoke = client
+        .post(format!("{api_base}/chat/completions"))
+        .json(&body)
+        .timeout(Duration::from_secs(8));
+    if !profile.api_key.is_empty() {
+        smoke = smoke.bearer_auth(&profile.api_key);
+    }
+    match smoke.send().await {
+        Ok(response) if is_html_response(&response) => {
+            Err(html_response_message("/v1/chat/completions"))
+        }
+        Ok(response) if response.status().is_success() => Ok((
+            Some(response.status().as_u16()),
+            Some(format!("smoke PASS ({})", response.status())),
+        )),
+        Ok(response) => Err(status_message("/v1/chat/completions", response.status())),
+        Err(error) => Err(format!("peer smoke call failed: {error}")),
     }
 }
 
@@ -148,6 +201,25 @@ fn provider_owns_model(row: &Value, qualified: &str, bare: &str) -> bool {
             .get("profile")
             .and_then(Value::as_str)
             .is_some_and(|profile| qualified.starts_with(&format!("{profile}/")))
+}
+
+pub(crate) fn is_html_response(response: &reqwest::Response) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value
+                .split(';')
+                .next()
+                .unwrap_or(value)
+                .trim()
+                .eq_ignore_ascii_case("text/html")
+        })
+}
+
+pub(crate) fn html_response_message(path: &str) -> String {
+    format!("peer {path} returned HTML; the URL points to a web page, not the API")
 }
 
 fn status_message(path: &str, status: StatusCode) -> String {
@@ -214,6 +286,15 @@ mod tests {
             })))
             .mount(&server)
             .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-1",
+                "choices": []
+            })))
+            .mount(&server)
+            .await;
         Mock::given(method("GET"))
             .and(path("/api/providers/health"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -228,6 +309,51 @@ mod tests {
         assert_eq!(snapshot.model_count, 1);
         assert_eq!(snapshot.policy_for("openai/model"), DataPolicy::NoTrain);
         assert_eq!(snapshot.provider_health.len(), 1);
+        assert_eq!(snapshot.smoke_status, Some(200));
+        assert!(
+            snapshot
+                .smoke_message
+                .as_deref()
+                .is_some_and(|m| m.contains("PASS"))
+        );
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_html_from_the_models_or_smoke_api() {
+        for html_path in ["/v1/models", "/v1/chat/completions"] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/healthz"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/v1/models"))
+                .respond_with(if html_path == "/v1/models" {
+                    ResponseTemplate::new(200).set_body_raw("<html>UI</html>", "text/html")
+                } else {
+                    ResponseTemplate::new(200).set_body_json(json!({"data": [{"id": "model"}]}))
+                })
+                .mount(&server)
+                .await;
+            if html_path == "/v1/chat/completions" {
+                Mock::given(method("POST"))
+                    .and(path("/v1/chat/completions"))
+                    .respond_with(
+                        ResponseTemplate::new(200).set_body_raw("<html>UI</html>", "text/html"),
+                    )
+                    .mount(&server)
+                    .await;
+            }
+
+            let snapshot = probe(&reqwest::Client::new(), &profile(&server.uri(), true)).await;
+            assert!(!snapshot.reachable);
+            assert!(
+                snapshot.message.contains("web page, not the API"),
+                "{html_path}: {}",
+                snapshot.message
+            );
+        }
     }
 
     #[tokio::test]
