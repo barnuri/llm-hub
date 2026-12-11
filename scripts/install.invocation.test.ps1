@@ -17,9 +17,10 @@ else {
 New-Item -ItemType Directory -Path $bin -Force | Out-Null
 
 function Invoke-Case([string] $Name, [scriptblock] $Command, [string[]] $Expected) {
+    $global:LASTEXITCODE = 0
     $output = & $Command 2>&1 6>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        throw "$Name failed with exit code $LASTEXITCODE`n$output"
+    if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) {
+        throw "$Name failed with installer exit code $global:LASTEXITCODE`n$output"
     }
     foreach ($text in $Expected) {
         if (-not $output.Contains($text)) {
