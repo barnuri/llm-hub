@@ -195,7 +195,9 @@ jobs:
           ./scripts/install.test.ps1
           ./scripts/install.invocation.test.ps1
           if (Get-Module PSScriptAnalyzer -ListAvailable) {
-            Invoke-ScriptAnalyzer -Path ./scripts/install.ps1,./scripts/install-body.ps1 -Severity Error,Warning -EnableExit
+            foreach ($script in @('./scripts/install.ps1', './scripts/install-body.ps1')) {
+              Invoke-ScriptAnalyzer -Path $script -Severity Error,Warning -EnableExit
+            }
           }
           else {
             Write-Host 'PSScriptAnalyzer is not available; static parser checks ran.'
