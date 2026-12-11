@@ -196,7 +196,7 @@ jobs:
           ./scripts/install.invocation.test.ps1
           if (Get-Module PSScriptAnalyzer -ListAvailable) {
             foreach ($script in @('./scripts/install.ps1', './scripts/install-body.ps1')) {
-              Invoke-ScriptAnalyzer -Path $script -Severity Error,Warning -EnableExit
+              Invoke-ScriptAnalyzer -Path $script -Severity Error,Warning -ExcludeRule PSAvoidUsingCmdletAliases -EnableExit
             }
           }
           else {

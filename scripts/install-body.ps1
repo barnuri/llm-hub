@@ -543,7 +543,7 @@ if ($Copilot) {
 Write-TailscaleHelp
 }
 
-function Convert-InstallerArguments([string[]] $Values) {
+function Convert-InstallerArgument([string[]] $Values) {
     $switches = @('Copilot', 'DeviceLogin', 'SkipGhLogin', 'NoService', 'ForceEnv', 'SkipInstall', 'SkipDownload', 'Uninstall', 'Purge')
     $parameters = @{}
     for ($index = 0; $index -lt $values.Count; $index++) {
@@ -568,7 +568,7 @@ function Convert-InstallerArguments([string[]] $Values) {
     return $parameters
 }
 
-function Convert-InstallerEnvironmentArguments([string] $Text) {
+function Convert-InstallerEnvironmentArgument([string] $Text) {
     $tokens = $null
     $parseErrors = $null
     [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref] $tokens, [ref] $parseErrors) | Out-Null
@@ -584,14 +584,14 @@ function Convert-InstallerEnvironmentArguments([string] $Text) {
             $value
         }
     })
-    return Convert-InstallerArguments $values
+    return Convert-InstallerArgument $values
 }
 
 $parameters = if (@($args).Count -gt 0) {
-    Convert-InstallerArguments ([string[]] $args)
+    Convert-InstallerArgument ([string[]] $args)
 }
 elseif ($env:LLM_HUB_INSTALL_ARGS) {
-    Convert-InstallerEnvironmentArguments $env:LLM_HUB_INSTALL_ARGS
+    Convert-InstallerEnvironmentArgument $env:LLM_HUB_INSTALL_ARGS
 }
 else {
     @{}
