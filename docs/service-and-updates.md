@@ -27,6 +27,15 @@ Pick one way:
   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -NoService -Dir C:\x
   ```
 
+  The same `irm | iex` form cannot accept flags after the pipeline. Set `LLM_HUB_INSTALL_ARGS`
+  before that form. The installer parses this value as arguments and does not evaluate commands
+  from it:
+
+  ```powershell
+  $env:LLM_HUB_INSTALL_ARGS = '-NoService -Dir "C:\llm hub"'
+  irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1 | iex
+  ```
+
   `-InstallDir C:\bin` and `LLM_HUB_INSTALL_DIR` override the binary folder. `-ForceEnv` replaces
   managed `.env` values. `-Copilot` mirrors the Unix installer's GitHub Copilot setup and supports
   `-Profile`, `-AuthFlow`, `-DeviceLogin`, and `-SkipGhLogin`.

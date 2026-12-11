@@ -47,7 +47,7 @@ jobs:
           echo "ui=$(has '^(ui-src/|\.github/workflows/)')" >> "$GITHUB_OUTPUT"
           # The image build reads only these paths (see the Dockerfile COPY lines).
           echo "docker=$(has '^(Dockerfile|\.dockerignore|src/|data/|ui-src/|tests/support/|build.rs|Cargo\.(toml|lock)|rust-toolchain.toml|\.github/workflows/pr.yml)')" >> "$GITHUB_OUTPUT"
-          echo "windows_install=$(has '^(scripts/install\.ps1|scripts/install\.test\.ps1|src/services/service_manager\.rs|src/consts\.rs|Cargo\.(toml|lock)|rust-toolchain\.toml|\.github/workflows/pr\.yml)')" >> "$GITHUB_OUTPUT"
+          echo "windows_install=$(has '^(scripts/install(-body)?\.ps1|scripts/install\.(test|invocation\.test)\.ps1|src/services/service_manager\.rs|src/consts\.rs|Cargo\.(toml|lock)|rust-toolchain\.toml|\.github/workflows/pr\.yml)')" >> "$GITHUB_OUTPUT"
 
   lint:
     needs: changes
@@ -193,12 +193,18 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/install.test.ps1
+          ./scripts/install.invocation.test.ps1
           if (Get-Module PSScriptAnalyzer -ListAvailable) {
-            Invoke-ScriptAnalyzer -Path ./scripts/install.ps1 -Severity Error,Warning -EnableExit
+            foreach ($script in @('./scripts/install.ps1', './scripts/install-body.ps1')) {
+              Invoke-ScriptAnalyzer -Path $script -Severity Error,Warning -ExcludeRule PSAvoidUsingCmdletAliases -EnableExit
+            }
           }
           else {
             Write-Host 'PSScriptAnalyzer is not available; static parser checks ran.'
           }
+      - name: Test invocation forms in PowerShell 5.1
+        shell: powershell
+        run: ./scripts/install.invocation.test.ps1
       - name: Install and run service
         shell: pwsh
         run: |
