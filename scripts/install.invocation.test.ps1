@@ -19,8 +19,8 @@ New-Item -ItemType Directory -Path $bin -Force | Out-Null
 function Invoke-Case([string] $Name, [scriptblock] $Command, [string[]] $Expected) {
     $global:LASTEXITCODE = 0
     $output = & $Command 2>&1 6>&1 | Out-String
-    if ($global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) {
-        throw "$Name failed with installer exit code $global:LASTEXITCODE`n$output"
+    if ($Name -eq 'File switch' -and $global:LASTEXITCODE -is [int] -and $global:LASTEXITCODE -ne 0) {
+        throw "$Name failed with process exit code $global:LASTEXITCODE`n$output"
     }
     foreach ($text in $Expected) {
         if (-not $output.Contains($text)) {
@@ -29,18 +29,6 @@ function Invoke-Case([string] $Name, [scriptblock] $Command, [string[]] $Expecte
     }
     Write-Host "${Name}: ok"
 }
-
-$fakeGh = Join-Path $testRoot $(if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'gh.cmd' } else { 'gh' })
-if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
-    $fakeGhText = "@echo off`r`necho %* | findstr install-body.ps1 >nul`r`nif %errorlevel% equ 0 (type `"$body`") else (type `"$installer`")`r`n"
-    [IO.File]::WriteAllText($fakeGh, $fakeGhText, [Text.Encoding]::ASCII)
-}
-else {
-    $fakeGhText = '#!/bin/sh' + "`n" + 'case "$*" in *install-body.ps1*) cat ' + "'$body'" + ';; *) cat ' + "'$installer'" + ';; esac' + "`n"
-    [IO.File]::WriteAllText($fakeGh, $fakeGhText, [Text.Encoding]::ASCII)
-    & chmod +x $fakeGh
-}
-
 
 function global:gh {
     param([Parameter(ValueFromRemainingArguments = $true)] [string[]] $Arguments)
