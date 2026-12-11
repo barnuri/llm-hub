@@ -41,12 +41,6 @@ else {
     & chmod +x $fakeGh
 }
 
-$irmAlias = Get-Alias irm -ErrorAction SilentlyContinue
-Remove-Item Alias:irm -Force -ErrorAction SilentlyContinue
-function global:irm {
-    param([string] $Uri)
-    Get-Content -LiteralPath $body -Raw
-}
 
 function global:gh {
     param([Parameter(ValueFromRemainingArguments = $true)] [string[]] $Arguments)
@@ -54,10 +48,12 @@ function global:gh {
 }
 
 $oldFlags = $env:LLM_HUB_INSTALL_ARGS
+$oldBody = $env:LLM_HUB_INSTALL_BODY
 $oldPath = $env:Path
 try {
     $env:Path = "$testRoot$([IO.Path]::PathSeparator)$oldPath"
     $env:LLM_HUB_INSTALL_ARGS = "-SkipInstall -InstallDir '$bin' -Dir '$settings' -NoService"
+    $env:LLM_HUB_INSTALL_BODY = $body
     Invoke-Case 'irm pipeline' { Get-Content -LiteralPath $installer -Raw | Invoke-Expression } @('Done.', 'skipped (-NoService)')
 
     $env:LLM_HUB_INSTALL_ARGS = "-SkipInstall -InstallDir '$bin' -Dir '$settings' -NoService"
@@ -71,10 +67,9 @@ try {
 }
 finally {
     $env:LLM_HUB_INSTALL_ARGS = $oldFlags
+    $env:LLM_HUB_INSTALL_BODY = $oldBody
     $env:Path = $oldPath
-    Remove-Item Function:\global:irm -Force -ErrorAction SilentlyContinue
     Remove-Item Function:\global:gh -Force -ErrorAction SilentlyContinue
-    if ($irmAlias) { Set-Alias irm $irmAlias.Definition -Scope Global -Force }
     Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction SilentlyContinue
 }
 

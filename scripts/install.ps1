@@ -1,1 +1,1 @@
-if ($PSScriptRoot) { & (Join-Path $PSScriptRoot 'install-body.ps1') @args } else { & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install-body.ps1))) @args }
+if ($env:LLM_HUB_INSTALL_BODY) { & ([scriptblock]::Create((Get-Content -LiteralPath $env:LLM_HUB_INSTALL_BODY -Raw))) @args } elseif ($PSScriptRoot) { & (Join-Path $PSScriptRoot 'install-body.ps1') @args } else { & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install-body.ps1))) @args }
