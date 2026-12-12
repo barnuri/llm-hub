@@ -2,30 +2,35 @@ use std::path::{Path, PathBuf};
 
 use crate::consts::{ENV_FILE, LOGS_DIR, SERVICE_BIND, SERVICE_LABEL, SERVICE_NAME, SERVICE_PORT};
 use crate::services::store::DEFAULT_SQLITE_PATH;
-
-/// `ping -n 3` waits about two seconds, so a hub that keeps crashing does not spin.
-const WINDOWS_RESTART_DELAY_PINGS: u32 = 3;
+pub use crate::services::win_service::{AdminOptions, InstallOptions};
 
 /// `llm-hub service install`: registers the hub as an always-on background
 /// service for the current user — launchd `LaunchAgent` on macOS, systemd user
-/// unit on Linux, Task Scheduler task on Windows. The definition captures the
+/// unit on Linux, a real Windows service (SCM) on Windows. The definition captures the
 /// current executable path and working directory (so `.env` is found) and
 /// sets `LLM_HUB_SERVICE=1` so auto-update knows a supervisor will restart us.
 /// A reinstall keeps the installed working directory while it holds the hub's
 /// data; `here` makes the current directory the working directory instead.
-pub fn install(here: bool) -> Result<(), String> {
+pub fn install(opts: &InstallOptions) -> Result<(), String> {
     let resolved = crate::utils::exe::current_exe_resolved().map_err(|e| e.to_string())?;
     let exe = crate::utils::exe::stable_service_exe(&resolved);
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-    let dir = service_working_dir(&cwd, platform::installed_working_dir(), here);
+    let dir = service_working_dir(&cwd, platform::installed_working_dir(), opts.here);
     if dir != cwd {
         println!(
             "keeping the service working directory {}; run `llm-hub service install --here` from another folder to move it",
             dir.display()
         );
     }
+    #[cfg(windows)]
+    if opts.dry_run {
+        return platform::dry_run(&exe, &dir, opts);
+    }
     std::fs::create_dir_all(dir.join(LOGS_DIR))
         .map_err(|e| format!("cannot create logs dir: {e}"))?;
+    #[cfg(windows)]
+    return platform::install(&exe, &dir, opts);
+    #[cfg(not(windows))]
     platform::install(&exe, &dir)
 }
 
@@ -75,7 +80,7 @@ fn systemd_working_dir(unit: &str) -> Option<PathBuf> {
     not(windows),
     allow(dead_code, reason = "Only the Windows service manager uses it")
 )]
-fn windows_task_working_dir(xml: &[u8]) -> Option<PathBuf> {
+pub(crate) fn windows_task_working_dir(xml: &[u8]) -> Option<PathBuf> {
     let units: Vec<u16> = xml
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
@@ -88,12 +93,29 @@ fn windows_task_working_dir(xml: &[u8]) -> Option<PathBuf> {
         .map(|dir| PathBuf::from(xml_unescape(dir)))
 }
 
-pub fn uninstall() -> Result<(), String> {
+pub fn uninstall(opts: &AdminOptions) -> Result<(), String> {
+    #[cfg(windows)]
+    if platform::admin_gate(opts, "remove")? {
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    let _ = opts;
     platform::uninstall()
 }
 
 pub fn status() -> Result<(), String> {
     platform::status()
+}
+
+/// `llm-hub service run`: the entry the Windows service manager starts.
+pub fn run_service(run: crate::services::win_service::RunArgs) -> Result<(), String> {
+    #[cfg(windows)]
+    return platform::run_service(run);
+    #[cfg(not(windows))]
+    {
+        let _ = run;
+        Err("service run is only available on Windows".to_string())
+    }
 }
 
 /// `llm-hub service restart`: restarts the installed service through its service manager. The
@@ -104,6 +126,17 @@ pub fn restart() -> Result<(), String> {
         return Err("service is not installed; run `llm-hub service install`".to_string());
     }
     platform::restart()
+}
+
+/// `llm-hub service restart` with its command-line flags (`--elevate`, `--dry-run` on Windows).
+pub fn restart_with(opts: &AdminOptions) -> Result<(), String> {
+    #[cfg(windows)]
+    if platform::admin_gate(opts, "restart")? {
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    let _ = opts;
+    restart()
 }
 
 pub async fn ensure_installed_service() -> Result<bool, String> {
@@ -498,96 +531,6 @@ fn uninstall_launchd_agent(
     Ok(())
 }
 
-/// The script a Windows logon task runs. It restarts the hub whenever it
-/// exits, as launchd `KeepAlive` and systemd `Restart=always` do: Task
-/// Scheduler only restarts a task that fails to start.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "Only the Windows service manager uses it")
-)]
-pub fn render_windows_launcher(exe: &Path, cwd: &Path) -> String {
-    let exe = cmd_escape(exe);
-    let cwd = cmd_escape(cwd);
-    [
-        "@echo off".to_string(),
-        format!("cd /d \"{cwd}\""),
-        "set LLM_HUB_SERVICE=1".to_string(),
-        format!("set LLM_HUB_PORT={SERVICE_PORT}"),
-        format!("set LLM_HUB_BIND={SERVICE_BIND}"),
-        ":run".to_string(),
-        format!("\"{exe}\" >> \"{cwd}\\logs\\llm-hub.log\" 2>&1"),
-        format!("ping -n {WINDOWS_RESTART_DELAY_PINGS} 127.0.0.1 >nul"),
-        "goto run".to_string(),
-        String::new(),
-    ]
-    .join("\r\n")
-}
-
-/// A logon task for `user` alone, which a standard user may register without
-/// admin rights. `StopExisting` makes `schtasks /Run` replace a running instance.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "Only the Windows service manager uses it")
-)]
-pub fn render_windows_task_xml(launcher: &Path, cwd: &Path, user: &str) -> String {
-    let launcher = xml_escape(plain_windows_path(launcher));
-    let cwd = xml_escape(plain_windows_path(cwd));
-    let user = xml_escape(user);
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo>
-    <Description>llm-hub LLM proxy</Description>
-  </RegistrationInfo>
-  <Triggers>
-    <LogonTrigger>
-      <Enabled>true</Enabled>
-      <UserId>{user}</UserId>
-    </LogonTrigger>
-  </Triggers>
-  <Principals>
-    <Principal id="Author">
-      <UserId>{user}</UserId>
-      <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
-    </Principal>
-  </Principals>
-  <Settings>
-    <MultipleInstancesPolicy>StopExisting</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <RestartOnFailure>
-      <Interval>PT1M</Interval>
-      <Count>3</Count>
-    </RestartOnFailure>
-  </Settings>
-  <Actions Context="Author">
-    <Exec>
-      <Command>cmd.exe</Command>
-      <Arguments>/d /c ""{launcher}""</Arguments>
-      <WorkingDirectory>{cwd}</WorkingDirectory>
-    </Exec>
-  </Actions>
-</Task>
-"#
-    )
-}
-
-/// `schtasks /XML` reads the encoding Task Scheduler exports: UTF-16LE with a BOM.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "Only the Windows service manager uses it")
-)]
-pub fn encode_utf16le_with_bom(text: &str) -> Vec<u8> {
-    const BOM: u16 = 0xFEFF;
-    std::iter::once(BOM)
-        .chain(text.encode_utf16())
-        .flat_map(u16::to_le_bytes)
-        .collect()
-}
-
 fn xml_escape(text: impl std::fmt::Display) -> String {
     text.to_string()
         .replace('&', "&amp;")
@@ -608,7 +551,7 @@ fn xml_unescape(text: &str) -> String {
 
 /// `canonicalize` yields a verbatim path (`\\?\C:\...` or `\\?\UNC\share`) on
 /// Windows, which `cmd.exe` cannot execute. The plain form names the same file.
-fn plain_windows_path(path: &Path) -> String {
+pub(crate) fn plain_windows_path(path: &Path) -> String {
     let display = path.display().to_string();
     if let Some(share) = display.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{share}");
@@ -619,17 +562,8 @@ fn plain_windows_path(path: &Path) -> String {
     }
 }
 
-/// A batch file expands `%NAME%` even inside quotes; `%%` is a literal `%`.
-#[cfg_attr(
-    not(windows),
-    allow(dead_code, reason = "Only the Windows service manager uses it")
-)]
-fn cmd_escape(path: &Path) -> String {
-    plain_windows_path(path).replace('%', "%%")
-}
-
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn run(program: &str, args: &[&str]) -> Result<(), String> {
+pub(crate) fn run(program: &str, args: &[&str]) -> Result<(), String> {
     println!("running: {program} {}", args.join(" "));
     let status = std::process::Command::new(program)
         .args(args)
@@ -857,134 +791,7 @@ mod platform {
 }
 
 #[cfg(windows)]
-mod platform {
-    use std::path::{Path, PathBuf};
-
-    use crate::consts::SERVICE_NAME;
-
-    use super::{encode_utf16le_with_bom, render_windows_launcher, render_windows_task_xml, run};
-
-    pub fn install(exe: &Path, cwd: &Path) -> Result<(), String> {
-        let launcher = launcher_path()?;
-        if let Some(dir) = launcher.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&launcher, render_windows_launcher(exe, cwd)).map_err(|e| e.to_string())?;
-        println!("wrote {}", launcher.display());
-        let task = launcher.with_extension("xml");
-        let xml = render_windows_task_xml(&launcher, cwd, &current_user()?);
-        std::fs::write(&task, encode_utf16le_with_bom(&xml)).map_err(|e| e.to_string())?;
-        println!("wrote {}", task.display());
-        let task_arg = task.display().to_string();
-        run(
-            "schtasks",
-            &["/Create", "/TN", SERVICE_NAME, "/XML", &task_arg, "/F"],
-        )?;
-        stop_running_hub();
-        run("schtasks", &["/Run", "/TN", SERVICE_NAME])?;
-        println!("service {SERVICE_NAME} installed and running");
-        Ok(())
-    }
-
-    /// The installed task's `<WorkingDirectory>`, if one is installed and readable.
-    pub fn installed_working_dir() -> Option<PathBuf> {
-        let xml = std::fs::read(launcher_path().ok()?.with_extension("xml")).ok()?;
-        super::windows_task_working_dir(&xml)
-    }
-
-    /// Ends the task and the hub it leaves orphaned: `schtasks /End` stops the
-    /// `cmd` launcher, whose hub child keeps running (and keeps the port)
-    /// unless the recorded hub PID is terminated too.
-    fn stop_running_hub() {
-        use crate::consts::{SERVICE_BIND, SERVICE_PORT};
-
-        if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
-            println!("note: {e} (service may not be running)");
-        }
-        let bind = format!("{SERVICE_BIND}:{SERVICE_PORT}");
-        let recorded = crate::services::instance::read_pid(&bind)
-            .filter(|pid| *pid != std::process::id())
-            .filter(|pid| crate::services::instance::pid_runs_this_exe(*pid));
-        if let Some(pid) = recorded {
-            crate::services::instance::terminate(pid);
-            for _ in 0..20 {
-                if !crate::services::instance::pid_alive(pid) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }
-    }
-
-    pub fn uninstall() -> Result<(), String> {
-        stop_running_hub();
-        run("schtasks", &["/Delete", "/TN", SERVICE_NAME, "/F"])?;
-        let launcher = launcher_path()?;
-        for file in [launcher.with_extension("xml"), launcher] {
-            if file.exists() {
-                std::fs::remove_file(&file).map_err(|e| e.to_string())?;
-                println!("removed {}", file.display());
-            }
-        }
-        Ok(())
-    }
-
-    pub fn status() -> Result<(), String> {
-        run(
-            "schtasks",
-            &["/Query", "/TN", SERVICE_NAME, "/V", "/FO", "LIST"],
-        )
-    }
-
-    /// Ends the running instance, then runs the task again. A failed end means nothing ran.
-    pub fn restart() -> Result<(), String> {
-        stop_running_hub();
-        run("schtasks", &["/Run", "/TN", SERVICE_NAME])
-    }
-
-    pub fn installed() -> Result<bool, String> {
-        launcher_path()?
-            .try_exists()
-            .map_err(|error| error.to_string())
-    }
-
-    pub fn running() -> bool {
-        let script = format!(
-            "if ((Get-ScheduledTask -TaskName '{SERVICE_NAME}').State -eq 'Running') {{ exit 0 }} else {{ exit 1 }}"
-        );
-        std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .status()
-            .is_ok_and(|status| status.success())
-    }
-
-    pub fn start() -> Result<(), String> {
-        if running() {
-            return Ok(());
-        }
-        run("schtasks", &["/Run", "/TN", SERVICE_NAME])
-    }
-
-    /// The task runs the hub under a `cmd` loop, and a handover sends no signal on Windows.
-    pub fn service_pid() -> Option<u32> {
-        None
-    }
-
-    fn launcher_path() -> Result<PathBuf, String> {
-        let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
-        Ok(PathBuf::from(local_app_data)
-            .join(SERVICE_NAME)
-            .join(format!("{SERVICE_NAME}-service.cmd")))
-    }
-
-    fn current_user() -> Result<String, String> {
-        let user = std::env::var("USERNAME").map_err(|_| "USERNAME is not set")?;
-        Ok(match std::env::var("USERDOMAIN") {
-            Ok(domain) if !domain.is_empty() => format!("{domain}\\{user}"),
-            _ => user,
-        })
-    }
-}
+use crate::services::win_scm as platform;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 mod platform {
@@ -1182,105 +989,6 @@ mod tests {
         assert!(out.contains("Restart=always"));
         assert!(out.contains("StandardOutput=append:/srv/hub/logs/llm-hub.log"));
         assert!(out.contains("WantedBy=default.target"));
-    }
-
-    #[test]
-    fn windows_launcher_restarts_exe_in_cwd_with_service_env() {
-        let out = render_windows_launcher(
-            Path::new(r"C:\hub\llm-hub.exe"),
-            Path::new(r"C:\Users\me\100% hub"),
-        );
-
-        let lines: Vec<&str> = out.split("\r\n").collect();
-        assert_eq!(
-            lines,
-            vec![
-                "@echo off",
-                r#"cd /d "C:\Users\me\100%% hub""#,
-                "set LLM_HUB_SERVICE=1",
-                &format!("set LLM_HUB_PORT={SERVICE_PORT}"),
-                &format!("set LLM_HUB_BIND={SERVICE_BIND}"),
-                ":run",
-                r#""C:\hub\llm-hub.exe" >> "C:\Users\me\100%% hub\logs\llm-hub.log" 2>&1"#,
-                "ping -n 3 127.0.0.1 >nul",
-                "goto run",
-                "",
-            ]
-        );
-    }
-
-    #[test]
-    fn windows_launcher_strips_verbatim_prefix() {
-        let out = render_windows_launcher(
-            Path::new(r"\\?\C:\hub\llm-hub.exe"),
-            Path::new(r"\\?\C:\Users\me\hub data"),
-        );
-
-        assert!(!out.contains(r"\\?\"));
-        assert!(
-            out.contains(r#""C:\hub\llm-hub.exe" >> "C:\Users\me\hub data\logs\llm-hub.log" 2>&1"#)
-        );
-    }
-
-    #[test]
-    fn windows_launcher_strips_verbatim_unc_prefix() {
-        let out = render_windows_launcher(
-            Path::new(r"\\?\UNC\server\share\llm-hub.exe"),
-            Path::new(r"C:\hub"),
-        );
-
-        assert!(!out.contains(r"\\?\UNC\"));
-        assert!(out.contains(r#""\\server\share\llm-hub.exe""#));
-    }
-
-    #[test]
-    fn windows_task_xml_strips_verbatim_prefix() {
-        let out = render_windows_task_xml(
-            Path::new(r"\\?\C:\Users\me\AppData\Local\llm-hub\llm-hub-service.cmd"),
-            Path::new(r"\\?\C:\hub"),
-            r"DESKTOP\me",
-        );
-
-        assert!(!out.contains(r"\\?\C:\"));
-        assert!(out.contains(r"<WorkingDirectory>C:\hub</WorkingDirectory>"));
-    }
-
-    #[test]
-    fn windows_task_xml_runs_launcher_at_users_logon() {
-        let out = render_windows_task_xml(
-            Path::new(r"C:\Users\me\AppData\Local\llm-hub\llm-hub-service.cmd"),
-            Path::new(r"C:\hub"),
-            r"DESKTOP\me",
-        );
-
-        assert!(out.contains(r#"<?xml version="1.0" encoding="UTF-16"?>"#));
-        assert!(out.contains(
-            r#"<Arguments>/d /c ""C:\Users\me\AppData\Local\llm-hub\llm-hub-service.cmd""</Arguments>"#
-        ));
-        assert!(out.contains(r"<WorkingDirectory>C:\hub</WorkingDirectory>"));
-        assert_eq!(out.matches(r"<UserId>DESKTOP\me</UserId>").count(), 2);
-        assert!(out.contains("<LogonType>InteractiveToken</LogonType>"));
-        assert!(out.contains("<RunLevel>LeastPrivilege</RunLevel>"));
-        assert!(out.contains("<MultipleInstancesPolicy>StopExisting</MultipleInstancesPolicy>"));
-        assert!(out.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
-    }
-
-    #[test]
-    fn windows_task_xml_escapes_user_and_paths() {
-        let out =
-            render_windows_task_xml(Path::new(r"C:\a&b\l.cmd"), Path::new(r"C:\a&b"), "R&D\\me");
-
-        assert!(out.contains(r#"""C:\a&amp;b\l.cmd"""#));
-        assert!(out.contains(r"<UserId>R&amp;D\me</UserId>"));
-        assert!(!out.contains("a&b"));
-    }
-
-    #[test]
-    fn utf16le_encoding_starts_with_bom() {
-        assert_eq!(
-            encode_utf16le_with_bom("<a>é"),
-            vec![0xFF, 0xFE, b'<', 0, b'a', 0, b'>', 0, 0xE9, 0]
-        );
     }
 
     #[test]
@@ -1823,24 +1531,26 @@ mod tests {
         assert_eq!(systemd_working_dir("[Service]\n"), None);
     }
 
+    fn utf16le_with_bom(text: &str) -> Vec<u8> {
+        std::iter::once(0xFEFF_u16)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    }
+
     #[test]
     fn the_windows_working_dir_is_read_from_the_utf16_task_file() {
-        let xml = render_windows_task_xml(
-            Path::new(r"C:\hub\run.cmd"),
-            Path::new(r"C:\a&b hub"),
-            "DOMAIN\\user",
+        let xml = utf16le_with_bom(
+            "<Task><Exec><WorkingDirectory>C:\\a&amp;b hub</WorkingDirectory></Exec></Task>",
         );
 
         assert_eq!(
-            windows_task_working_dir(&encode_utf16le_with_bom(&xml)),
+            windows_task_working_dir(&xml),
             Some(PathBuf::from(r"C:\a&b hub"))
         );
-        let empty = encode_utf16le_with_bom("<WorkingDirectory> </WorkingDirectory>");
+        let empty = utf16le_with_bom("<WorkingDirectory> </WorkingDirectory>");
         assert_eq!(windows_task_working_dir(&empty), None);
-        assert_eq!(
-            windows_task_working_dir(&encode_utf16le_with_bom("<Task/>")),
-            None
-        );
+        assert_eq!(windows_task_working_dir(&utf16le_with_bom("<Task/>")), None);
         assert_eq!(windows_task_working_dir(&[0x00, 0xD8]), None);
     }
 

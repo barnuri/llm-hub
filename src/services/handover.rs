@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use crate::consts::{SERVICE_BIND, SERVICE_PORT};
 use crate::services::instance;
-use crate::services::service_manager::{endpoint_healthy, health_client, service_pid};
+use crate::services::service_manager::{
+    InstallOptions, endpoint_healthy, health_client, service_pid,
+};
 
 /// How many `/healthz` probes the new process gets before the handover is cancelled.
 const HEALTH_CHECKS: usize = 30;
@@ -53,7 +55,8 @@ enum Outcome {
 /// Fails when the new process does not start or does not pass `/healthz`. The old process keeps
 /// serving in that case.
 pub async fn handover() -> Result<(), String> {
-    handover_with_install(|| crate::services::service_manager::install(false)).await
+    handover_with_install(|| crate::services::service_manager::install(&InstallOptions::default()))
+        .await
 }
 
 /// Hands over only when a healthy service already exists. Update installs must never register a

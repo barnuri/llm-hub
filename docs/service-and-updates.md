@@ -19,7 +19,8 @@ Pick one way:
   The script downloads the latest `llm-hub-windows-x86_64.exe`, verifies a release checksum when
   one exists, and reports when the release publishes no checksum. It saves `llm-hub.exe` under
   `%LOCALAPPDATA%\llm-hub\bin`, adds that folder to the USER PATH, and creates `$HOME\llm-hub\.env`
-  with managed defaults. It does not need admin rights or an execution-policy change.
+  with managed defaults. It needs no execution-policy change. Only the service step needs administrator rights: the script
+  runs `llm-hub service install --elevate`, so Windows asks for UAC approval.
 
   Pass flags through a script block:
 
@@ -67,10 +68,27 @@ llm-hub service uninstall
   drops LAN connections to unsigned background binaries on every port.
 - **Linux:** a systemd user unit (`llm-hub`). Run `loginctl enable-linger $USER` to start it at
   boot without a login session.
-- **Windows:** a Task Scheduler logon task (`llm-hub`). It needs no admin rights. It runs
-  `%LOCALAPPDATA%\llm-hub\llm-hub-service.cmd`, which changes to the install directory and starts
-  the hub again whenever it exits. The hub runs in a console window. Closing the window stops it
-  until the next logon or `schtasks /Run /TN llm-hub`.
+- **Windows:** a real Windows service (`llm-hub`, visible in `services.msc`). It starts at boot
+  (automatic, delayed), has no console window and survives logoff. Install, uninstall and restart
+  need an elevated PowerShell, or add `--elevate` to relaunch through UAC; a non-elevated run
+  fails with a message and changes nothing. `status` needs no admin rights. The service entry is
+  `llm-hub service run`, which the service manager starts. It runs the hub as a child process in
+  the install directory, writes the hub's output to `logs\llm-hub.log` and starts the hub again two
+  seconds after it exits. The service manager also restarts a crashed supervisor three times
+  (after 10 s, 10 s and 60 s; the count resets after one hour).
+  - By default the service runs as the installing user, because the hub keeps its settings and
+    keys in that user's profile. `install` reads the password from the `LLM_HUB_SERVICE_PASSWORD`
+    environment variable, or asks for it with the input hidden. The password goes only to the
+    service manager. The account needs the "Log on as a service" right; Windows reports
+    error 1069 when the password is wrong or the right is missing.
+  - `--system` runs the service as `LocalSystem` instead and needs no password. The service sets
+    `USERPROFILE`, `HOME`, `APPDATA` and `LOCALAPPDATA` to the installing user's, but keys stored
+    in that user's credential store stay unreadable to `LocalSystem`.
+  - `--dry-run` prints the service definition and steps and changes nothing.
+  - `install` is safe to run again: it stops the service, rewrites its definition and starts it.
+    It also ends and deletes the per-user `llm-hub` scheduled task that older versions created,
+    with its `llm-hub-service.cmd` and `.xml` files, and stops the hub that task left running.
+  - `llm-hub service --help`, and any unknown option, print the usage and change nothing.
 
 The service definition stores:
 
@@ -90,10 +108,11 @@ Logs go to `logs/llm-hub.log` in that directory. Managed processes log to `logs/
 Run `service install` again after an update to pick up changes to the service definition. It is
 safe to run on an installed service.
 
-The Windows install script installs and starts that task, waits for
+The Windows install script installs and starts that service (it may ask for your Windows
+password, see above; pass `-ServiceSystem` for `LocalSystem`), waits for
 `http://127.0.0.1:8888/healthz`, and prints the version, URL and `logs\llm-hub.log` path. The script
 is safe to run again. It replaces the binary with the latest release and preserves existing `.env`
-values unless `-ForceEnv` is set. `-NoService` skips Task Scheduler setup.
+values unless `-ForceEnv` is set. `-NoService` skips the service setup.
 
 When Tailscale is on PATH, the installer prints the PC's Tailscale IPv4 address and this peer
 command. Use it only when the peer feature is installed:
@@ -105,7 +124,7 @@ llm-hub peer add <name> http://<this-ip>:8888
 For inbound access, run the printed firewall command only from an elevated PowerShell. It allows
 TCP 8888 from the Tailscale `100.64.0.0/10` range only. The installer never changes the firewall.
 
-To remove the Windows task, USER PATH entry and executable while keeping the settings folder:
+To remove the Windows service, USER PATH entry and executable while keeping the settings folder:
 
 ```powershell
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -Uninstall
@@ -138,7 +157,7 @@ rewrite the service definition, so run `service install` after a change to the d
 The new hub runs outside the service manager. The service manager's own process waits while it
 serves and takes over the port when it exits. Local model processes start in the new hub after the
 old hub has exited, so a local model is unavailable while the old hub drains. Windows has no
-handover: there `service handover` always runs `service install`.
+handover: there `service handover` always runs `service install`, which needs an elevated shell.
 
 ### Service PATH
 
@@ -210,5 +229,6 @@ managed `.env` values stay unchanged unless `-ForceEnv` is set. An installed ser
 settings directory.
 
 Windows cannot overwrite a running `.exe`. The built-in updater renames it to `llm-hub.old.exe`
-first and removes that file on the next update. Scheduled updates use the Windows Task Scheduler
-reinstall path because Windows does not support the handover flow.
+first and removes that file on the next update. The service runs the installed path, so the supervisor starts the
+new binary the next time the hub exits. Scheduled updates use the service reinstall path because
+Windows does not support the handover flow.

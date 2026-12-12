@@ -27,7 +27,9 @@ of OpenAI-compatible APIs into one `/v1/models` and routes each request by its p
    irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1 | iex
    ```
 
-   The command needs no admin rights and installs a logon service in Task Scheduler. To install
+   The command installs a Windows service (`llm-hub`) that runs as you and starts at boot. It asks for
+   UAC approval and for your Windows password (hidden input, or set `LLM_HUB_SERVICE_PASSWORD`); pass
+   `-ServiceSystem` to run as LocalSystem without a password. To install
    without starting a service or to select a settings folder, pass flags through a script block:
 
    ```powershell
