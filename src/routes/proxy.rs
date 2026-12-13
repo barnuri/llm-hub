@@ -458,10 +458,18 @@ pub(crate) async fn attempt_loop(
             api: Api::from_path(path_and_query),
             client_path: path_and_query,
             upstream_path: attempt.path.as_str(),
-            data_policy: state
-                .config()
-                .profile(&model_id.profile)
-                .map_or_else(Default::default, |profile| profile.data_policy),
+            data_policy: state.config().profile(&model_id.profile).map_or_else(
+                Default::default,
+                |profile| {
+                    if profile.peer.is_some() {
+                        state
+                            .peer_policy(&profile.name, &model_id.model)
+                            .unwrap_or(DataPolicy::MayTrain)
+                    } else {
+                        profile.data_policy
+                    }
+                },
+            ),
         };
         let (changed, body) = match extension_phases::attempt_phase(
             &extensions,
@@ -2983,6 +2991,17 @@ fn json_for_attempt(
     Bytes::from(serde_json::to_vec(&attempt).unwrap_or_else(|_| original.to_vec()))
 }
 
+fn reject_peer_html(
+    profile: &ProfileConfig,
+    path: &str,
+    response: &reqwest::Response,
+) -> Result<(), String> {
+    if profile.peer.is_some() && crate::services::peer::is_html_response(response) {
+        return Err(crate::services::peer::html_response_message(path));
+    }
+    Ok(())
+}
+
 /// Sends one attempt's body, or a replacement for it, to the attempt's upstream.
 struct AttemptSender<'a> {
     state: &'a AppState,
@@ -3090,6 +3109,7 @@ impl<'a> AttemptSender<'a> {
         } else {
             response
         };
+        reject_peer_html(profile, self.path.as_str(), &response)?;
         if let Some(lease) = lease.as_ref() {
             lease.record_status(response.status());
         }
@@ -5350,6 +5370,7 @@ async fn passthrough_oversized(
         .send()
         .await
         .map_err(|e| AppError::UpstreamUnavailable(e.to_string()))?;
+    reject_peer_html(profile, upstream_path, &response).map_err(AppError::UpstreamUnavailable)?;
     if let Some(lease) = lease.as_ref() {
         lease.record_status(response.status());
     }
@@ -5605,6 +5626,187 @@ mod tests {
             prepare_peer_headers(&mut headers, &profile)
                 .unwrap_err()
                 .contains("hop limit")
+        );
+    }
+
+    async fn mount_peer_routes(upstream: &wiremock::MockServer) {
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+
+        Mock::given(method("GET"))
+            .and(path("/healthz"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(upstream)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{
+                    "id": "copilot/model",
+                    "supported_endpoints": ["/chat/completions"]
+                }]
+            })))
+            .mount(upstream)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "chatcmpl-1",
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}]
+            })))
+            .mount(upstream)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/api/providers/health"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "providers": [{"models": ["copilot/model"], "data_policy": "no-train"}]
+            })))
+            .mount(upstream)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn peer_url_forms_route_chat_stream_and_discovery_through_v1() {
+        use serde_json::json;
+        use wiremock::MockServer;
+
+        for suffix in ["", "/", "/v1"] {
+            let upstream = MockServer::start().await;
+            mount_peer_routes(&upstream).await;
+            let config = HubConfig::from_map(&HashMap::from([
+                ("LLM_HUB_PROFILES".into(), "peer".into()),
+                (
+                    "LLM_HUB_PEER_BASE_URL".into(),
+                    format!("{}{}", upstream.uri(), suffix),
+                ),
+                ("LLM_HUB_PEER_PEER".into(), "true".into()),
+            ]))
+            .unwrap();
+            let state = AppState::with_seams(
+                config,
+                None,
+                Arc::new(
+                    crate::services::memory_credential_store::MemoryCredentialStore::default(),
+                ),
+                Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                    crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+                )),
+            )
+            .unwrap();
+            let catalog = crate::routes::models::refresh_models(&state).await;
+            assert!(
+                catalog["data"]
+                    .as_array()
+                    .is_some_and(|models| !models.is_empty()),
+                "{suffix}: {catalog}"
+            );
+            let snapshot = state.peer_snapshot("peer").unwrap();
+            assert!(snapshot.reachable, "{suffix}: {}", snapshot.message);
+            assert_eq!(snapshot.policy_for("copilot/model"), DataPolicy::NoTrain);
+
+            for stream in [false, true] {
+                let mut headers = HeaderMap::new();
+                headers.insert(
+                    crate::services::data_policy::DATA_POLICY_HEADER,
+                    HeaderValue::from_static("no-train"),
+                );
+                let body = Bytes::from(
+                    json!({
+                        "model": "peer/copilot/model",
+                        "messages": [{"role": "user", "content": "hi"}],
+                        "stream": stream
+                    })
+                    .to_string(),
+                );
+                let response = attempt_loop(
+                    &state,
+                    Method::POST,
+                    "/v1/chat/completions",
+                    &headers,
+                    body,
+                    RouteKind::OpenAi,
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    response.status(),
+                    StatusCode::OK,
+                    "{suffix}: stream={stream}"
+                );
+                let _ = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+            }
+            let requests = upstream.received_requests().await.unwrap();
+            assert!(
+                requests
+                    .iter()
+                    .all(|request| request.url.path() != "/chat/completions")
+            );
+            let inference = requests
+                .iter()
+                .filter(|request| request.url.path() == "/v1/chat/completions")
+                .filter(|request| {
+                    request
+                        .headers
+                        .contains_key(crate::services::peer::HOP_HEADER)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(inference.len(), 2);
+            assert!(inference.iter().all(|request| {
+                request.headers[crate::services::peer::HOP_HEADER] == "1"
+                    && request.headers[crate::services::peer::VIA_HEADER] == upstream.uri()
+                    && request.headers[crate::services::data_policy::DATA_POLICY_HEADER]
+                        == "no-train"
+            }));
+        }
+    }
+
+    #[tokio::test]
+    async fn peer_html_completion_fails_with_web_page_hint() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw("<html>UI</html>", "text/html"))
+            .mount(&upstream)
+            .await;
+        let state = AppState::with_seams(
+            HubConfig::from_map(&HashMap::from([
+                ("LLM_HUB_PROFILES".into(), "peer".into()),
+                ("LLM_HUB_PEER_BASE_URL".into(), upstream.uri()),
+                ("LLM_HUB_PEER_PEER".into(), "true".into()),
+            ]))
+            .unwrap(),
+            None,
+            Arc::new(crate::services::memory_credential_store::MemoryCredentialStore::default()),
+            Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+        )
+        .unwrap();
+        let body = Bytes::from_static(
+            br#"{"model":"peer/model","messages":[{"role":"user","content":"hi"}]}"#,
+        );
+        let error = attempt_loop(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &HeaderMap::new(),
+            body,
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(
+                &error,
+                AppError::UpstreamUnavailable(message) if message.contains("web page, not the API")
+            ),
+            "{error:?}"
         );
     }
 

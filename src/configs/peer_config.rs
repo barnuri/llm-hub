@@ -35,16 +35,29 @@ impl PeerConfig {
             return Err("plain HTTP peers require loopback, Tailscale, or --allow-lan".to_string());
         }
         let mut url = url;
-        if url.path() == "/" {
+        let path = url.path().trim_end_matches('/');
+        if path == "/v1" {
             url.set_path("");
+        } else if !path.is_empty() {
+            return Err("peer URL must be the hub root or end in /v1".to_string());
         }
+        url.set_query(None);
         url.set_fragment(None);
         Ok(url.as_str().trim_end_matches('/').to_string())
     }
 
+    /// Return the OpenAI-compatible API root for a normalized peer URL.
+    pub fn api_base_url(base_url: &str) -> String {
+        format!("{}/v1", base_url.trim_end_matches('/'))
+    }
+
     /// Return the URL in the header-safe identity form.
     pub fn identity_url(base_url: &str) -> String {
-        base_url.trim_end_matches('/').to_lowercase()
+        let normalized = base_url
+            .trim_end_matches('/')
+            .strip_suffix("/v1")
+            .unwrap_or(base_url);
+        normalized.trim_end_matches('/').to_lowercase()
     }
 }
 
@@ -71,8 +84,19 @@ mod tests {
 
     #[test]
     fn normalizes_trusted_peer_urls() {
+        for raw in [
+            "https://peer.example",
+            "https://peer.example/",
+            "https://peer.example/v1",
+            "https://peer.example/v1/",
+        ] {
+            assert_eq!(
+                PeerConfig::normalize_url(raw, false).unwrap(),
+                "https://peer.example"
+            );
+        }
         assert_eq!(
-            PeerConfig::normalize_url("https://peer.example/v1/", false).unwrap(),
+            PeerConfig::api_base_url("https://peer.example"),
             "https://peer.example/v1"
         );
         assert_eq!(
