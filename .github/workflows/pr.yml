@@ -242,6 +242,8 @@ jobs:
             Get-Content (Join-Path $settings 'logs\*') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw 'healthz did not return 200 within 60 seconds.'
           }
+          # The expected failure of `schtasks /Query` above left a non-zero $LASTEXITCODE, which would fail the step.
+          exit 0
       - name: Uninstall and verify cleanup
         shell: pwsh
         run: |
