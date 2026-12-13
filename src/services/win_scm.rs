@@ -348,7 +348,11 @@ fn prompt_password(account: &str) -> Result<String, String> {
     read.map_err(|e| format!("cannot read the password: {e}"))?;
     let password = line.trim_end_matches(['\r', '\n']).to_string();
     if password.is_empty() {
-        return Err("an empty password is not accepted".to_string());
+        return Err(format!(
+            "an empty password is not accepted. A Windows service logs on with the account password: a PIN or fingerprint does not work, \
+             and an account without a password cannot run services. Type the account password, set {PASSWORD_ENV}, or run \
+             `llm-hub service install --system` to run as LocalSystem"
+        ));
     }
     Ok(password)
 }
