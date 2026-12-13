@@ -707,19 +707,27 @@ async fn run_copilot_command() -> Result<(), String> {
 }
 
 async fn run_service_command() {
-    let action = std::env::args().nth(2).unwrap_or_default();
-    let result = match action.as_str() {
-        "install" => {
-            services::service_manager::install(std::env::args().skip(3).any(|a| a == "--here"))
+    use services::win_service::{Command, Parsed, USAGE};
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let command = match services::win_service::parse(&args, cfg!(windows)) {
+        Ok(Parsed::Command(command)) => command,
+        Ok(Parsed::Help) => {
+            println!("{USAGE}");
+            return;
         }
-        "handover" => services::handover::handover().await,
-        "restart" => services::service_manager::restart(),
-        "uninstall" => services::service_manager::uninstall(),
-        "status" => services::service_manager::status(),
-        _ => {
-            eprintln!("usage: llm-hub service <install|handover|restart|uninstall|status>");
-            std::process::exit(1);
+        Err(error) => {
+            eprintln!("llm-hub service: {error}\n{USAGE}");
+            std::process::exit(2);
         }
+    };
+    let action = args.first().cloned().unwrap_or_default();
+    let result = match command {
+        Command::Install(opts) => services::service_manager::install(&opts),
+        Command::Handover => services::handover::handover().await,
+        Command::Restart(opts) => services::service_manager::restart_with(&opts),
+        Command::Uninstall(opts) => services::service_manager::uninstall(&opts),
+        Command::Status => services::service_manager::status(),
+        Command::Run(run) => services::service_manager::run_service(run),
     };
     if let Err(e) = result {
         eprintln!("service {action} failed: {e}");

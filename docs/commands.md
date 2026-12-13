@@ -8,11 +8,11 @@
 | `llm-hub help`, `--help`, `-h` | Print every command. |
 | `llm-hub version`, `--version`, `-V` | Print `llm-hub v<version>`. |
 | `llm-hub update` | Update the binary once. See [Updates](service-and-updates.md#updates). |
-| `llm-hub service install [--here]` | Install and start the background service, or reload it. A reload keeps the installed directory while it has `.env` or `llm-hub.db`; `--here` uses the current directory. See [Service](service-and-updates.md#service). |
+| `llm-hub service install [--here] [--system] [--elevate] [--dry-run]` | Install and start the background service, or reload it. On Windows it registers a real Windows service that runs as you (password from `LLM_HUB_SERVICE_PASSWORD` or a hidden prompt) or as LocalSystem with `--system`, and needs an elevated shell or `--elevate`; `--dry-run` only prints the plan. A reload keeps the installed directory while it has `.env` or `llm-hub.db`; `--here` uses the current directory. See [Service](service-and-updates.md#service). |
 | `llm-hub service handover` | Replace the running service with this binary without dropping a request. See [Deploy without dropping requests](service-and-updates.md#deploy-without-dropping-requests). |
-| `llm-hub service restart` | Restart the background service through its service manager (launchd, systemd or Task Scheduler). Requests in flight may fail; use `service handover` to keep them. |
-| `llm-hub service uninstall` | Remove the background service. |
-| `llm-hub service status` | Show the service status. |
+| `llm-hub service restart` | Restart the background service through its service manager (launchd, systemd or the Windows service manager). Requests in flight may fail; use `service handover` to keep them. |
+| `llm-hub service uninstall` | Remove the background service (Windows: also `--elevate`, `--dry-run`). |
+| `llm-hub service status` | Show the service status. `llm-hub service --help` prints the usage and changes nothing. |
 | `llm-hub extensions check [FILE]` | Validate a rules file the way the server loads it, and print how many rules and hooks it has. Exits 1 with the file, rule and reason when it is invalid. See [Extensions](extensions.md#rules). |
 | `llm-hub copilot login [--profile NAME]` | Log in to GitHub for a native Copilot profile. See [Native auth](github-copilot.md#native-auth). |
 | `llm-hub copilot logout [--profile NAME]` | Remove that login from the OS credential store. |

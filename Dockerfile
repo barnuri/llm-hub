@@ -17,6 +17,10 @@ COPY --link src ./src
 COPY --link data ./data
 COPY --link tests/support ./tests/support
 COPY --link --from=ui-builder /build/ui ./ui
+# Unset by default (fat LTO, the release profile). The PR job passes thin LTO and parallel codegen to build faster.
+# No default value: an undefined ARG is not exported, and an empty one would break cargo.
+ARG CARGO_PROFILE_RELEASE_LTO
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
 # build.rs stamps GIT_SHA (the context has no .git). Declared last: it changes on every commit.
 ARG GIT_SHA=unknown
 # The registry and target caches survive between builds. target/ is a cache mount, so copy the

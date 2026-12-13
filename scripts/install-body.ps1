@@ -10,6 +10,7 @@ function Install-LlmHub {
         [switch] $DeviceLogin,
         [switch] $SkipGhLogin,
         [switch] $NoService,
+        [switch] $ServiceSystem,
         [switch] $ForceEnv,
         [switch] $SkipInstall,
         [switch] $SkipDownload,
@@ -426,7 +427,9 @@ if ($Uninstall) {
             }
         }
         else {
-            Write-Ok 'llm-hub binary not found; removing any leftover scheduled task and launcher files'
+            Write-Ok 'llm-hub binary not found; removing any leftover service, scheduled task and launcher files'
+            & sc.exe stop llm-hub 2>$null | Out-Null
+            & sc.exe delete llm-hub 2>$null | Out-Null
             & schtasks.exe /End /TN llm-hub 2>$null | Out-Null
             & schtasks.exe /Delete /TN llm-hub /F 2>$null | Out-Null
             if ($env:LOCALAPPDATA) {
@@ -511,19 +514,17 @@ if ($NoService) {
 else {
     Push-Location $resolvedSettingsDir
     try {
-        Invoke-External $resolvedBinary @('service', 'install')
+        $serviceArgs = @('service', 'install', '--elevate')
+        if ($ServiceSystem) {
+            $serviceArgs += '--system'
+        }
+        else {
+            Write-InstallerMessage '  llm-hub service install runs the service as you and asks for your Windows password (hidden input, or set LLM_HUB_SERVICE_PASSWORD). Use -ServiceSystem to run as LocalSystem instead.'
+        }
+        Invoke-External $resolvedBinary $serviceArgs
     }
     finally {
         Pop-Location
-    }
-    if ($env:LOCALAPPDATA) {
-        $launcherFile = Join-Path (Join-Path $env:LOCALAPPDATA 'llm-hub') 'llm-hub-service.cmd'
-        if (Test-Path -LiteralPath $launcherFile) {
-            $cdLine = Get-Content -LiteralPath $launcherFile | Where-Object { $_ -like 'cd /d *' } | Select-Object -First 1
-            if ($cdLine -match '^cd /d "(.+)"$') {
-                $serviceSettingsDir = $Matches[1]
-            }
-        }
     }
     Test-Health $serviceSettingsDir
     Write-Ok 'background service installed and running (health check passed)'
@@ -544,7 +545,7 @@ Write-TailscaleHelp
 }
 
 function Convert-InstallerArgument([string[]] $Values) {
-    $switches = @('Copilot', 'DeviceLogin', 'SkipGhLogin', 'NoService', 'ForceEnv', 'SkipInstall', 'SkipDownload', 'Uninstall', 'Purge')
+    $switches = @('Copilot', 'DeviceLogin', 'SkipGhLogin', 'NoService', 'ServiceSystem', 'ForceEnv', 'SkipInstall', 'SkipDownload', 'Uninstall', 'Purge')
     $parameters = @{}
     for ($index = 0; $index -lt $values.Count; $index++) {
         $name = $values[$index]

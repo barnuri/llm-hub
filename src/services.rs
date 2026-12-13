@@ -117,3 +117,6 @@ pub mod update_status;
 pub mod upstream;
 pub mod upstream_auth;
 pub mod upstream_reply;
+#[cfg(windows)]
+mod win_scm;
+pub mod win_service;

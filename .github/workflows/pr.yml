@@ -185,6 +185,10 @@ jobs:
           cache-on-failure: true
       - name: Build Windows binary
         shell: bash
+        # The smoke test needs a working binary, not a size-optimized one: thin LTO takes about 3 min, fat LTO 8.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
           npm --prefix ui-src ci
           npm --prefix ui-src run build
@@ -211,20 +215,23 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'llm-hub-install-smoke'
           $install = Join-Path $root 'bin'
           $settings = Join-Path $root 'settings'
-          if (Get-ScheduledTask -TaskName llm-hub -ErrorAction SilentlyContinue) {
+          if ((Get-Service -Name llm-hub -ErrorAction SilentlyContinue) -or (Get-ScheduledTask -TaskName llm-hub -ErrorAction SilentlyContinue)) {
             ./scripts/install.ps1 -Uninstall -InstallDir $install -Dir $settings -Purge
           }
-          ./scripts/install.ps1 -BinaryPath (Resolve-Path ./target/release/llm-hub.exe).Path -InstallDir $install -Dir $settings
+          # The running service installs newer releases by itself. In a smoke test that swaps the binary under test for the
+          # latest release (old Task Scheduler code) before the uninstall step, so turn auto-update off.
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -LiteralPath (Join-Path $settings '.env') -Value 'LLM_HUB_AUTO_UPDATE=false'
+          # LocalSystem needs no password, and the runner has no console to ask for one.
+          ./scripts/install.ps1 -BinaryPath (Resolve-Path ./target/release/llm-hub.exe).Path -InstallDir $install -Dir $settings -ServiceSystem
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -notcontains $install) { throw 'Install folder was not added to the USER PATH.' }
-          schtasks /Query /TN llm-hub /FO LIST
-          if ($LASTEXITCODE -ne 0) { throw 'Task Scheduler task llm-hub was not created.' }
-          $taskXml = Join-Path $env:LOCALAPPDATA 'llm-hub\llm-hub-service.xml'
-          $taskText = [IO.File]::ReadAllText($taskXml)
-          if ($taskText -notmatch [regex]::Escape($settings) -or $taskText -notmatch '<LogonType>InteractiveToken</LogonType>') {
-            throw 'Task Scheduler XML does not capture the settings directory and interactive logon.'
-          }
-          $process = Start-Process -FilePath (Join-Path $install 'llm-hub.exe') -WorkingDirectory $settings -PassThru -RedirectStandardOutput (Join-Path $settings 'smoke.stdout.log') -RedirectStandardError (Join-Path $settings 'smoke.stderr.log')
+          sc.exe query llm-hub
+          if ($LASTEXITCODE -ne 0) { throw 'Windows service llm-hub was not created.' }
+          schtasks /Query /TN llm-hub 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'A legacy Task Scheduler task llm-hub exists next to the service.' }
+          $launcher = Join-Path $env:LOCALAPPDATA 'llm-hub\llm-hub-service.cmd'
+          if (Test-Path -LiteralPath $launcher) { throw 'The legacy launcher file still exists.' }
           $deadline = [DateTime]::UtcNow.AddSeconds(60)
           do {
             try {
@@ -235,10 +242,12 @@ jobs:
             Start-Sleep -Milliseconds 500
           } while ([DateTime]::UtcNow -lt $deadline)
           if (-not $response -or $response.StatusCode -ne 200) {
-            Get-Content (Join-Path $settings 'smoke.stderr.log') -ErrorAction SilentlyContinue
+            Get-Service llm-hub | Format-List *
+            Get-Content (Join-Path $settings 'logs\*') -ErrorAction SilentlyContinue | Select-Object -Last 40
             throw 'healthz did not return 200 within 60 seconds.'
           }
-          Stop-Process -Id $process.Id -Force
+          # The expected failure of `schtasks /Query` above left a non-zero $LASTEXITCODE, which would fail the step.
+          exit 0
       - name: Uninstall and verify cleanup
         shell: pwsh
         run: |
@@ -246,9 +255,10 @@ jobs:
           $install = Join-Path $root 'bin'
           $settings = Join-Path $root 'settings'
           ./scripts/install.ps1 -Uninstall -InstallDir $install -Dir $settings
+          sc.exe query llm-hub 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'Windows service llm-hub still exists.' }
           & schtasks /Query /TN llm-hub 2>$null
-          $taskExists = $LASTEXITCODE -eq 0
-          if ($taskExists) { throw 'Task Scheduler task llm-hub still exists.' }
+          if ($LASTEXITCODE -eq 0) { throw 'Task Scheduler task llm-hub exists.' }
           if (Test-Path -LiteralPath (Join-Path $install 'llm-hub.exe')) { throw 'llm-hub.exe still exists.' }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -contains $install) { throw 'Install folder still appears in the USER PATH.' }
@@ -269,6 +279,9 @@ jobs:
           context: .
           push: false
           tags: llm-hub:pr
+          build-args: |
+            CARGO_PROFILE_RELEASE_LTO=thin
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           cache-from: type=gha,scope=docker-pr
           cache-to: type=gha,scope=docker-pr,mode=max
 
