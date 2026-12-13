@@ -4,7 +4,21 @@ use std::collections::HashMap;
 
 const USAGE: &str = "usage: llm-hub peer <add|list|remove|test>";
 
+/// A peer is written to the hub that serves requests. Run from a folder with no .env, use the installed
+/// service's folder, so the running hub reloads the change instead of a stray .env in the current folder.
+fn use_service_dir() {
+    if std::path::Path::new(crate::consts::ENV_FILE).exists() {
+        return;
+    }
+    if let Some(dir) = crate::services::service_manager::installed_dir() {
+        if dir.join(crate::consts::ENV_FILE).exists() {
+            let _ = std::env::set_current_dir(dir);
+        }
+    }
+}
+
 pub async fn run(args: &[String]) -> Result<(), String> {
+    use_service_dir();
     match args {
         [action, rest @ ..] if action == "add" => add(rest),
         [action] if action == "list" => list(),
