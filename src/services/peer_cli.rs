@@ -10,10 +10,10 @@ fn use_service_dir() {
     if std::path::Path::new(crate::consts::ENV_FILE).exists() {
         return;
     }
-    if let Some(dir) = crate::services::service_manager::installed_dir() {
-        if dir.join(crate::consts::ENV_FILE).exists() {
-            let _ = std::env::set_current_dir(dir);
-        }
+    if let Some(dir) = crate::services::service_manager::installed_dir()
+        && dir.join(crate::consts::ENV_FILE).exists()
+    {
+        let _ = std::env::set_current_dir(dir);
     }
 }
 
