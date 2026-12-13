@@ -36,6 +36,14 @@ of OpenAI-compatible APIs into one `/v1/models` and routes each request by its p
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1))) -NoService -Dir C:\x
    ```
 
+   To pass flags through `irm | iex`, set `LLM_HUB_INSTALL_ARGS`. The installer parses the value as
+   command-line arguments and does not evaluate commands from it:
+
+   ```powershell
+   $env:LLM_HUB_INSTALL_ARGS = '-NoService -Dir "C:\llm hub"'
+   irm https://raw.githubusercontent.com/barnuri/llm-hub/master/scripts/install.ps1 | iex
+   ```
+
    See [Install](docs/service-and-updates.md#install) for offline, update and uninstall options.
 
 2. Write a `.env` with one profile in the directory the hub will run from:
