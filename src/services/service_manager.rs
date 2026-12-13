@@ -551,6 +551,7 @@ fn xml_unescape(text: &str) -> String {
 
 /// `canonicalize` yields a verbatim path (`\\?\C:\...` or `\\?\UNC\share`) on
 /// Windows, which `cmd.exe` cannot execute. The plain form names the same file.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn plain_windows_path(path: &Path) -> String {
     let display = path.display().to_string();
     if let Some(share) = display.strip_prefix(r"\\?\UNC\") {

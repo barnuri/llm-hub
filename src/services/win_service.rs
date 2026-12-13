@@ -1,6 +1,8 @@
 //! The platform-independent half of the Windows service: argument parsing, the service plan and
 //! command-line quoting. `win_scm` runs the plan against the Service Control Manager.
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
