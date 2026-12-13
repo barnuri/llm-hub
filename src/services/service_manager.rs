@@ -801,6 +801,11 @@ mod platform {
     }
 }
 
+/// The installed service's working directory, when one is installed.
+pub fn installed_dir() -> Option<std::path::PathBuf> {
+    platform::installed_working_dir()
+}
+
 #[cfg(windows)]
 use crate::services::win_scm as platform;
 
