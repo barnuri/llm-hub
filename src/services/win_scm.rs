@@ -370,29 +370,38 @@ fn legacy_launcher() -> Option<PathBuf> {
 }
 
 /// Removes the per-user Task Scheduler task older versions installed, and the hub it left
-/// running, so the service can take the port.
+/// running, so the service can take the port. The launcher files go too, also when the task is
+/// already gone: an older hub that finds the launcher believes the task exists and fails on
+/// `schtasks /Run` ("service check failed").
 fn remove_legacy_task() -> Result<(), String> {
-    if !legacy_task_exists() {
-        return Ok(());
-    }
-    println!("removing the legacy scheduled task `{SERVICE_NAME}`");
-    if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
-        println!("note: {e} (task may not be running)");
-    }
-    let bind = format!("{SERVICE_BIND}:{SERVICE_PORT}");
-    let recorded = crate::services::instance::read_pid(&bind)
-        .filter(|pid| *pid != std::process::id())
-        .filter(|pid| crate::services::instance::pid_runs_this_exe(*pid));
-    if let Some(pid) = recorded {
-        crate::services::instance::terminate(pid);
-        for _ in 0..20 {
-            if !crate::services::instance::pid_alive(pid) {
-                break;
+    if legacy_task_exists() {
+        println!("removing the legacy scheduled task `{SERVICE_NAME}`");
+        if let Err(e) = run("schtasks", &["/End", "/TN", SERVICE_NAME]) {
+            println!("note: {e} (task may not be running)");
+        }
+        let bind = format!("{SERVICE_BIND}:{SERVICE_PORT}");
+        let recorded = crate::services::instance::read_pid(&bind)
+            .filter(|pid| *pid != std::process::id())
+            .filter(|pid| crate::services::instance::pid_runs_this_exe(*pid));
+        if let Some(pid) = recorded {
+            crate::services::instance::terminate(pid);
+            for _ in 0..20 {
+                if !crate::services::instance::pid_alive(pid) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
             }
-            std::thread::sleep(Duration::from_millis(100));
+        }
+        if let Err(e) = run("schtasks", &["/Delete", "/TN", SERVICE_NAME, "/F"]) {
+            // Clean the launcher anyway, then report the task failure.
+            remove_legacy_launcher()?;
+            return Err(e);
         }
     }
-    run("schtasks", &["/Delete", "/TN", SERVICE_NAME, "/F"])?;
+    remove_legacy_launcher()
+}
+
+fn remove_legacy_launcher() -> Result<(), String> {
     if let Some(launcher) = legacy_launcher() {
         for file in [launcher.with_extension("xml"), launcher] {
             if file.exists() {
