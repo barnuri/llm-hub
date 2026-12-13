@@ -44,6 +44,11 @@ try {
     $env:LLM_HUB_INSTALL_BODY = $body
     Invoke-Case 'irm pipeline' { Get-Content -LiteralPath $installer -Raw | Invoke-Expression } @('Done.', 'skipped (-NoService)')
 
+    # -ServiceSystem must pass the argument whitelist of the iex form (CI installs with it: no password prompt).
+    $env:LLM_HUB_INSTALL_ARGS = "-SkipInstall -InstallDir '$bin' -Dir '$settings' -NoService -ServiceSystem"
+    Invoke-Case 'irm pipeline with -ServiceSystem' { Get-Content -LiteralPath $installer -Raw | Invoke-Expression } @('Done.', 'skipped (-NoService)')
+    $env:LLM_HUB_INSTALL_ARGS = "-SkipInstall -InstallDir '$bin' -Dir '$settings' -NoService"
+
     $env:LLM_HUB_INSTALL_ARGS = "-SkipInstall -InstallDir '$bin' -Dir '$settings' -NoService"
     Invoke-Case 'gh pipeline' { gh api repos/barnuri/llm-hub/contents/scripts/install.ps1 -H 'Accept: application/vnd.github.raw' | Invoke-Expression } @('Done.', 'skipped (-NoService)')
 

@@ -545,7 +545,7 @@ Write-TailscaleHelp
 }
 
 function Convert-InstallerArgument([string[]] $Values) {
-    $switches = @('Copilot', 'DeviceLogin', 'SkipGhLogin', 'NoService', 'ForceEnv', 'SkipInstall', 'SkipDownload', 'Uninstall', 'Purge')
+    $switches = @('Copilot', 'DeviceLogin', 'SkipGhLogin', 'NoService', 'ServiceSystem', 'ForceEnv', 'SkipInstall', 'SkipDownload', 'Uninstall', 'Purge')
     $parameters = @{}
     for ($index = 0; $index -lt $values.Count; $index++) {
         $name = $values[$index]
