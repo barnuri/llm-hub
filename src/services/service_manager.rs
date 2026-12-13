@@ -108,6 +108,13 @@ pub fn status() -> Result<(), String> {
 }
 
 /// `llm-hub service run`: the entry the Windows service manager starts.
+#[cfg_attr(
+    not(windows),
+    allow(
+        clippy::needless_pass_by_value,
+        reason = "only the Windows build consumes the arguments"
+    )
+)]
 pub fn run_service(run: crate::services::win_service::RunArgs) -> Result<(), String> {
     #[cfg(windows)]
     return platform::run_service(run);
@@ -551,7 +558,10 @@ fn xml_unescape(text: &str) -> String {
 
 /// `canonicalize` yields a verbatim path (`\\?\C:\...` or `\\?\UNC\share`) on
 /// Windows, which `cmd.exe` cannot execute. The plain form names the same file.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only the Windows service uses it")
+)]
 pub(crate) fn plain_windows_path(path: &Path) -> String {
     let display = path.display().to_string();
     if let Some(share) = display.strip_prefix(r"\\?\UNC\") {
