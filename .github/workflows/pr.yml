@@ -185,6 +185,10 @@ jobs:
           cache-on-failure: true
       - name: Build Windows binary
         shell: bash
+        # The smoke test needs a working binary, not a size-optimized one: thin LTO takes about 3 min, fat LTO 8.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
           npm --prefix ui-src ci
           npm --prefix ui-src run build
@@ -269,6 +273,9 @@ jobs:
           context: .
           push: false
           tags: llm-hub:pr
+          build-args: |
+            CARGO_PROFILE_RELEASE_LTO=thin
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
           cache-from: type=gha,scope=docker-pr
           cache-to: type=gha,scope=docker-pr,mode=max
 

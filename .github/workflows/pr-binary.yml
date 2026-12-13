@@ -81,7 +81,11 @@ jobs:
           version="${base}.0-pr${{ github.event.pull_request.number }}.${GITHUB_SHA::7}"
           perl -pi.bak -e '$done ||= s/^version = ".*"/version = "'"$version"'"/' Cargo.toml
           grep -m1 '^version' Cargo.toml
+      # A PR binary is for testing: thin LTO and parallel codegen build in a third of the time. Releases keep fat LTO.
       - run: cargo build --release --target ${{ matrix.target }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
       - run: cp target/${{ matrix.target }}/release/llm-hub${{ matrix.exe }} ${{ matrix.asset }}
       - uses: actions/upload-artifact@v7
         with:
