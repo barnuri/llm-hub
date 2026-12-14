@@ -32,6 +32,7 @@ use crate::services::local_serving::pool::LocalPool;
 use crate::services::local_tuner::LocalTuner;
 use crate::services::managed_process::ProcessManager;
 use crate::services::media_fallback::MediaCache;
+use crate::services::message_fields::MessageFields;
 use crate::services::model_health::ModelHealth;
 use crate::services::model_limits::{ModelLimit, ModelLimits};
 use crate::services::notifications::dispatch::Notifier;
@@ -115,6 +116,8 @@ struct Inner {
     refused_endpoints: DashSet<String>,
     /// Output-token caps learned from 400 replies, and the routing outcomes they caused.
     output_caps: OutputCaps,
+    /// Message fields models refused, learned from 400 replies.
+    message_fields: MessageFields,
 
     /// The texts media fallback made from media, most recently used first.
     media_cache: MediaCache,
@@ -267,6 +270,7 @@ impl AppState {
             vision_unsupported,
             refused_endpoints: DashSet::new(),
             output_caps: OutputCaps::default(),
+            message_fields: MessageFields::default(),
 
             media_cache: MediaCache::new(MEDIA_FALLBACK_CACHE_ENTRIES),
             rejected_prompt_limits: DashMap::new(),
@@ -682,6 +686,11 @@ impl AppState {
             );
         }
         new
+    }
+
+    /// The message fields models refused.
+    pub fn message_fields(&self) -> &MessageFields {
+        &self.0.message_fields
     }
 
     /// The output-token caps models taught the hub.

@@ -58,6 +58,7 @@ pub mod managed_process;
 pub mod media_fallback;
 #[cfg(test)]
 pub mod memory_credential_store;
+pub mod message_fields;
 pub mod model_descriptors;
 pub mod model_health;
 pub mod model_limits;
