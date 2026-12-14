@@ -17,14 +17,23 @@ const NOT_READY: [&str; 9] = [
     "model was unloaded",
 ];
 
-/// Tries the next fallback when a local server answers 400 because its model is not ready, so
-/// the request is not failed for a reason that is not in it. A genuine 400 still stops the chain.
+/// Tries the next fallback when a server answers 400 because its model is not ready, or because
+/// the requested output cap is over that one model's maximum (Groq: "`max_completion_tokens` must
+/// be less than or equal to 16384"). Another model can answer the same request, so it is not
+/// failed for a reason that is not in it. A genuine 400 still stops the chain.
 pub(crate) struct LocalNotReady;
 
 impl LocalNotReady {
     fn not_ready(message: &str) -> bool {
         let lower = message.to_lowercase();
         NOT_READY.iter().any(|part| lower.contains(part))
+    }
+
+    /// The output cap of the request is over this model's maximum.
+    fn token_cap(message: &str) -> bool {
+        let lower = message.to_lowercase();
+        (lower.contains("max_completion_tokens") || lower.contains("max_tokens"))
+            && lower.contains("must be less than or equal to")
     }
 }
 
@@ -41,12 +50,20 @@ impl Extension for LocalNotReady {
         if ctx.status() != StatusCode::BAD_REQUEST || ctx.is_last_attempt() {
             return ResponseFlow::Continue;
         }
-        let Some(message) = ctx.error_message().filter(|m| Self::not_ready(m)) else {
+        let Some(message) = ctx
+            .error_message()
+            .filter(|m| Self::not_ready(m) || Self::token_cap(m))
+        else {
             return ResponseFlow::Continue;
         };
         let note: String = message.chars().take(160).collect();
+        let why = if Self::token_cap(&note) {
+            "token cap"
+        } else {
+            "model not ready"
+        };
         ctx.state_mut()
-            .insert(AttemptNote(format!("model not ready: {note}")));
+            .insert(AttemptNote(format!("{why}: {note}")));
         ResponseFlow::RetryNext
     }
 }
@@ -103,6 +120,22 @@ mod tests {
             false,
         );
         assert_eq!(flow, ResponseFlow::RetryNext);
+    }
+
+    #[test]
+    fn an_output_cap_over_the_model_maximum_moves_to_the_next_fallback() {
+        let body = json!({"error": {"message": "`max_completion_tokens` must be less than or equal to `16384`, the maximum value for `max_completion_tokens` is less than the `context_window` for this model", "type": "invalid_request_error"}});
+        let (wants, flow, state) = run(StatusCode::BAD_REQUEST, body, false);
+
+        assert!(wants);
+        assert_eq!(flow, ResponseFlow::RetryNext);
+        assert!(
+            state
+                .get::<AttemptNote>()
+                .unwrap()
+                .0
+                .starts_with("token cap: ")
+        );
     }
 
     #[test]
