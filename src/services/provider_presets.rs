@@ -94,6 +94,24 @@ const PRESETS: &[ProviderPreset] = &[
         requests_per_day: None,
     },
     ProviderPreset {
+        name: "zai",
+        display_name: "Z.ai GLM Flash",
+        base_url: "https://api.z.ai/api/paas/v4",
+        // Only the free Flash models: Z.ai's other GLM models are paid.
+        models: &["glm-4.7-flash", "glm-4.5-flash"],
+        policy: DataPolicy::NoTrain,
+        requests_per_day: None,
+    },
+    ProviderPreset {
+        name: "cohere",
+        display_name: "Cohere Trial",
+        base_url: "https://api.cohere.ai/compatibility/v1",
+        // A trial key gets 1,000 calls a month, so it is the last resort.
+        models: &[],
+        policy: DataPolicy::MayTrain,
+        requests_per_day: None,
+    },
+    ProviderPreset {
         name: "cloudflare",
         display_name: "Cloudflare Workers AI",
         base_url: "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
@@ -245,6 +263,12 @@ mod tests {
         assert_eq!(policy("cloudflare"), Some(DataPolicy::NoTrain));
         assert_eq!(policy("gemini"), Some(DataPolicy::MayTrain));
         assert_eq!(policy("nvidia"), Some(DataPolicy::MayTrain));
+        assert_eq!(policy("zai"), Some(DataPolicy::NoTrain));
+        assert_eq!(policy("cohere"), Some(DataPolicy::MayTrain));
+        assert_eq!(
+            find("zai").unwrap().models,
+            ["glm-4.7-flash", "glm-4.5-flash"]
+        );
         assert!(find("github-models").is_none());
         let cloudflare = find("cloudflare").unwrap();
         assert!(cloudflare.needs_account_id());

@@ -37,6 +37,7 @@ pub mod fake_gh_cli;
 pub mod fallback;
 pub mod first_event;
 pub mod free_eligibility;
+pub mod free_order;
 pub mod free_status;
 pub mod gh_cli;
 pub mod github_token_resolver;

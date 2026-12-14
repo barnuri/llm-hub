@@ -763,6 +763,10 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::provider_health))
         .routes(routes!(routes::free::free_status))
         .routes(routes!(routes::free::free_refresh))
+        .routes(routes!(
+            routes::free::free_order,
+            routes::free::set_free_order
+        ))
         .routes(routes!(admin::set_local_model_engine))
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))

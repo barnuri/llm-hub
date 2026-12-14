@@ -36,6 +36,7 @@ impl FreeStatus {
                 "free/auto": { "ready": ready(None) },
                 "free/private": { "ready": ready(Some(DataPolicy::NoTrain)) },
             },
+            "order": state.free_order().current(),
             "token_limits": state.output_caps().report(),
         })
     }

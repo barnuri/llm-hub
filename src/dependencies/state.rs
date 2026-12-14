@@ -130,6 +130,7 @@ struct Inner {
     selection_log: SelectionLog,
     /// The user-editable Smart Auto include and exclude rules.
     smart_auto_rules: SmartAutoRulesStore,
+    free_order: crate::services::free_order::FreeOrderStore,
     /// Idle Copilot Claude streams kept warm with pings.
     keep_warm: Arc<KeepWarm>,
     /// The running extensions: `all_extensions` without what `extension_toggles` turns off.
@@ -180,6 +181,10 @@ impl AppState {
     }
 
     /// [`Self::with_seams`] with the paths and variables of `runtime`.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one constructor wires every piece of state"
+    )]
     pub fn with_runtime(
         config: HubConfig,
         store: Option<Store>,
@@ -222,6 +227,11 @@ impl AppState {
             &store_dir(config.store_path.as_deref()),
             config.smart_auto_rules_env.as_deref(),
         )?;
+        let free_order_dir = config.store_path.as_deref().map_or_else(
+            || runtime.rules_dir().to_path_buf(),
+            |path| store_dir(Some(path)),
+        );
+        let free_order = crate::services::free_order::FreeOrderStore::open(&free_order_dir)?;
         let extension_toggles =
             ExtensionToggles::load(&config.extensions_disabled, store.as_deref());
         let all_extensions = ExtensionSet::new(builtins());
@@ -278,6 +288,7 @@ impl AppState {
             smart_auto_decisions: SmartAutoDecisionLog::default(),
             selection_log,
             smart_auto_rules,
+            free_order,
             keep_warm: Arc::new(KeepWarm::default()),
             extensions: ArcSwap::from_pointee(extensions),
             all_extensions: ArcSwap::from_pointee(all_extensions),
@@ -622,6 +633,11 @@ impl AppState {
     /// The bounded log of Smart Auto routes.
     pub fn smart_auto_decisions(&self) -> &SmartAutoDecisionLog {
         &self.0.smart_auto_decisions
+    }
+
+    /// The saved order of the free providers.
+    pub fn free_order(&self) -> &crate::services::free_order::FreeOrderStore {
+        &self.0.free_order
     }
 
     /// The Smart Auto include and exclude rules, read at startup and on each save.
