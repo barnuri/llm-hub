@@ -84,6 +84,7 @@ use crate::services::local_serving::pool::{Lease, LocalPool};
 use crate::services::local_serving::watchdog::{StreamWatchdog, stall_event};
 use crate::services::local_tuner::prefill::timeout_budget_ms;
 use crate::services::media_fallback;
+use crate::services::message_fields::MessageFields;
 use crate::services::model_health::FailureKind;
 use crate::services::multipart_model;
 use crate::services::output_cap::OutputCaps;
@@ -454,6 +455,7 @@ pub(crate) async fn attempt_loop(
             attempt.body = media_fallback::convert(state, attempt.path.as_str(), body).await;
         }
         clamp_known_output_cap(state, model_id, &mut attempt);
+        strip_refused_fields(state, model_id, &mut attempt);
         let target = AttemptTarget {
             profile: &model_id.profile,
             model: &qualified,
@@ -555,6 +557,7 @@ pub(crate) async fn attempt_loop(
         let (sent, refused) =
             learn_refused_endpoint(state, model_id, sent, attempt.path.as_str()).await;
         let sent = retry_with_output_cap(state, model_id, &sender, &mut attempt, sent).await;
+        let sent = retry_without_refused_field(state, model_id, &sender, &mut attempt, sent).await;
         if refused && routes_elsewhere(&bodies, state, model_id, &attempt) {
             if let Some(event) = &selection {
                 record_transition(state, event, SelectionState::Rejected, None);
@@ -1313,6 +1316,7 @@ fn resolve_free_group(
         .profiles
         .iter()
         .filter(|profile| profile.enabled && profile.provider.is_some())
+        .filter(|profile| !profile.keys().is_empty())
         .filter(|profile| {
             !private_only
                 || profile.data_policy == crate::services::data_policy::DataPolicy::NoTrain
@@ -1872,6 +1876,69 @@ fn clamp_known_output_cap(state: &AppState, model_id: &ModelId, attempt: &mut At
     };
     attempt.body = Bytes::from(clamped);
     state.output_caps().count_clamped();
+}
+
+/// Drops the message fields `model_id` refused before, so the request is not rejected again.
+fn strip_refused_fields(state: &AppState, model_id: &ModelId, attempt: &mut Attempt<'_>) {
+    let fields = state
+        .message_fields()
+        .learned(&model_id.profile, &upstream_key(state, model_id));
+    if fields.is_empty() {
+        return;
+    }
+    let Ok(mut body) = serde_json::from_slice::<Value>(&attempt.body) else {
+        return;
+    };
+    let mut changed = false;
+    for field in &fields {
+        changed |= MessageFields::strip(&mut body, field);
+    }
+    if let (true, Ok(stripped)) = (changed, serde_json::to_vec(&body)) {
+        attempt.body = Bytes::from(stripped);
+    }
+}
+
+/// When `sent` is a 400 that calls one message property unsupported, learns it and sends the
+/// attempt once more without it. Any other reply comes back unchanged.
+async fn retry_without_refused_field(
+    state: &AppState,
+    model_id: &ModelId,
+    sender: &AttemptSender<'_>,
+    attempt: &mut Attempt<'_>,
+    sent: Result<reqwest::Response, String>,
+) -> Result<reqwest::Response, String> {
+    let response = match sent {
+        Ok(response) if response.status() == StatusCode::BAD_REQUEST => response,
+        other => return other,
+    };
+    let (status, version, headers) = (
+        response.status(),
+        response.version(),
+        response.headers().clone(),
+    );
+    let (raw, _) = read_upstream_capped(
+        response,
+        usize::try_from(MAX_REJECTION_BYTES).unwrap_or(usize::MAX),
+    )
+    .await;
+    let stripped =
+        MessageFields::refused_property(&String::from_utf8_lossy(&raw)).and_then(|field| {
+            let mut body = serde_json::from_slice::<Value>(&attempt.body).ok()?;
+            MessageFields::strip(&mut body, &field).then(|| (field, serde_json::to_vec(&body).ok()))
+        });
+    let Some((field, Some(body))) = stripped else {
+        return Ok(rebuilt_response(
+            status,
+            version,
+            headers,
+            reqwest::Body::from(raw),
+        ));
+    };
+    state
+        .message_fields()
+        .learn(&model_id.profile, &upstream_key(state, model_id), &field);
+    attempt.body = Bytes::from(body);
+    sender.send(attempt.body.clone()).await
 }
 
 /// When `sent` is a 400 that names a token limit below the cap the attempt asked for, learns the
@@ -6696,6 +6763,99 @@ mod tests {
             "choices": [{"message": {"role": "assistant", "content": "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}
         }))
+    }
+
+    #[test]
+    fn free_group_skips_a_provider_with_no_key_and_a_model_a_worker_cannot_use() {
+        use crate::schemas::model_descriptor::ModelDescriptor;
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "keyed,bare".into()),
+            (
+                "LLM_HUB_KEYED_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_KEYED_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_KEYED_API_KEY".into(), "k".into()),
+            (
+                "LLM_HUB_BARE_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_BARE_PROVIDER".into(), "openrouter-free".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config.clone(),
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![
+            ModelDescriptor::for_test("bare/free-model"),
+            ModelDescriptor::for_test("keyed/whisper-large"),
+            ModelDescriptor::for_test("keyed/coder"),
+        ]);
+
+        let Ok(HubResolution::Resolved { primary, fallbacks }) = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/auto").unwrap(),
+            vec![],
+        ) else {
+            panic!("free/auto did not resolve");
+        };
+
+        assert_eq!(primary.qualified(), "keyed/coder");
+        assert!(fallbacks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_refused_message_field_is_dropped_and_the_request_sent_again() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+        struct ByField;
+        impl Respond for ByField {
+            fn respond(&self, request: &Request) -> ResponseTemplate {
+                if String::from_utf8_lossy(&request.body).contains("reasoning_details") {
+                    token_error("'messages.1' : property 'reasoning_details' is unsupported")
+                } else {
+                    chat_ok()
+                }
+            }
+        }
+        let one = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ByField)
+            .mount(&one)
+            .await;
+        let (state, _dir) = two_upstream_state(&one.uri(), "http://127.0.0.1:9");
+        let body = Bytes::from_static(
+            br#"{"model":"one/m","messages":[{"role":"user","content":"a"},{"role":"assistant","content":"b","reasoning_details":[1]},{"role":"user","content":"c"}]}"#,
+        );
+
+        for _ in 0..2 {
+            let response = attempt_loop(
+                &state,
+                Method::POST,
+                "/v1/chat/completions",
+                &HeaderMap::new(),
+                body.clone(),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let _ = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        }
+
+        // First call: rejected then resent. Second call: stripped before the first send.
+        assert_eq!(one.received_requests().await.unwrap().len(), 3);
+        assert_eq!(
+            state.message_fields().learned("one", "m"),
+            vec!["reasoning_details"]
+        );
     }
 
     #[tokio::test]
