@@ -2,7 +2,10 @@
 
 use axum::Json;
 use axum::extract::State;
-use serde_json::Value;
+use axum::http::StatusCode;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::dependencies::state::AppState;
 use crate::schemas::error_body::ErrorBody;
@@ -17,6 +20,31 @@ pub async fn free_status(State(state): State<AppState>) -> Json<Value> {
 pub async fn free_refresh(State(state): State<AppState>) -> Json<Value> {
     crate::routes::models::refresh_models(&state).await;
     Json(FreeStatus::report(&state))
+}
+
+/// Request body of `PUT /api/free/order`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct FreeOrderInput {
+    pub order: Vec<String>,
+}
+
+#[utoipa::path(get, path = "/api/free/order", tag = "providers", summary = "Order the free groups try providers in", responses((status = 200, description = "Saved provider names, first is tried first; empty means the built-in order", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn free_order(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({ "order": state.free_order().current() }))
+}
+
+#[utoipa::path(put, path = "/api/free/order", tag = "providers", summary = "Save the order of the free providers", request_body(content = FreeOrderInput, content_type = "application/json"), responses((status = 200, description = "Saved", body = Object), (status = 400, description = "Unknown or repeated provider.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn set_free_order(
+    State(state): State<AppState>,
+    Json(input): Json<FreeOrderInput>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    state.free_order().save(&input.order).map_err(|message| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": { "message": message, "type": "invalid_request_error" } })),
+        )
+    })?;
+    Ok(Json(json!({ "order": state.free_order().current() })))
 }
 
 #[cfg(test)]
@@ -41,9 +69,35 @@ mod tests {
         .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
         .collect();
         let config = crate::configs::HubConfig::from_map(&vars).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let runtime = crate::HubRuntime::in_dir(dir.path(), vars);
+        let dir = tempfile::tempdir().unwrap().keep();
+        let runtime = crate::HubRuntime::in_dir(&dir, vars);
         AppState::new_in(config, None, runtime).unwrap()
+    }
+
+    #[tokio::test]
+    async fn order_saves_and_rejects_an_unknown_provider() {
+        let state = state_for("http://127.0.0.1:9/v1");
+
+        let Json(saved) = set_free_order(
+            State(state.clone()),
+            Json(FreeOrderInput {
+                order: vec!["zai".into(), "groq".into()],
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved["order"], json!(["zai", "groq"]));
+        let Json(read) = free_order(State(state.clone())).await;
+        assert_eq!(read["order"], json!(["zai", "groq"]));
+        let bad = set_free_order(
+            State(state),
+            Json(FreeOrderInput {
+                order: vec!["nope".into()],
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

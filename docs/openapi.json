@@ -997,6 +997,86 @@
         }
       }
     },
+    "/api/free/order": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Order the free groups try providers in",
+        "operationId": "free_order",
+        "responses": {
+          "200": {
+            "description": "Saved provider names, first is tried first; empty means the built-in order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Save the order of the free providers",
+        "operationId": "set_free_order",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FreeOrderInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown or repeated provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/free/refresh": {
       "post": {
         "tags": [
@@ -5450,6 +5530,21 @@
               "type": "string"
             },
             "description": "Flags the apply step deletes from the row, with their values, before it appends `add`."
+          }
+        }
+      },
+      "FreeOrderInput": {
+        "type": "object",
+        "description": "Request body of `PUT /api/free/order`.",
+        "required": [
+          "order"
+        ],
+        "properties": {
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

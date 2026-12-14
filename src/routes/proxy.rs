@@ -1312,6 +1312,7 @@ fn resolve_free_group(
             )));
         }
     };
+    let free_order = state.free_order().current();
     let mut candidates = config
         .profiles
         .iter()
@@ -1337,7 +1338,8 @@ fn resolve_free_group(
                     (
                         descriptor.qualified_id.clone(),
                         (
-                            crate::services::free_eligibility::provider_rank(
+                            crate::services::free_order::rank(
+                                &free_order,
                                 profile.provider.as_deref(),
                             ),
                             crate::services::free_eligibility::worker_rank(descriptor),

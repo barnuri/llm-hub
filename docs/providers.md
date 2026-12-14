@@ -37,6 +37,8 @@ The provider API and the Setup UI can add these presets by name:
 | `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` | `no-train` | not known (10,000 neurons a day) | model discovery |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `may-train` | not known | `*gemini-*` (chat models only; about 1M context, tool calling) |
 | `nvidia` | `https://integrate.api.nvidia.com/v1` | `may-train` | not known (about 40 a minute) | model discovery |
+| `zai` | `https://api.z.ai/api/paas/v4` | `no-train` | not known (about 1,000, check on the site) | `glm-4.7-flash`, `glm-4.5-flash` (free models only) |
+| `cohere` | `https://api.cohere.ai/compatibility/v1` | `may-train` | not known (trial: 1,000 calls a month, 20 a minute) | model discovery |
 | `openrouter-free` | `https://openrouter.ai/api/v1` | `may-train` | 200 | `:free` |
 | `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
 | `zen` | `https://opencode.ai/zen/v1` | `no-train` | not known | model discovery |
@@ -60,6 +62,8 @@ Policies follow each vendor's own terms (read 2026-12-14). An unknown policy sta
   provider on a 429; `free/private` never uses it.
 - `nvidia`: may-train. API Trial Terms 3.3 collect content "to improve NVIDIA products and
   services, including AI models", and the terms allow testing only, not production.
+- `zai`: no-train. Z.ai's privacy policy says it does not store prompts or outputs (check on the site). Only the free Flash models are named, the other GLM models are paid.
+- `cohere`: may-train. The no-training promise covers paying customers only. A trial key allows 1,000 calls a month, so use it last.
 - `kilo`: may-train. Kilo's docs say free models may route to providers that log prompts and use
   them to improve their services, and Kilo's catalog marks every free model `mayTrainOnYourPrompts`.
 - GitHub Models has no preset: GitHub retired it on 2026-07-30.
