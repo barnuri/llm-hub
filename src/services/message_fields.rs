@@ -118,7 +118,9 @@ mod tests {
         assert!(super::MessageFields::needs_thought_signature(
             "Function call is missing a thought_signature in functionCall parts"
         ));
-        assert!(!super::MessageFields::needs_thought_signature("rate limited"));
+        assert!(!super::MessageFields::needs_thought_signature(
+            "rate limited"
+        ));
     }
 
     use serde_json::json;
