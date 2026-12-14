@@ -36,6 +36,40 @@ impl MessageFields {
         changed
     }
 
+    /// Whether a 400 body says a function call lacks its Gemini `thought_signature`. opencode drops
+    /// the signature when an earlier turn came from another model, as free/auto fallbacks do.
+    #[must_use]
+    pub fn needs_thought_signature(body: &str) -> bool {
+        body.contains("thought_signature")
+    }
+
+    /// Gives every assistant tool call without a signature Google's documented skip value.
+    /// Returns whether any call changed.
+    pub fn add_thought_signature(body: &mut Value) -> bool {
+        let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        let mut changed = false;
+        for call in messages
+            .iter_mut()
+            .filter_map(|message| message.get_mut("tool_calls").and_then(Value::as_array_mut))
+            .flatten()
+        {
+            let Some(call) = call.as_object_mut() else {
+                continue;
+            };
+            if call.contains_key("extra_content") {
+                continue;
+            }
+            call.insert(
+                "extra_content".to_owned(),
+                serde_json::json!({"google": {"thought_signature": "skip_thought_signature_validator"}}),
+            );
+            changed = true;
+        }
+        changed
+    }
+
     /// Remembers that `model` on `profile` refuses `field`.
     pub fn learn(&self, profile: &str, model: &str, field: &str) {
         if self.refused.insert(format!("{profile}/{model}/{field}")) {
@@ -58,6 +92,35 @@ impl MessageFields {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn signature_is_added_once_to_calls_without_one() {
+        let mut body = serde_json::json!({"messages": [
+            {"role": "user", "content": "a"},
+            {"role": "assistant", "tool_calls": [
+                {"id": "1", "type": "function", "function": {"name": "read", "arguments": "{}"}},
+                {"id": "2", "extra_content": {"google": {"thought_signature": "real"}}}
+            ]}
+        ]});
+        assert!(super::MessageFields::add_thought_signature(&mut body));
+        assert_eq!(
+            body["messages"][1]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
+            "skip_thought_signature_validator"
+        );
+        assert_eq!(
+            body["messages"][1]["tool_calls"][1]["extra_content"]["google"]["thought_signature"],
+            "real"
+        );
+        assert!(!super::MessageFields::add_thought_signature(&mut body));
+    }
+
+    #[test]
+    fn signature_error_is_recognised() {
+        assert!(super::MessageFields::needs_thought_signature(
+            "Function call is missing a thought_signature in functionCall parts"
+        ));
+        assert!(!super::MessageFields::needs_thought_signature("rate limited"));
+    }
+
     use serde_json::json;
 
     use super::*;

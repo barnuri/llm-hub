@@ -1934,6 +1934,14 @@ async fn retry_without_refused_field(
         usize::try_from(MAX_REJECTION_BYTES).unwrap_or(usize::MAX),
     )
     .await;
+    if MessageFields::needs_thought_signature(&String::from_utf8_lossy(&raw)) {
+        let mut body = serde_json::from_slice::<Value>(&attempt.body).ok();
+        let signed = body.as_mut().is_some_and(MessageFields::add_thought_signature);
+        if let (true, Some(Ok(bytes))) = (signed, body.map(|value| serde_json::to_vec(&value))) {
+            attempt.body = Bytes::from(bytes);
+            return sender.send(attempt.body.clone()).await;
+        }
+    }
     let stripped =
         MessageFields::refused_property(&String::from_utf8_lossy(&raw)).and_then(|field| {
             let mut body = serde_json::from_slice::<Value>(&attempt.body).ok()?;
