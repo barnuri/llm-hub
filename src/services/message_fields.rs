@@ -1,6 +1,6 @@
 //! Message fields a provider refuses, learned from its own 400 replies. opencode echoes
 //! `reasoning_details` in assistant messages, and a provider that never produced it answers
-//! "property 'reasoning_details' is unsupported". The field is dropped and the request sent again.
+//! "property `reasoning_details` is unsupported". The field is dropped and the request sent again.
 
 use dashmap::DashSet;
 use serde_json::Value;

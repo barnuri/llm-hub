@@ -1889,9 +1889,10 @@ fn strip_refused_fields(state: &AppState, model_id: &ModelId, attempt: &mut Atte
     let Ok(mut body) = serde_json::from_slice::<Value>(&attempt.body) else {
         return;
     };
-    let changed = fields.iter().fold(false, |changed, field| {
-        MessageFields::strip(&mut body, field) || changed
-    });
+    let mut changed = false;
+    for field in &fields {
+        changed |= MessageFields::strip(&mut body, field);
+    }
     if let (true, Ok(stripped)) = (changed, serde_json::to_vec(&body)) {
         attempt.body = Bytes::from(stripped);
     }
