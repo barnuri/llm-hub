@@ -53,6 +53,14 @@ impl RetryPolicy {
         }
     }
 
+    /// A free group lists many models, and a model the provider retired answers 404 for that model
+    /// only, so the next candidate can still serve the request.
+    #[must_use]
+    pub fn with_model_gone(mut self) -> RetryPolicy {
+        self.statuses.insert(404);
+        self
+    }
+
     pub fn should_retry_status(&self, status: u16) -> bool {
         if self.statuses.contains(&status) {
             return true;
@@ -172,6 +180,13 @@ mod tests {
                 "{status} should not retry"
             );
         }
+    }
+
+    #[test]
+    fn a_free_group_retries_a_model_gone_404() {
+        let policy = RetryPolicy::default().with_model_gone();
+        assert!(policy.should_retry_status(404));
+        assert!(!policy.should_retry_status(400));
     }
 
     #[test]
