@@ -7,7 +7,7 @@ pub const MIN_WORKER_CONTEXT: u64 = 32_000;
 
 /// Id fragments of models that cannot run a coding turn: OCR, embedding, speech, moderation,
 /// guard and rerank models.
-const NOT_FOR_CODING: [&str; 16] = [
+const NOT_FOR_CODING: [&str; 22] = [
     "ocr",
     "embed",
     "whisper",
@@ -24,6 +24,12 @@ const NOT_FOR_CODING: [&str; 16] = [
     "-live",
     "native-audio",
     "robotics",
+    "antigravity",
+    "deep-research",
+    "computer-use",
+    "/aqa",
+    "-latest-tts",
+    "decision-",
 ];
 
 /// Whether a free group may route a coding worker to `descriptor`: a chat model that is not on the
@@ -56,6 +62,27 @@ pub fn provider_rank(provider: Option<&str>) -> u8 {
 #[must_use]
 pub fn worker_rank(descriptor: &ModelDescriptor) -> u8 {
     u8::from(descriptor.tool_support != Some(true)) + u8::from(descriptor.context.is_none())
+}
+
+/// Lower sorts first. Gemini's plain `gemini-<version>-flash` models come first, newest version
+/// first, then `gemini-flash-latest`, then every other Gemini model. Other providers all share 0.
+#[must_use]
+pub fn model_rank(id: &str) -> u32 {
+    let Some(name) = id.strip_prefix("gemini/models/") else {
+        return 0;
+    };
+    if name == "gemini-flash-latest" {
+        return 1_000;
+    }
+    let version = name
+        .strip_prefix("gemini-")
+        .and_then(|rest| rest.strip_suffix("-flash"))
+        .and_then(|v| v.split_once('.'))
+        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)));
+    match version {
+        Some((major, minor)) => 999u32.saturating_sub(major * 100 + minor),
+        None => 2_000,
+    }
 }
 
 #[cfg(test)]
@@ -127,6 +154,35 @@ mod tests {
         assert!(fits_worker(&ModelDescriptor::for_test(
             "gemini/models/gemini-2.5-flash"
         )));
+    }
+
+    #[test]
+    fn retired_and_preview_gemini_models_are_excluded() {
+        for id in [
+            "gemini/models/antigravity-preview-latest",
+            "gemini/models/deep-research-preview-04-2026",
+            "gemini/models/gemini-2.5-computer-use-preview-10-2025",
+            "gemini/models/aqa",
+            "gemini/models/gemini-decision-1",
+        ] {
+            assert!(!fits_worker(&ModelDescriptor::for_test(id)), "{id}");
+        }
+    }
+
+    #[test]
+    fn newest_plain_gemini_flash_ranks_first() {
+        let mut ids = [
+            "gemini/models/gemini-2.5-flash",
+            "gemini/models/gemini-3.5-flash-lite",
+            "gemini/models/gemini-flash-latest",
+            "gemini/models/gemini-3.8-flash",
+            "gemini/models/gemini-3.5-flash",
+        ];
+        ids.sort_by_key(|id| model_rank(id));
+        assert_eq!(ids[0], "gemini/models/gemini-3.8-flash");
+        assert_eq!(ids[1], "gemini/models/gemini-3.5-flash");
+        assert_eq!(ids[2], "gemini/models/gemini-2.5-flash");
+        assert_eq!(model_rank("groq/x"), 0);
     }
 
     #[test]

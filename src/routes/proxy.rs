@@ -320,6 +320,7 @@ pub(crate) async fn attempt_loop(
     let (bodies, requested_id) =
         AttemptBodies::prepare(&config, path_and_query, headers, &body, route)?;
 
+    let free_group = requested_id.profile == "free";
     let fallbacks = fallback_chain(headers, &config.default_fallbacks);
     let (primary_id, fallbacks, smart) =
         match resolve_hub(state, &config, headers, &bodies, &requested_id, fallbacks)? {
@@ -372,7 +373,11 @@ pub(crate) async fn attempt_loop(
         .as_ref()
         .and_then(|plan| plan.template.worker.clone())
         .or_else(|| worker_key(state, headers));
-    let retry_policy = RetryPolicy::from_headers(headers);
+    let retry_policy = if free_group {
+        RetryPolicy::from_headers(headers).with_model_gone()
+    } else {
+        RetryPolicy::from_headers(headers)
+    };
     // The raw client body, kept only for the prompt shape row of a Messages or chat-completions request.
     let shape_body = records_prompt_shape(bodies.route, client_path).then(|| body.clone());
     let attempt_timeout = per_attempt_timeout_ms(headers).map(Duration::from_millis);
@@ -1343,6 +1348,7 @@ fn resolve_free_group(
                                 profile.provider.as_deref(),
                             ),
                             crate::services::free_eligibility::worker_rank(descriptor),
+                            crate::services::free_eligibility::model_rank(&descriptor.qualified_id),
                         ),
                     )
                 })
