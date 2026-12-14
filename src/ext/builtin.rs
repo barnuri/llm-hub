@@ -5,6 +5,7 @@ mod copilot_context_code;
 mod data_policy;
 mod local_not_ready;
 mod payload_too_large;
+mod strip_reasoning_details;
 mod upstream_limits;
 
 use std::sync::Arc;
@@ -14,6 +15,7 @@ use copilot_context_code::CopilotContextCode;
 use data_policy::DataPolicy;
 use local_not_ready::LocalNotReady;
 use payload_too_large::PayloadTooLarge;
+use strip_reasoning_details::StripReasoningDetails;
 use upstream_limits::UpstreamLimits;
 
 /// Why a built-in failed an attempt that the status alone would not explain. The attempt loop
@@ -30,16 +32,18 @@ pub(crate) fn builtins() -> Vec<Arc<dyn Extension>> {
         Arc::new(CopilotContextCode),
         Arc::new(DataPolicy),
         Arc::new(PayloadTooLarge),
+        Arc::new(StripReasoningDetails),
         Arc::new(LocalNotReady),
         Arc::new(UpstreamLimits),
     ]
 }
 
 /// The phases each built-in runs in, by name. The UI shows them.
-const BUILTIN_PHASES: [(&str, &[&str]); 5] = [
+const BUILTIN_PHASES: [(&str, &[&str]); 6] = [
     ("copilot-context-code", &["response"]),
     ("data-policy", &["request", "attempt"]),
     ("payload-too-large", &["response"]),
+    ("strip-reasoning-details", &["attempt"]),
     ("local-not-ready", &["response"]),
     ("upstream-limits", &["response"]),
 ];
