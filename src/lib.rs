@@ -487,6 +487,10 @@ Bench:
   llm-hub local bench --keep-list <path> [--suite <list>] [--model <id>]
                       [--harness <list>] [--out <dir>] [--timeout <s>] [--resume]
 
+  llm-hub local recommend [--ram-gb N] [--vram-gb N] [--disk-gb N] [--cpus N] [--limit N]
+                          [--all] [--json] [--dry-run] [--keep-list <path>]
+                                  rank the local models that fit this machine (downloads nothing)
+
   llm-hub help                    show this help (also --help, -h)
 
 Environment: LLM_HUB_URL (default http://localhost:8888) and LLM_HUB_API_KEY for the agent commands.";
@@ -520,6 +524,14 @@ async fn run_cli_command() -> bool {
             let args: Vec<String> = std::env::args().skip(3).collect();
             if let Err(error) = services::bench::cli::run(args).await {
                 eprintln!("llm-hub local bench: {error}");
+                std::process::exit(1);
+            }
+            true
+        }
+        Some("local") if std::env::args().nth(2).as_deref() == Some("recommend") => {
+            let args: Vec<String> = std::env::args().skip(3).collect();
+            if let Err(error) = services::local_recommend::cli::run(&args) {
+                eprintln!("llm-hub local recommend: {error}");
                 std::process::exit(1);
             }
             true
@@ -770,6 +782,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::set_local_model_engine))
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))
+        .routes(routes!(routes::local_recommend::recommend))
         .routes(routes!(admin::delete_profile))
         .routes(routes!(admin::test_profile))
         .routes(routes!(claude_code::settings))

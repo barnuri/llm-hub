@@ -1,0 +1,4 @@
+model,rating,date
+Acme Alpha 1.5,700,2026-12-01
+Acme Beta Flash,500,2026-12-01
+Acme Broken,not-a-number,2026-12-01

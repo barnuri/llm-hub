@@ -53,6 +53,7 @@ pub mod keyring_credential_store;
 pub mod launch;
 pub mod listed_prices;
 pub mod live_feed;
+pub mod local_recommend;
 pub mod local_serving;
 pub mod local_tuner;
 pub mod managed_process;

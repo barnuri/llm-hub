@@ -1,0 +1,159 @@
+{
+ "rows": [
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "Gemini 4 Carbon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1538.8733656178997,
+    "rating_lower": 1529.316314120831,
+    "rating_upper": 1548.4304171149683,
+    "variance": 23.77670504381913,
+    "vote_count": 4255.0,
+    "rank": 1.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 3,
+   "row": {
+    "model_name": "Claude Opus 5.5 (High)",
+    "organization": "anthropic",
+    "license": "Proprietary",
+    "rating": 1514.1182801107798,
+    "rating_lower": 1508.4813900458362,
+    "rating_upper": 1519.7551701757238,
+    "variance": 8.27147474107819,
+    "vote_count": 18959.0,
+    "rank": 4.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 29,
+   "row": {
+    "model_name": "GLM-5.3 (Max)",
+    "organization": "zai",
+    "license": "MIT",
+    "rating": 1474.5716420587655,
+    "rating_lower": 1470.059439110376,
+    "rating_upper": 1479.083845007155,
+    "variance": 5.300063438862698,
+    "vote_count": 35486.0,
+    "rank": 30.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 31,
+   "row": {
+    "model_name": "GLM-5.3-Flash",
+    "organization": "zai",
+    "license": "MIT",
+    "rating": 1471.739804277805,
+    "rating_lower": 1467.4759726009797,
+    "rating_upper": 1476.0036359546298,
+    "variance": 4.73264491873762,
+    "vote_count": 57426.0,
+    "rank": 32.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 41,
+   "row": {
+    "model_name": "DeepSeek-V4.1-Flash-20260910 (Max)",
+    "organization": "deepseek",
+    "license": "MIT",
+    "rating": 1462.7856555605854,
+    "rating_lower": 1456.6634851786243,
+    "rating_upper": 1468.907825942546,
+    "variance": 9.756962637175327,
+    "vote_count": 13471.0,
+    "rank": 42.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 73,
+   "row": {
+    "model_name": "Gemma 4 31B",
+    "organization": "google",
+    "license": "Apache 2.0",
+    "rating": 1442.8964006543702,
+    "rating_lower": 1435.486775548759,
+    "rating_upper": 1450.3060257599818,
+    "variance": 14.292107964282716,
+    "vote_count": 6118.0,
+    "rank": 74.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 84,
+   "row": {
+    "model_name": "Qwen3.8-27B",
+    "organization": "alibaba",
+    "license": "Apache 2.0",
+    "rating": 1437.7051143246026,
+    "rating_lower": 1433.298254078672,
+    "rating_upper": 1442.1119745705332,
+    "variance": 5.055479736642227,
+    "vote_count": 37444.0,
+    "rank": 85.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 93,
+   "row": {
+    "model_name": "Gemma 4 26B A4B",
+    "organization": "google",
+    "license": "Apache 2.0",
+    "rating": 1434.1781138617516,
+    "rating_lower": 1426.742505595686,
+    "rating_upper": 1441.6137221278173,
+    "variance": 14.392519318063373,
+    "vote_count": 6060.0,
+    "rank": 94.0,
+    "category": "overall",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  },
+  {
+   "row_idx": 0,
+   "row": {
+    "model_name": "Gemini 4 Carbon (High)",
+    "organization": "google",
+    "license": "Proprietary",
+    "rating": 1700,
+    "rating_lower": 1529.316314120831,
+    "rating_upper": 1548.4304171149683,
+    "variance": 23.77670504381913,
+    "vote_count": 4255.0,
+    "rank": 1.0,
+    "category": "coding",
+    "leaderboard_publish_date": "2026-11-22"
+   },
+   "truncated_cells": []
+  }
+ ],
+ "num_rows_total": 427,
+ "_note": "Recorded 2026-12-14 from datasets-server (lmarena-ai/leaderboard-dataset, text/latest, category overall), trimmed. Last row edited to category coding to test the filter."
+}

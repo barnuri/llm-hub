@@ -2168,6 +2168,114 @@
         }
       }
     },
+    "/api/local/recommend": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Rank local models that fit a machine",
+        "operationId": "recommend",
+        "parameters": [
+          {
+            "name": "ram_gb",
+            "in": "path",
+            "description": "RAM in GB. Detected when omitted.",
+            "required": true,
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          {
+            "name": "vram_gb",
+            "in": "path",
+            "description": "GPU memory in GB. Detected when omitted.",
+            "required": true,
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          {
+            "name": "disk_gb",
+            "in": "path",
+            "description": "Free disk in GB. No limit when omitted.",
+            "required": true,
+            "schema": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            }
+          },
+          {
+            "name": "cpus",
+            "in": "path",
+            "description": "Logical CPUs. Detected when omitted.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "path",
+            "description": "Maximum rows, default 10, at most 100.",
+            "required": true,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The machine and the ranked models",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid machine values.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/media-fallback": {
       "post": {
         "tags": [

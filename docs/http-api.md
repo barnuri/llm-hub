@@ -32,6 +32,7 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | GET | `/api/providers/health` | Cached provider health, quotas, cooldowns, data policy and per-model metrics. | key |
 | POST | `/api/fallbacks` | Set the default fallback chain. See [Fallbacks](fallbacks-and-transforms.md#fallbacks). | key |
 | POST | `/api/local/models/{profile}/{model}/gate` | Run one local model gate in the background. Body: optional `engine` (`llama` or `mistralrs`; defaults to the registry engine). Returns 202, or 409 while that model is running or gated. | key |
+| GET | `/api/local/recommend` | Local models that fit a machine, ranked. Query `ram_gb`, `vram_gb`, `disk_gb`, `cpus`, `limit`. See [Local recommender](local-recommend.md). | key |
 | GET | `/api/local/gate` | Latest gate records from the tuner map, keyed by `profile/model/engine`. | key |
 | GET | `/api/claude-code/settings` | `claude --settings` JSON with a picker entry for every hub model. | key |
 | GET | `/api/copilot/usage` | Copilot quota. See [Usage API](github-copilot.md#usage-api). | key |
