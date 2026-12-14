@@ -28,6 +28,9 @@ impl ModelDescriptors {
     const SPEECH_ID_MARKERS: [&str; 4] = ["whisper", "tts", "transcribe", "speech"];
     const LEARNED_CONFIDENCE: f32 = 0.95;
     const SEEDED_CONFIDENCE: f32 = 0.85;
+    /// The Gemini API lists ids only, but every Gemini 2.x chat model takes about a million tokens and calls tools.
+    const GEMINI_PROVIDER: &str = "gemini";
+    const GEMINI_CONTEXT_TOKENS: u64 = 1_048_576;
 
     /// One descriptor per entry. `limits` holds the profile's learned and seeded prompt limits.
     #[must_use]
@@ -66,7 +69,8 @@ impl ModelDescriptors {
             .map(|value| {
                 LimitEvidence::new(value, EvidenceSource::Listed, &scope, LISTED_CONFIDENCE)
             })
-            .or_else(|| runtime_context.clone());
+            .or_else(|| runtime_context.clone())
+            .or_else(|| Self::known_gemini_context(profile, &scope));
         let output = Self::listed_u64(item, "/capabilities/limits/max_output_tokens")
             .or_else(|| Self::listed_u64(item, "/max_output_tokens"))
             .map(|value| {
@@ -87,7 +91,23 @@ impl ModelDescriptors {
                 .and_then(Value::as_bool),
             tool_support: item
                 .pointer("/capabilities/supports/tool_calls")
-                .and_then(Value::as_bool),
+                .and_then(Value::as_bool)
+                .or_else(|| Self::is_gemini(profile).then_some(true)),
+        })
+    }
+
+    fn is_gemini(profile: &ProfileConfig) -> bool {
+        profile.provider.as_deref() == Some(Self::GEMINI_PROVIDER)
+    }
+
+    fn known_gemini_context(profile: &ProfileConfig, scope: &str) -> Option<LimitEvidence> {
+        Self::is_gemini(profile).then(|| {
+            LimitEvidence::new(
+                Self::GEMINI_CONTEXT_TOKENS,
+                EvidenceSource::OfficialFamily,
+                scope,
+                Self::SEEDED_CONFIDENCE,
+            )
         })
     }
 
@@ -412,6 +432,16 @@ mod tests {
         assert_eq!(descriptor.output, None);
         assert_eq!(descriptor.runtime_context, None);
         assert!(descriptor.chat);
+    }
+
+    #[test]
+    fn gemini_entry_without_listed_limits_gets_a_million_context_and_tools() {
+        let mut gemini = profile("gemini", false);
+        gemini.provider = Some("gemini".into());
+        let item = json!({ "id": "models/gemini-2.5-flash" });
+        let descriptor = ModelDescriptors::describe(&gemini, &item, None).unwrap();
+        assert_eq!(descriptor.context.unwrap().value, 1_048_576);
+        assert_eq!(descriptor.tool_support, Some(true));
     }
 
     #[test]

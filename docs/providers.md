@@ -35,7 +35,7 @@ The provider API and the Setup UI can add these presets by name:
 | `cerebras` | `https://api.cerebras.ai/v1` | `no-train` | 14,400 | `llama-3.3-70b`, `qwen-3-32b` |
 | `groq` | `https://api.groq.com/openai/v1` | `no-train` | not known | model discovery |
 | `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` | `no-train` | not known (10,000 neurons a day) | model discovery |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `may-train` | not known | model discovery |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `may-train` | not known | `*gemini-*` (chat models only; about 1M context, tool calling) |
 | `nvidia` | `https://integrate.api.nvidia.com/v1` | `may-train` | not known (about 40 a minute) | model discovery |
 | `openrouter-free` | `https://openrouter.ai/api/v1` | `may-train` | 200 | `:free` |
 | `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
@@ -56,7 +56,8 @@ Policies follow each vendor's own terms (read 2026-12-14). An unknown policy sta
 - `cloudflare`: no-train. The Workers AI data-usage page: "Cloudflare does not use Customer Content
   processed by Workers AI to train AI models."
 - `gemini`: may-train. Google's terms for unpaid Gemini API use let Google improve its products
-  with the content.
+  with the content. The `free/auto` group tries Gemini first (big context) and falls back to the next
+  provider on a 429; `free/private` never uses it.
 - `nvidia`: may-train. API Trial Terms 3.3 collect content "to improve NVIDIA products and
   services, including AI models", and the terms allow testing only, not production.
 - `kilo`: may-train. Kilo's docs say free models may route to providers that log prompts and use

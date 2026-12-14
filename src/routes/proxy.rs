@@ -1336,7 +1336,12 @@ fn resolve_free_group(
                 .map(|descriptor| {
                     (
                         descriptor.qualified_id.clone(),
-                        crate::services::free_eligibility::worker_rank(descriptor),
+                        (
+                            crate::services::free_eligibility::provider_rank(
+                                profile.provider.as_deref(),
+                            ),
+                            crate::services::free_eligibility::worker_rank(descriptor),
+                        ),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -6806,6 +6811,80 @@ mod tests {
         };
 
         assert_eq!(primary.qualified(), "keyed/coder");
+        assert!(fallbacks.is_empty());
+    }
+
+    fn gemini_and_groq_state() -> (HubConfig, AppState, tempfile::TempDir) {
+        let vars = HashMap::from([
+            ("LLM_HUB_PROFILES".to_string(), "groq,gemini".to_string()),
+            (
+                "LLM_HUB_GROQ_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_GROQ_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_GROQ_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GROQ_DATA_POLICY".into(), "no-train".into()),
+            (
+                "LLM_HUB_GEMINI_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_GEMINI_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_GEMINI_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GEMINI_DATA_POLICY".into(), "may-train".into()),
+            ("LLM_HUB_GEMINI_MODELS".into(), "*gemini-*".into()),
+        ]);
+        let config = HubConfig::from_map(&vars).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config.clone(),
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![
+            crate::schemas::model_descriptor::ModelDescriptor::for_test("groq/llama-3.3-70b"),
+            crate::schemas::model_descriptor::ModelDescriptor::for_test(
+                "gemini/models/gemini-2.5-flash",
+            ),
+            crate::schemas::model_descriptor::ModelDescriptor::for_test(
+                "gemini/models/gemini-embedding-001",
+            ),
+            crate::schemas::model_descriptor::ModelDescriptor::for_test("gemini/models/text-bison"),
+        ]);
+        (config, state, dir)
+    }
+
+    #[test]
+    fn free_auto_prefers_gemini_and_falls_back_to_the_next_provider() {
+        let (config, state, _dir) = gemini_and_groq_state();
+
+        let Ok(HubResolution::Resolved { primary, fallbacks }) = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/auto").unwrap(),
+            vec![],
+        ) else {
+            panic!("free/auto did not resolve");
+        };
+
+        assert_eq!(primary.qualified(), "gemini/models/gemini-2.5-flash");
+        assert_eq!(fallbacks, vec!["groq/llama-3.3-70b".to_string()]);
+    }
+
+    #[test]
+    fn free_private_never_routes_to_gemini_because_it_may_train() {
+        let (config, state, _dir) = gemini_and_groq_state();
+
+        let Ok(HubResolution::Resolved { primary, fallbacks }) = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/private").unwrap(),
+            vec![],
+        ) else {
+            panic!("free/private did not resolve");
+        };
+
+        assert_eq!(primary.qualified(), "groq/llama-3.3-70b");
         assert!(fallbacks.is_empty());
     }
 

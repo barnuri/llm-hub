@@ -7,7 +7,7 @@ pub const MIN_WORKER_CONTEXT: u64 = 32_000;
 
 /// Id fragments of models that cannot run a coding turn: OCR, embedding, speech, moderation,
 /// guard and rerank models.
-const NOT_FOR_CODING: [&str; 9] = [
+const NOT_FOR_CODING: [&str; 16] = [
     "ocr",
     "embed",
     "whisper",
@@ -17,6 +17,13 @@ const NOT_FOR_CODING: [&str; 9] = [
     "tts",
     "transcribe",
     "vision-only",
+    "imagen",
+    "-image",
+    "veo-",
+    "lyria",
+    "-live",
+    "native-audio",
+    "robotics",
 ];
 
 /// Whether a free group may route a coding worker to `descriptor`: a chat model that is not on the
@@ -32,6 +39,16 @@ pub fn fits_worker(descriptor: &ModelDescriptor) -> bool {
             .context
             .as_ref()
             .is_none_or(|context| context.value >= MIN_WORKER_CONTEXT)
+}
+
+/// Provider that the free groups try first for a coding worker: its models list about a million
+/// tokens of context, so opencode's 33-70 KB requests fit where an 8,000 TPM free tier refuses.
+const BIG_CONTEXT_PROVIDER: &str = "gemini";
+
+/// Lower sorts first: 0 for the big-context provider, 1 for every other provider.
+#[must_use]
+pub fn provider_rank(provider: Option<&str>) -> u8 {
+    u8::from(provider != Some(BIG_CONTEXT_PROVIDER))
 }
 
 /// Lower sorts first: a model that lists tool support and a context size comes before one that
@@ -92,6 +109,30 @@ mod tests {
             ..ModelDescriptor::for_test("p/voice")
         };
         assert!(!fits_worker(&speech));
+    }
+
+    #[test]
+    fn gemini_non_chat_models_are_excluded() {
+        for id in [
+            "gemini/models/gemini-embedding-001",
+            "gemini/models/imagen-4.0-generate-001",
+            "gemini/models/gemini-2.5-flash-image",
+            "gemini/models/veo-3.0-generate-001",
+            "gemini/models/gemini-2.5-flash-native-audio-dialog",
+            "gemini/models/gemini-live-2.5-flash",
+            "gemini/models/gemini-2.5-flash-preview-tts",
+        ] {
+            assert!(!fits_worker(&ModelDescriptor::for_test(id)), "{id}");
+        }
+        assert!(fits_worker(&ModelDescriptor::for_test(
+            "gemini/models/gemini-2.5-flash"
+        )));
+    }
+
+    #[test]
+    fn gemini_ranks_before_other_providers() {
+        assert!(provider_rank(Some("gemini")) < provider_rank(Some("groq")));
+        assert_eq!(provider_rank(None), provider_rank(Some("groq")));
     }
 
     #[test]
