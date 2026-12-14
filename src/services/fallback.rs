@@ -14,7 +14,9 @@ use crate::schemas::model_descriptor::ModelDescriptor;
 /// Statuses that describe the request itself — identical on every upstream,
 /// so retrying only multiplies latency and cost. Never retried even via 5xx rule.
 const NEVER_RETRY: [u16; 5] = [400, 401, 403, 404, 422];
-const DEFAULT_RETRY: [u16; 2] = [408, 429];
+/// 413 is a per-upstream size limit (Groq answers 413 on a tokens-per-minute cap), so a next
+/// fallback with a larger window can still take the request.
+const DEFAULT_RETRY: [u16; 3] = [408, 413, 429];
 
 #[derive(Debug, Clone)]
 pub struct RetryPolicy {
@@ -161,7 +163,7 @@ mod tests {
     #[test]
     fn default_policy_retries_correct_statuses() {
         let policy = RetryPolicy::default();
-        for status in [408, 429, 500, 502, 503, 599] {
+        for status in [408, 413, 429, 500, 502, 503, 599] {
             assert!(policy.should_retry_status(status), "{status} should retry");
         }
         for status in [200, 201, 400, 401, 403, 404, 422, 499] {

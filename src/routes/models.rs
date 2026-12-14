@@ -6,6 +6,7 @@ use axum::extract::{Query, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 use futures_util::future::join_all;
+use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -141,6 +142,10 @@ pub async fn refresh_models(state: &AppState) -> Value {
                 state.set_upstream_health(&profile.name, true, "models refresh succeeded");
                 listing
             }
+            Some(Err(reason)) if lists_no_models(profile, &reason) => {
+                state.set_upstream_health(&profile.name, true, "provider has no model listing");
+                fallback_models(state, profile)
+            }
             Some(Err(reason)) => {
                 state.set_upstream_health(&profile.name, false, &reason);
                 tracing::warn!(profile = %profile.name, "models fetch failed: {reason}");
@@ -176,6 +181,16 @@ pub async fn refresh_models(state: &AppState) -> Value {
     let payload = json!({ "object": "list", "data": merged });
     state.set_model_cache(payload.clone());
     payload
+}
+
+/// True when the upstream has no `GET /models` (404 or 405, as Cloudflare Workers AI answers) and
+/// the profile names its models, so the missing listing is not an outage.
+fn lists_no_models(profile: &ProfileConfig, reason: &str) -> bool {
+    let unsupported = [StatusCode::NOT_FOUND, StatusCode::METHOD_NOT_ALLOWED];
+    !profile.static_models.is_empty()
+        && unsupported
+            .iter()
+            .any(|status| reason == format!("status {status}"))
 }
 
 /// Replaces the `via llm-hub profile` text of a Copilot model that has a GitHub Docs row.
@@ -958,6 +973,62 @@ mod tests {
         let base = format!("http://{}/probe", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
         base
+    }
+
+    async fn models_listing_answering(status: u16) -> MockServer {
+        let upstream = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&upstream)
+            .await;
+        upstream
+    }
+
+    fn named_models_state(base: &str, models: &str) -> AppState {
+        state_from(&[
+            ("LLM_HUB_PROFILES", "cf"),
+            ("LLM_HUB_CF_BASE_URL", base),
+            ("LLM_HUB_CF_API_KEY", "k"),
+            ("LLM_HUB_CF_MODELS", models),
+        ])
+    }
+
+    #[tokio::test]
+    async fn no_models_endpoint_with_named_models_is_healthy_and_lists_them() {
+        let upstream = models_listing_answering(405).await;
+        let state = named_models_state(&upstream.uri(), "@cf/meta/llama-3.2-3b-instruct");
+
+        let payload = refresh_models(&state).await;
+
+        assert!(state.upstream_health()["cf"]);
+        let ids: Vec<&str> = payload["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert!(ids.contains(&"cf/@cf/meta/llama-3.2-3b-instruct"));
+    }
+
+    #[tokio::test]
+    async fn no_models_endpoint_without_named_models_stays_unhealthy() {
+        let upstream = models_listing_answering(405).await;
+        let state = named_models_state(&upstream.uri(), "");
+
+        refresh_models(&state).await;
+
+        assert!(!state.upstream_health()["cf"]);
+    }
+
+    #[tokio::test]
+    async fn a_server_error_with_named_models_stays_unhealthy() {
+        let upstream = models_listing_answering(500).await;
+        let state = named_models_state(&upstream.uri(), "m");
+
+        refresh_models(&state).await;
+
+        assert!(!state.upstream_health()["cf"]);
     }
 
     #[tokio::test]
