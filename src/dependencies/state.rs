@@ -35,6 +35,7 @@ use crate::services::media_fallback::MediaCache;
 use crate::services::model_health::ModelHealth;
 use crate::services::model_limits::{ModelLimit, ModelLimits};
 use crate::services::notifications::dispatch::Notifier;
+use crate::services::output_cap::OutputCaps;
 use crate::services::pricing::PricingBook;
 use crate::services::process_gh_cli::ProcessGhCli;
 use crate::services::profile_usage::ProfileUsageCache;
@@ -112,6 +113,8 @@ struct Inner {
     vision_unsupported: DashSet<String>,
     /// `<profile>/<upstream model>/<endpoint>` keys a Copilot upstream refused as "no model endpoints available".
     refused_endpoints: DashSet<String>,
+    /// Output-token caps learned from 400 replies, and the routing outcomes they caused.
+    output_caps: OutputCaps,
 
     /// The texts media fallback made from media, most recently used first.
     media_cache: MediaCache,
@@ -263,6 +266,7 @@ impl AppState {
             unsupported_body_fields,
             vision_unsupported,
             refused_endpoints: DashSet::new(),
+            output_caps: OutputCaps::default(),
 
             media_cache: MediaCache::new(MEDIA_FALLBACK_CACHE_ENTRIES),
             rejected_prompt_limits: DashMap::new(),
@@ -678,6 +682,11 @@ impl AppState {
             );
         }
         new
+    }
+
+    /// The output-token caps models taught the hub.
+    pub fn output_caps(&self) -> &OutputCaps {
+        &self.0.output_caps
     }
 
     /// The texts media fallback made from media, held in memory.
