@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn newest_plain_gemini_flash_ranks_first() {
-        let mut ids = vec![
+        let mut ids = [
             "gemini/models/gemini-2.5-flash",
             "gemini/models/gemini-3.5-flash-lite",
             "gemini/models/gemini-flash-latest",
