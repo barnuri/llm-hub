@@ -51,6 +51,9 @@ pub struct ProfileConfig {
     pub provider: Option<String>,
     /// Known daily request quota from a built-in provider preset.
     pub known_quota_requests_per_day: Option<u64>,
+    /// Further upstream keys of this profile, `LLM_HUB_<NAME>_API_KEY_2` to `_9`. The hub rotates
+    /// between `api_key` and these, skipping a key that is cooling or rejected.
+    pub extra_api_keys: Vec<String>,
     /// Operator settings when this profile connects another llm-hub.
     pub peer: Option<crate::configs::PeerConfig>,
 }
@@ -74,6 +77,14 @@ impl ProfileConfig {
                 .static_models
                 .iter()
                 .any(|glob| crate::utils::glob::glob_matches(glob, bare))
+    }
+
+    /// Every upstream key of this profile in order: `api_key` first, then the extras.
+    pub fn keys(&self) -> Vec<&str> {
+        std::iter::once(self.api_key.as_str())
+            .chain(self.extra_api_keys.iter().map(String::as_str))
+            .filter(|key| !key.is_empty())
+            .collect()
     }
 
     /// Label shown in the UI — `display_name` when set, otherwise `name`.
@@ -133,6 +144,7 @@ mod tests {
             data_policy: crate::services::data_policy::DataPolicy::default(),
             provider: None,
             known_quota_requests_per_day: None,
+            extra_api_keys: Vec::new(),
             peer: None,
         }
     }

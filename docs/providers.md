@@ -82,6 +82,19 @@ configuration. The route returns 403 when configuration is read-only.
 ready provider. `free/private` is ready only with a ready `no-train` provider, so a private task
 waits when only `may-train` keys exist.
 
+### Several keys per provider
+
+A profile can hold up to 9 keys: `LLM_HUB_<NAME>_API_KEY`, then `LLM_HUB_<NAME>_API_KEY_2` to
+`_9`. The hub sends each request with the next key in turn. A key that got 429 is skipped for 60
+seconds. A key that got 401 or 403 is skipped until the hub restarts. A 2xx answer clears both.
+When no key is ready, the hub uses the cooling key that ends first, so a request is never refused
+by the pool itself. A rotation moves on with the next request: the request that got 429 is not
+repeated with another key. A profile with one key skips the pool.
+
+Each row of `/api/free/status` has `keys`: one entry per key with `index`, `last4`, `state`
+(`ready`, `cooling` or `invalid`) and `cooling_seconds`. The key itself is never returned. The
+provider `state` is `cooling` when every key cools and `unhealthy` when none is usable.
+
 `POST /api/free/refresh` fetches every upstream model list again and returns the same body. Both
 need the hub key when the hub has one.
 

@@ -1,6 +1,8 @@
 //! Upstream base URL and credentials for one profile: a static `API_KEY`
 //! bearer, or a native GitHub Copilot session.
 
+use std::time::Instant;
+
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 
@@ -26,6 +28,14 @@ pub async fn resolve(
     headers: &mut HeaderMap,
 ) -> Result<(String, Option<String>), String> {
     let Some(auth) = &profile.copilot else {
+        let keys = profile.keys();
+        if keys.len() > 1 {
+            let key = keys[state
+                .key_pool()
+                .pick(&profile.name, keys.len(), Instant::now())];
+            headers.insert(AUTHORIZATION, bearer_value(profile, key)?);
+            return Ok((profile.base_url.clone(), Some(key.to_owned())));
+        }
         if !profile.api_key.is_empty() {
             headers.insert(AUTHORIZATION, bearer_value(profile, &profile.api_key)?);
         }
@@ -49,10 +59,32 @@ pub async fn invalidate_if_unauthorized(
     status: StatusCode,
     copilot_bearer: Option<&str>,
 ) -> bool {
+    if report_key(state, profile, status, copilot_bearer) {
+        return false;
+    }
     let Some(bearer) = copilot_bearer.filter(|_| status == StatusCode::UNAUTHORIZED) else {
         return false;
     };
     state.copilot_sessions().invalidate(profile, bearer).await;
+    true
+}
+
+/// Tells the key pool what `status` the key `bearer` got, when `bearer` is one of the several
+/// static keys of `profile`. Returns whether it was.
+fn report_key(state: &AppState, profile: &str, status: StatusCode, bearer: Option<&str>) -> bool {
+    let Some(bearer) = bearer else {
+        return false;
+    };
+    let config = state.config();
+    let Some(config) = config.profile(profile).filter(|p| p.copilot.is_none()) else {
+        return false;
+    };
+    let Some(index) = config.keys().iter().position(|key| *key == bearer) else {
+        return false;
+    };
+    state
+        .key_pool()
+        .report(profile, index, status.as_u16(), Instant::now());
     true
 }
 
@@ -440,6 +472,127 @@ mod tests {
             header_values(&received[0], "authorization"),
             ["Bearer sk-static"]
         );
+    }
+
+    fn two_key_state(upstream: &MockServer) -> AppState {
+        state_with(
+            config(&[
+                ("LLM_HUB_PROFILES", "multi"),
+                ("LLM_HUB_MULTI_BASE_URL", &upstream.uri()),
+                ("LLM_HUB_MULTI_API_KEY", "sk-first"),
+                ("LLM_HUB_MULTI_API_KEY_2", "sk-second"),
+            ]),
+            gh_with_token(),
+        )
+    }
+
+    async fn bearers(upstream: &MockServer) -> Vec<String> {
+        upstream
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| header_values(request, "authorization")[0].clone())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn several_keys_rotate_round_robin() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(UPSTREAM_CHAT_PATH))
+            .respond_with(ok_completion())
+            .mount(&upstream)
+            .await;
+        let state = two_key_state(&upstream);
+
+        for _ in 0..4 {
+            assert_eq!(chat(&state, "multi/m").await, 200);
+        }
+
+        assert_eq!(
+            bearers(&upstream).await,
+            [
+                "Bearer sk-first",
+                "Bearer sk-second",
+                "Bearer sk-first",
+                "Bearer sk-second"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_key_that_got_429_is_skipped_and_shown_as_cooling() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("authorization", "Bearer sk-first"))
+            .respond_with(ResponseTemplate::new(429))
+            .mount(&upstream)
+            .await;
+        Mock::given(method("POST"))
+            .and(header("authorization", "Bearer sk-second"))
+            .respond_with(ok_completion())
+            .mount(&upstream)
+            .await;
+        let state = two_key_state(&upstream);
+
+        assert_eq!(chat(&state, "multi/m").await, 429);
+        for _ in 0..3 {
+            assert_eq!(chat(&state, "multi/m").await, 200);
+        }
+
+        assert_eq!(
+            bearers(&upstream).await,
+            [
+                "Bearer sk-first",
+                "Bearer sk-second",
+                "Bearer sk-second",
+                "Bearer sk-second"
+            ]
+        );
+        let keys = state.key_pool().snapshot(
+            "multi",
+            &state.config().profile("multi").unwrap().keys(),
+            Instant::now(),
+        );
+        assert_eq!(keys[0].state, crate::services::key_pool::KeyState::Cooling);
+        assert_eq!(keys[1].state, crate::services::key_pool::KeyState::Ready);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_key_is_invalid_and_never_sent_again() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(header("authorization", "Bearer sk-first"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&upstream)
+            .await;
+        Mock::given(method("POST"))
+            .and(header("authorization", "Bearer sk-second"))
+            .respond_with(ok_completion())
+            .mount(&upstream)
+            .await;
+        let state = two_key_state(&upstream);
+
+        assert_eq!(chat(&state, "multi/m").await, 401);
+        for _ in 0..3 {
+            assert_eq!(chat(&state, "multi/m").await, 200);
+        }
+
+        assert_eq!(
+            bearers(&upstream)
+                .await
+                .iter()
+                .filter(|b| *b == "Bearer sk-first")
+                .count(),
+            1
+        );
+        let keys = state.key_pool().snapshot(
+            "multi",
+            &state.config().profile("multi").unwrap().keys(),
+            Instant::now(),
+        );
+        assert_eq!(keys[0].state, crate::services::key_pool::KeyState::Invalid);
     }
 
     #[tokio::test]

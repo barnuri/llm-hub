@@ -46,6 +46,7 @@ pub mod http_client;
 pub mod insights;
 pub mod insights_analysis;
 pub mod keep_warm;
+pub mod key_pool;
 pub mod keyring_credential_store;
 pub mod launch;
 pub mod listed_prices;
