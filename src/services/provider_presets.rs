@@ -6,6 +6,9 @@ use crate::services::data_policy::DataPolicy;
 const KILO_URL: &str = "https://ai-gateway.kilo.ai/api/v1";
 const COPILOT_URL: &str = "https://api.githubcopilot.com";
 
+/// Placeholder in a preset base URL that the caller fills with its own account id.
+pub const ACCOUNT_ID_PLACEHOLDER: &str = "{account_id}";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderPreset {
     pub name: &'static str,
@@ -57,7 +60,52 @@ const PRESETS: &[ProviderPreset] = &[
         policy: DataPolicy::MayTrain,
         requests_per_day: None,
     },
+    // Policies follow each vendor's own terms, read 2026-12-14:
+    // Groq Services Agreement: no training on Inputs or Outputs. Cloudflare Workers AI data-usage
+    // page: "does not use Customer Content ... to train AI models". Cerebras Terms of Service:
+    // no right to train on Service Content, and the privacy policy keeps no inputs or outputs.
+    // Gemini API terms: unpaid-tier content improves Google products. NVIDIA API Trial Terms 3.3:
+    // content is collected "to improve NVIDIA products ... including AI models". Kilo: free
+    // models may log and train. GitHub Models is retired (2026-07-30), so it has no preset.
+    ProviderPreset {
+        name: "groq",
+        display_name: "Groq",
+        base_url: "https://api.groq.com/openai/v1",
+        models: &[],
+        policy: DataPolicy::NoTrain,
+        requests_per_day: None,
+    },
+    ProviderPreset {
+        name: "gemini",
+        display_name: "Gemini Free",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        models: &[],
+        policy: DataPolicy::MayTrain,
+        requests_per_day: None,
+    },
+    ProviderPreset {
+        name: "nvidia",
+        display_name: "NVIDIA NIM",
+        base_url: "https://integrate.api.nvidia.com/v1",
+        models: &[],
+        policy: DataPolicy::MayTrain,
+        requests_per_day: None,
+    },
+    ProviderPreset {
+        name: "cloudflare",
+        display_name: "Cloudflare Workers AI",
+        base_url: "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
+        models: &[],
+        policy: DataPolicy::NoTrain,
+        requests_per_day: None,
+    },
 ];
+
+/// Every free provider preset, in routing order.
+#[must_use]
+pub fn all() -> &'static [ProviderPreset] {
+    PRESETS
+}
 
 #[must_use]
 pub fn find(name: &str) -> Option<&'static ProviderPreset> {
@@ -67,6 +115,12 @@ pub fn find(name: &str) -> Option<&'static ProviderPreset> {
 }
 
 impl ProviderPreset {
+    /// True when the base URL needs the caller's account id.
+    #[must_use]
+    pub fn needs_account_id(&self) -> bool {
+        self.base_url.contains(ACCOUNT_ID_PLACEHOLDER)
+    }
+
     #[must_use]
     pub fn profile(&self, api_key: String) -> ProfileConfig {
         ProfileConfig {
@@ -173,6 +227,28 @@ mod tests {
             find("kilo").map(|preset| preset.policy),
             Some(DataPolicy::MayTrain)
         );
+    }
+
+    #[test]
+    fn new_free_presets_follow_vendor_terms_and_start_without_a_key() {
+        let policy = |name: &str| find(name).map(|preset| preset.policy);
+        assert_eq!(policy("groq"), Some(DataPolicy::NoTrain));
+        assert_eq!(policy("cloudflare"), Some(DataPolicy::NoTrain));
+        assert_eq!(policy("gemini"), Some(DataPolicy::MayTrain));
+        assert_eq!(policy("nvidia"), Some(DataPolicy::MayTrain));
+        assert!(find("github-models").is_none());
+        let cloudflare = find("cloudflare").unwrap();
+        assert!(cloudflare.needs_account_id());
+        assert!(!find("groq").unwrap().needs_account_id());
+    }
+
+    #[test]
+    fn every_preset_uses_https_and_a_unique_name() {
+        let mut names = std::collections::HashSet::new();
+        for preset in all() {
+            assert!(preset.base_url.starts_with("https://"), "{}", preset.name);
+            assert!(names.insert(preset.name), "duplicate {}", preset.name);
+        }
     }
 
     #[test]

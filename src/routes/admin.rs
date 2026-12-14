@@ -54,6 +54,9 @@ pub struct ProviderInput {
     pub provider: String,
     pub api_key: String,
     pub name: Option<String>,
+    /// Account id for a preset whose base URL needs one (Cloudflare Workers AI).
+    #[serde(default)]
+    pub account_id: Option<String>,
 }
 
 /// Liveness probe. Needs no key.
@@ -466,7 +469,28 @@ fn add_provider_in(
 ) -> Result<Json<Value>, AppError> {
     let preset = crate::services::provider_presets::find(&input.provider)
         .ok_or_else(|| AppError::BadRequest(format!("unknown provider: {}", input.provider)))?;
+    if input.api_key.trim().is_empty() {
+        return Err(AppError::BadRequest(
+            "api_key is required: a free provider stays off until it has a key".into(),
+        ));
+    }
     let mut profile = preset.profile(input.api_key);
+    if preset.needs_account_id() {
+        let account = input
+            .account_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        if account.is_empty() || !account.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(AppError::BadRequest(
+                "account_id is required for this provider and must be alphanumeric".into(),
+            ));
+        }
+        profile.base_url = profile.base_url.replace(
+            crate::services::provider_presets::ACCOUNT_ID_PLACEHOLDER,
+            account,
+        );
+    }
     if let Some(name) = input.name {
         name.trim().clone_into(&mut profile.name);
     }
@@ -2155,6 +2179,7 @@ mod tests {
                 provider: "zen".into(),
                 api_key: "secret".into(),
                 name: Some("private-zen".into()),
+                account_id: None,
             },
             &env,
             reload_from(&env),
@@ -2172,12 +2197,72 @@ mod tests {
                 provider: "unknown".into(),
                 api_key: "secret".into(),
                 name: None,
+                account_id: None,
             },
             &env,
             reload_from(&env),
         )
         .unwrap_err();
         assert!(matches!(error, AppError::BadRequest(_)));
+    }
+
+    fn provider_input(provider: &str, key: &str, account: Option<&str>) -> ProviderInput {
+        ProviderInput {
+            provider: provider.into(),
+            api_key: key.into(),
+            name: None,
+            account_id: account.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn add_provider_refuses_a_blank_key_so_the_preset_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_file(&dir, &[]);
+        let state = state_with(&[], None);
+
+        let error = add_provider_in(
+            &state,
+            provider_input("groq", "  ", None),
+            &env,
+            reload_from(&env),
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, AppError::BadRequest(_)));
+        assert!(state.config().profile("groq").is_none());
+    }
+
+    #[test]
+    fn add_provider_fills_the_cloudflare_account_id_and_rejects_a_bad_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = env_file(&dir, &[]);
+        let state = state_with(&[], None);
+
+        for bad in [None, Some(" "), Some("a/b")] {
+            let error = add_provider_in(
+                &state,
+                provider_input("cloudflare", "k", bad),
+                &env,
+                reload_from(&env),
+            )
+            .unwrap_err();
+            assert!(matches!(error, AppError::BadRequest(_)));
+        }
+        let _saved = add_provider_in(
+            &state,
+            provider_input("cloudflare", "k", Some("abc123")),
+            &env,
+            reload_from(&env),
+        )
+        .unwrap();
+
+        let saved = state.config().profile("cloudflare").unwrap().clone();
+        assert_eq!(
+            saved.base_url,
+            "https://api.cloudflare.com/client/v4/accounts/abc123/ai/v1"
+        );
+        assert_eq!(saved.data_policy, DataPolicy::NoTrain);
     }
 
     #[test]

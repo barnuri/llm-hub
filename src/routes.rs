@@ -7,6 +7,7 @@ pub mod compactions;
 pub mod copilot;
 pub mod cutoffs;
 pub mod extensions;
+pub mod free;
 pub mod live;
 pub mod models;
 pub mod notifications;
