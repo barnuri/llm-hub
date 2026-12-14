@@ -1316,6 +1316,12 @@ fn resolve_free_group(
                 .model_descriptors()
                 .iter()
                 .filter(|descriptor| descriptor.profile == profile.name)
+                .filter(|descriptor| {
+                    descriptor
+                        .qualified_id
+                        .split_once('/')
+                        .is_some_and(|(_, model)| profile.offers_free_group_model(model))
+                })
                 .map(|descriptor| descriptor.qualified_id.clone())
                 .collect::<Vec<_>>()
         })
