@@ -21,6 +21,10 @@ use upstream_limits::UpstreamLimits;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttemptNote(pub String);
 
+/// Left in the request state when a token-limit 400 moved the request to the next model.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TokenLimitFallback;
+
 pub(crate) fn builtins() -> Vec<Arc<dyn Extension>> {
     vec![
         Arc::new(CopilotContextCode),

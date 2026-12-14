@@ -1,7 +1,8 @@
 use axum::http::StatusCode;
 
-use super::AttemptNote;
+use super::{AttemptNote, TokenLimitFallback};
 use crate::ext::{Extension, ResponseCtx, ResponseFlow};
+use crate::services::output_cap::OutputCaps;
 
 /// Lowercase parts of the 400 messages local servers (llama.cpp, llama-swap, LM Studio, Ollama)
 /// send while a model loads or fails to start. Another model can answer the same request.
@@ -32,8 +33,7 @@ impl LocalNotReady {
     /// The output cap of the request is over this model's maximum.
     fn token_cap(message: &str) -> bool {
         let lower = message.to_lowercase();
-        (lower.contains("max_completion_tokens") || lower.contains("max_tokens"))
-            && lower.contains("must be less than or equal to")
+        OutputCaps::is_limit_message(&lower)
     }
 }
 
@@ -62,6 +62,9 @@ impl Extension for LocalNotReady {
         } else {
             "model not ready"
         };
+        if why == "token cap" {
+            ctx.state_mut().insert(TokenLimitFallback);
+        }
         ctx.state_mut()
             .insert(AttemptNote(format!("{why}: {note}")));
         ResponseFlow::RetryNext

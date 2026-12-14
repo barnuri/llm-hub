@@ -21,7 +21,7 @@ use crate::consts::{
     SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
 };
 use crate::dependencies::state::AppState;
-use crate::ext::builtin::AttemptNote;
+use crate::ext::builtin::{AttemptNote, TokenLimitFallback};
 use crate::ext::{Api, AttemptTarget, ResponseFlow, ResponseTarget};
 use crate::routes::models::{COPILOT_AUTO_MODEL, advertised_bare_id};
 use crate::schemas::affinity_key::AffinityKey;
@@ -86,6 +86,7 @@ use crate::services::local_tuner::prefill::timeout_budget_ms;
 use crate::services::media_fallback;
 use crate::services::model_health::FailureKind;
 use crate::services::multipart_model;
+use crate::services::output_cap::OutputCaps;
 use crate::services::pricing::split_inclusive_input;
 use crate::services::prompt_cache::{self, CacheHint};
 use crate::services::rate_limit::{CooldownHint, CooldownScope, HINT_CAP, reset_after};
@@ -452,6 +453,7 @@ pub(crate) async fn attempt_loop(
             let body = std::mem::take(&mut attempt.body);
             attempt.body = media_fallback::convert(state, attempt.path.as_str(), body).await;
         }
+        clamp_known_output_cap(state, model_id, &mut attempt);
         let target = AttemptTarget {
             profile: &model_id.profile,
             model: &qualified,
@@ -552,6 +554,7 @@ pub(crate) async fn attempt_loop(
         // endpoint remains, otherwise its 400 moves on to the next model or to the client.
         let (sent, refused) =
             learn_refused_endpoint(state, model_id, sent, attempt.path.as_str()).await;
+        let sent = retry_with_output_cap(state, model_id, &sender, &mut attempt, sent).await;
         if refused && routes_elsewhere(&bodies, state, model_id, &attempt) {
             if let Some(event) = &selection {
                 record_transition(state, event, SelectionState::Rejected, None);
@@ -620,6 +623,9 @@ pub(crate) async fn attempt_loop(
                     extension_phases::response_phase(&extensions, target, response, &mut ext_state)
                         .await;
                 let note = ext_state.remove::<AttemptNote>();
+                if ext_state.remove::<TokenLimitFallback>().is_some() {
+                    state.output_caps().count_fell_back();
+                }
                 if let Some(hint) = ext_state.remove::<CooldownHint>() {
                     apply_cooldown_hint(state, &config, model_id, client_path, hint);
                 }
@@ -1322,11 +1328,19 @@ fn resolve_free_group(
                         .split_once('/')
                         .is_some_and(|(_, model)| profile.offers_free_group_model(model))
                 })
-                .map(|descriptor| descriptor.qualified_id.clone())
+                .filter(|descriptor| crate::services::free_eligibility::fits_worker(descriptor))
+                .map(|descriptor| {
+                    (
+                        descriptor.qualified_id.clone(),
+                        crate::services::free_eligibility::worker_rank(descriptor),
+                    )
+                })
                 .collect::<Vec<_>>()
         })
-        .filter(|id| !config.excludes_qualified(id))
+        .filter(|(id, _)| !config.excludes_qualified(id))
         .collect::<Vec<_>>();
+    candidates.sort_by_key(|(_, rank)| *rank);
+    let mut candidates = candidates.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let mut seen = HashSet::new();
     candidates.retain(|id| seen.insert(strip_window_suffix(id).0.to_owned()));
     let primary = candidates
@@ -1817,6 +1831,91 @@ async fn learn_refused_endpoint(
         Ok(rebuilt_response(status, version, headers, body)),
         refused,
     )
+}
+
+/// The output cap `model_id` is known to accept: what a 400 taught, or the smaller of the output
+/// and context sizes its provider lists.
+fn known_output_cap(state: &AppState, model_id: &ModelId) -> Option<u64> {
+    let upstream = upstream_key(state, model_id);
+    let listed = state
+        .model_descriptors()
+        .for_model(&model_id.profile, &model_id.model)
+        .and_then(|found| {
+            [&found.output, &found.context]
+                .into_iter()
+                .flatten()
+                .map(|evidence| evidence.value)
+                .min()
+        });
+    [
+        state.output_caps().learned(&model_id.profile, &upstream),
+        listed,
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+}
+
+/// Lowers the output cap of the attempt to what the model accepts, before anything is sent.
+fn clamp_known_output_cap(state: &AppState, model_id: &ModelId, attempt: &mut Attempt<'_>) {
+    let Some(limit) = known_output_cap(state, model_id) else {
+        return;
+    };
+    let Ok(mut body) = serde_json::from_slice::<Value>(&attempt.body) else {
+        return;
+    };
+    if !OutputCaps::clamp(&mut body, limit) {
+        return;
+    }
+    let Ok(clamped) = serde_json::to_vec(&body) else {
+        return;
+    };
+    attempt.body = Bytes::from(clamped);
+    state.output_caps().count_clamped();
+}
+
+/// When `sent` is a 400 that names a token limit below the cap the attempt asked for, learns the
+/// limit and sends the attempt once more under it. Any other reply comes back unchanged.
+async fn retry_with_output_cap(
+    state: &AppState,
+    model_id: &ModelId,
+    sender: &AttemptSender<'_>,
+    attempt: &mut Attempt<'_>,
+    sent: Result<reqwest::Response, String>,
+) -> Result<reqwest::Response, String> {
+    let response = match sent {
+        Ok(response) if response.status() == StatusCode::BAD_REQUEST => response,
+        other => return other,
+    };
+    let (status, version, headers) = (
+        response.status(),
+        response.version(),
+        response.headers().clone(),
+    );
+    let (raw, _) = read_upstream_capped(
+        response,
+        usize::try_from(MAX_REJECTION_BYTES).unwrap_or(usize::MAX),
+    )
+    .await;
+    let limit = OutputCaps::limit_from_message(&String::from_utf8_lossy(&raw));
+    let clamped = limit.and_then(|limit| {
+        let mut body = serde_json::from_slice::<Value>(&attempt.body).ok()?;
+        OutputCaps::clamp(&mut body, limit).then(|| (limit, serde_json::to_vec(&body).ok()))
+    });
+    let Some((limit, Some(body))) = clamped else {
+        return Ok(rebuilt_response(
+            status,
+            version,
+            headers,
+            reqwest::Body::from(raw),
+        ));
+    };
+    state
+        .output_caps()
+        .learn(&model_id.profile, &upstream_key(state, model_id), limit);
+    state.output_caps().count_retried();
+    attempt.body = Bytes::from(body);
+    sender.send(attempt.body.clone()).await
 }
 
 /// When `sent` is a 500 that refuses image input, learns the refusal and sends the attempt once
@@ -6539,6 +6638,160 @@ mod tests {
 
         assert_eq!(summary.upstream_end, UpstreamEnd::Open);
         assert_eq!(summary.bytes_sent, "data: one\n\n".len() as u64);
+    }
+
+    fn two_upstream_state(first: &str, second: &str) -> (AppState, tempfile::TempDir) {
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "one,two".into()),
+            ("LLM_HUB_ONE_BASE_URL".into(), format!("{first}/v1")),
+            ("LLM_HUB_TWO_BASE_URL".into(), format!("{second}/v1")),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::with_runtime(
+            config,
+            None,
+            Arc::new(crate::services::memory_credential_store::MemoryCredentialStore::default()),
+            Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        (state, dir)
+    }
+
+    async fn ask_for_tokens(state: &AppState, fallbacks: &'static str) -> StatusCode {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::consts::HEADER_FALLBACKS,
+            HeaderValue::from_static(fallbacks),
+        );
+        let body = Bytes::from_static(
+            br#"{"model":"one/m","max_tokens":32000,"messages":[{"role":"user","content":"hi"}]}"#,
+        );
+        let response = attempt_loop(
+            state,
+            Method::POST,
+            "/v1/chat/completions",
+            &headers,
+            body,
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+        let status = response.status();
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        status
+    }
+
+    fn token_error(message: &str) -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "error": {"message": message, "type": "invalid_request_error"}
+        }))
+    }
+
+    fn chat_ok() -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_token_limit_400_is_retried_once_under_the_limit_it_names() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer};
+
+        let one = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"max_tokens": 24000})))
+            .respond_with(chat_ok())
+            .mount(&one)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(token_error(
+                "max_completion_tokens=32000 cannot be greater than max_model_len=24000",
+            ))
+            .mount(&one)
+            .await;
+        let (state, _dir) = two_upstream_state(&one.uri(), "http://127.0.0.1:9");
+
+        assert_eq!(ask_for_tokens(&state, "").await, StatusCode::OK);
+
+        assert_eq!(one.received_requests().await.unwrap().len(), 2);
+        let report = state.output_caps().report();
+        assert_eq!(report["retried"], 1);
+        assert_eq!(report["learned"]["one/m"], 24000);
+    }
+
+    #[tokio::test]
+    async fn a_learned_cap_lowers_the_next_request_before_it_is_sent() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer};
+
+        let one = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(chat_ok())
+            .mount(&one)
+            .await;
+        let (state, _dir) = two_upstream_state(&one.uri(), "http://127.0.0.1:9");
+        state.output_caps().learn("one", "m", 16384);
+
+        assert_eq!(ask_for_tokens(&state, "").await, StatusCode::OK);
+
+        let sent: serde_json::Value =
+            serde_json::from_slice(&one.received_requests().await.unwrap()[0].body).unwrap();
+        assert_eq!(sent["max_tokens"], 16384);
+        assert_eq!(state.output_caps().report()["clamped"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_context_length_400_falls_back_to_the_next_model() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer};
+
+        let one = MockServer::start().await;
+        let two = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(token_error("context_length_exceeded"))
+            .mount(&one)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(chat_ok())
+            .mount(&two)
+            .await;
+        let (state, _dir) = two_upstream_state(&one.uri(), &two.uri());
+
+        assert_eq!(ask_for_tokens(&state, "two/m").await, StatusCode::OK);
+
+        assert_eq!(one.received_requests().await.unwrap().len(), 1);
+        assert_eq!(two.received_requests().await.unwrap().len(), 1);
+        assert_eq!(state.output_caps().report()["fell_back"], 1);
+    }
+
+    #[tokio::test]
+    async fn an_unrelated_400_is_not_retried() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer};
+
+        let one = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(token_error("invalid api key"))
+            .mount(&one)
+            .await;
+        let (state, _dir) = two_upstream_state(&one.uri(), "http://127.0.0.1:9");
+
+        assert_eq!(ask_for_tokens(&state, "").await, StatusCode::BAD_REQUEST);
+
+        assert_eq!(one.received_requests().await.unwrap().len(), 1);
+        assert_eq!(state.output_caps().report()["retried"], 0);
     }
 
     #[tokio::test]
