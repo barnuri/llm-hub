@@ -997,6 +997,68 @@
         }
       }
     },
+    "/api/free/refresh": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Refresh free provider models",
+        "operationId": "free_refresh",
+        "responses": {
+          "200": {
+            "description": "Free provider status after every upstream model list was fetched again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/free/status": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Free provider status",
+        "operationId": "free_status",
+        "responses": {
+          "200": {
+            "description": "Per free provider: key present, cooldown, quota left and models, plus whether free/auto and free/private can serve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/insights": {
       "get": {
         "tags": [
@@ -5965,6 +6027,13 @@
           "api_key"
         ],
         "properties": {
+          "account_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Account id for a preset whose base URL needs one (Cloudflare Workers AI)."
+          },
           "api_key": {
             "type": "string"
           },

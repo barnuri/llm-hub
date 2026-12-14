@@ -32,11 +32,36 @@ The provider API and the Setup UI can add these presets by name:
 
 | Provider | Base URL | Data policy | Known daily requests | Static model filter |
 |---|---|---|---:|---|
-| `cerebras` | `https://api.cerebras.ai/v1` | `may-train` | 14,400 | `llama-3.3-70b`, `qwen-3-32b` |
+| `cerebras` | `https://api.cerebras.ai/v1` | `no-train` | 14,400 | `llama-3.3-70b`, `qwen-3-32b` |
+| `groq` | `https://api.groq.com/openai/v1` | `no-train` | not known | model discovery |
+| `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` | `no-train` | not known (10,000 neurons a day) | model discovery |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `may-train` | not known | model discovery |
+| `nvidia` | `https://integrate.api.nvidia.com/v1` | `may-train` | not known (about 40 a minute) | model discovery |
 | `openrouter-free` | `https://openrouter.ai/api/v1` | `may-train` | 200 | `:free` |
 | `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
 | `zen` | `https://opencode.ai/zen/v1` | `no-train` | not known | model discovery |
-| `kilo` | `https://api.kilo.ai/openai/v1` | `no-train` | not known | model discovery |
+| `kilo` | `https://api.kilo.ai/openai/v1` | `may-train` | not known | model discovery |
+
+A preset is off until it has a key: `POST /api/providers` returns 400 for a blank `api_key`, and no
+preset ships with a key. `cloudflare` also needs `account_id` in the body (letters and digits only),
+which the hub puts into the base URL.
+
+Policies follow each vendor's own terms (read 2026-12-14). An unknown policy stays `may-train`.
+
+- `cerebras`: no-train. The Terms of Service ("does not grant Cerebras the right to use Service
+  Content for the purpose of training or fine-tuning models") and the privacy policy (no retention of
+  inputs and outputs). The free tier is now a one-time $5 trial credit with a payment method, so the
+  14,400 requests a day figure may no longer hold.
+- `groq`: no-train. The Services Agreement bars training on Inputs and Outputs.
+- `cloudflare`: no-train. The Workers AI data-usage page: "Cloudflare does not use Customer Content
+  processed by Workers AI to train AI models."
+- `gemini`: may-train. Google's terms for unpaid Gemini API use let Google improve its products
+  with the content.
+- `nvidia`: may-train. API Trial Terms 3.3 collect content "to improve NVIDIA products and
+  services, including AI models", and the terms allow testing only, not production.
+- `kilo`: may-train. Kilo's docs say free models may route to providers that log prompts and use
+  them to improve their services, and Kilo's catalog marks every free model `mayTrainOnYourPrompts`.
+- GitHub Models has no preset: GitHub retired it on 2026-07-30.
 
 ```sh
 curl -X POST http://127.0.0.1:8888/api/providers \
@@ -47,6 +72,18 @@ curl -X POST http://127.0.0.1:8888/api/providers \
 The optional `name` field gives the profile another name. The response includes the preset name,
 the saved profile name and its data policy. The hub writes the profile to `.env` and reloads the
 configuration. The route returns 403 when configuration is read-only.
+
+## Free provider status
+
+`GET /api/free/status` lists every free preset with `configured`, `enabled`, `has_key`, `profile`,
+`data_policy`, `state`, `remaining_requests`, `reset_at`, `cooled_until_ms`, `cooldown_reason`,
+`known_requests_per_day` and the `models` the hub currently lists. `state` is `no_key`, `ready`,
+`cooling`, `exhausted` or `unhealthy`. `groups` says whether `free/auto` and `free/private` have a
+ready provider. `free/private` is ready only with a ready `no-train` provider, so a private task
+waits when only `may-train` keys exist.
+
+`POST /api/free/refresh` fetches every upstream model list again and returns the same body. Both
+need the hub key when the hub has one.
 
 ## Free model groups
 
