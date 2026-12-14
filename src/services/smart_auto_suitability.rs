@@ -3,7 +3,7 @@ use crate::schemas::model_context::strip_window_suffix;
 use crate::schemas::score_parts::ScoreParts;
 use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::work_role::WorkRole;
-use crate::services::smart_auto_benchmarks::SmartAutoBenchmarks;
+use crate::services::smart_auto_benchmarks::{BenchKind, SmartAutoBenchmarks};
 
 /// Scores per model: quality from public leaderboards (`SmartAutoBenchmarks`), shaped per role
 /// by a seed table that is also the fallback for a model no leaderboard lists, then blended
@@ -150,7 +150,7 @@ impl SmartAutoSuitability {
         signal: ModelSignal,
     ) -> ScoreParts {
         let model_seed = Self::seed(model_id);
-        let sourced = SmartAutoBenchmarks::quality(model_id);
+        let sourced = Self::sourced_quality(model_id, Some(role));
         let quality_tenths = Self::quality_tenths(model_id, role, plan_backed, signal);
         let weights = Self::weights(tier);
         let cost = signal.cost.unwrap_or(model_seed.cheapness);
@@ -220,8 +220,22 @@ impl SmartAutoSuitability {
         let column = role.map_or(mean, |(role, plan_backed)| {
             f64::from(quality[Self::column(role, plan_backed)])
         });
-        let shift = SmartAutoBenchmarks::quality(model_id).map_or(0.0, |sourced| sourced - mean);
+        let shift = Self::sourced_quality(model_id, role.map(|(role, _)| role))
+            .map_or(0.0, |sourced| sourced - mean);
         (column + shift).clamp(0.0, Self::MAX_QUALITY)
+    }
+
+    /// The leaderboard quality for a role: chat boards for conversation (coding boards when no
+    /// chat board lists the model), coding boards for every other role, the overall value for `None`.
+    fn sourced_quality(model_id: &str, role: Option<WorkRole>) -> Option<f64> {
+        match role {
+            None => SmartAutoBenchmarks::quality(model_id),
+            Some(WorkRole::Conversation) => {
+                SmartAutoBenchmarks::quality_for(model_id, BenchKind::Chat)
+                    .or_else(|| SmartAutoBenchmarks::quality_for(model_id, BenchKind::Coding))
+            }
+            Some(_) => SmartAutoBenchmarks::quality_for(model_id, BenchKind::Coding),
+        }
     }
 
     /// Points lost to failures and to a nearly empty quota. Unknown signals cost nothing.
@@ -323,11 +337,30 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_only_leaderboard_score_sources_conversation_and_not_coding_roles() {
+        let id = "copilot/claude-opus-5-5";
+        let chat = SmartAutoBenchmarks::quality_for(id, BenchKind::Chat);
+        if chat.is_none() || SmartAutoBenchmarks::quality_for(id, BenchKind::Coding).is_some() {
+            return;
+        }
+        let signal = ModelSignal::default();
+        let tier = SmartAutoTier::Balance;
+        let conversation =
+            SmartAutoSuitability::breakdown(id, WorkRole::Conversation, false, tier, signal);
+        let implementation =
+            SmartAutoSuitability::breakdown(id, WorkRole::Implementation, false, tier, signal);
+        assert!(conversation.sourced);
+        assert!(!implementation.sourced);
+    }
+
+    #[test]
     fn quality_pct_reads_one_role_or_the_mean() {
         let opus = "copilot/claude-opus-5-5";
         let planning = SmartAutoSuitability::quality_pct(opus, Some(WorkRole::Planning));
         assert!((planning - 100.0).abs() < 1e-9);
-        assert!((SmartAutoSuitability::quality_pct(opus, None) - 96.666).abs() < 0.01);
+        // With a leaderboard score the mean is that score, without one it is the seed mean.
+        let mean = SmartAutoBenchmarks::quality(opus).map_or(96.666, |sourced| sourced * 10.0);
+        assert!((SmartAutoSuitability::quality_pct(opus, None) - mean).abs() < 0.01);
         assert!((SmartAutoSuitability::quality_pct("x/unknown", None) - 50.0).abs() < 1e-9);
     }
 

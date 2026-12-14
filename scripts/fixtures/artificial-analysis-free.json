@@ -1,0 +1,10 @@
+{
+  "_note": "SYNTHETIC. Shaped by the Artificial Analysis OpenAPI schema FreeModelData (https://artificialanalysis.ai/api/v2/openapi). Names and numbers are made up for parser tests, not leaderboard data.",
+  "tier": "free",
+  "pagination": { "page": 1, "page_size": 2, "total_pages": 1, "has_more": false },
+  "data": [
+    { "id": "m1", "name": "Acme Alpha 1.5 (max)", "slug": "acme-alpha-1-5", "release_date": "2026-10-01", "evaluations": { "artificial_analysis_intelligence_index": 50, "artificial_analysis_coding_index": null } },
+    { "id": "m2", "name": "Acme Beta Flash Lite", "slug": "acme-beta-flash-lite", "release_date": "2026-09-01", "evaluations": { "artificial_analysis_intelligence_index": 30 } },
+    { "id": "m3", "name": "Acme Unscored", "slug": "acme-unscored", "release_date": null, "evaluations": { "artificial_analysis_intelligence_index": null } }
+  ]
+}

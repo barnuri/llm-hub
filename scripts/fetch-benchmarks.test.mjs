@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SOURCES, build, normalize, parseAider, parseSweBench, scale } from "./fetch-benchmarks.mjs";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  FETCHERS,
+  SOURCES,
+  build,
+  collect,
+  normalize,
+  parseAider,
+  parseArena,
+  parseArtificialAnalysis,
+  parseBridgeBench,
+  parseSweBench,
+  scale,
+  weightOf,
+} from "./fetch-benchmarks.mjs";
+
+const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+const source = (id) => SOURCES.find((entry) => entry.id === id);
 
 test("normalize maps provider ids and leaderboard names to one key", () => {
   assert.equal(normalize("anthropic.claude-opus-4-5-20251101-v1:0"), "claude-opus-4-5");
@@ -52,14 +70,95 @@ test("build keeps the best row per source and averages sources", () => {
   );
   assert.equal(data.models.length, 1);
   // SWE-bench 64 -> 6, Aider 72 -> 7.4, mean 6.7.
-  assert.equal(data.models[0].quality, 6.7);
+  // Weighted 3:2 inside the coding kind: (6 * 3 + 7.4 * 2) / 5 = 6.6.
+  assert.equal(data.models[0].quality, 6.6);
+  assert.deepEqual(data.models[0].quality_by_kind, { coding: 6.6 });
   assert.equal(data.models[0].scores[0].raw, 64);
   assert.equal(data.models[0].scores[0].fetched, "2026-12-05");
-  assert.equal(data.sources.length, 2);
+  assert.equal(data.sources.length, SOURCES.length);
 });
 
 test("scale clamps to 0-10 between the floor and the top", () => {
   assert.equal(scale(60, { floor: 40, top: 80 }), 5);
   assert.equal(scale(10, { floor: 40, top: 80 }), 0);
   assert.equal(scale(95, { floor: 40, top: 80 }), 10);
+});
+
+test("normalize keeps free tags, vendor prefixes and flash variants apart from the model", () => {
+  assert.equal(normalize("meta-llama/llama-3.3-70b-instruct:free"), "llama-3-3-70b");
+  assert.equal(normalize("openrouter/qwen/qwen3-coder:free"), "qwen3-coder");
+  assert.equal(normalize("glm-4.5-air-free"), "glm-4-5-air");
+  assert.equal(normalize("deepseek-v3.2-exp"), "deepseek-v3-2-exp");
+  assert.equal(normalize("DeepSeek-V4.1-Flash-20260910 (Max)"), "deepseek-v4-1-flash");
+  assert.notEqual(normalize("gemini-2.5-flash-lite"), normalize("gemini-2.5-flash"));
+});
+
+test("parseArtificialAnalysis reads the intelligence index and skips unscored models", () => {
+  const rows = parseArtificialAnalysis(JSON.parse(fixture("artificial-analysis-free.json")));
+  assert.deepEqual(
+    rows.map((row) => [row.key, row.raw]),
+    [["acme-alpha-1-5", 50], ["acme-beta-flash-lite", 30]],
+  );
+});
+
+test("parseArena keeps the overall category and keeps the best of a model's variants", () => {
+  const rows = parseArena(JSON.parse(fixture("lmarena-rows.json")));
+  assert.ok(rows.length >= 6);
+  assert.ok(rows.every((row) => row.raw < 1650), "the coding-category row is dropped");
+  assert.ok(rows.some((row) => row.key === "claude-opus-5-5"));
+  assert.ok(rows.every((row) => /^\d{4}-\d{2}-\d{2}$/.test(row.date)));
+});
+
+test("parseBridgeBench reads a CSV and a JSON export and skips bad rows", () => {
+  const csv = parseBridgeBench(fixture("bridgebench-export.csv"));
+  assert.deepEqual(csv.map((row) => [row.key, row.raw]), [["acme-alpha-1-5", 700], ["acme-beta-flash", 500]]);
+  const json = parseBridgeBench('{"models":[{"name":"Acme Alpha 1.5","score":610}]}');
+  assert.deepEqual(json.map((row) => [row.key, row.raw]), [["acme-alpha-1-5", 610]]);
+});
+
+test("build weights sources per kind and leaves a chat-only model without a coding quality", () => {
+  const data = build(
+    [
+      { source: source("swe-bench-verified-bash-only"), rows: [{ key: "m", raw: 80, label: "m", date: "d" }] },
+      { source: source("lmarena-text-overall"), rows: [{ key: "m", raw: 1550, label: "m", date: "d" }, { key: "c", raw: 1325, label: "c", date: "d" }] },
+      { source: source("artificial-analysis-intelligence-index"), rows: [{ key: "m", raw: 35, label: "m", date: "d" }] },
+    ],
+    "2026-12-14",
+  );
+  const byKey = Object.fromEntries(data.models.map((model) => [model.key, model]));
+  // coding: SWE 10 (weight 3) and AA 5 (weight 2): (30 + 10) / 5 = 8. chat: Arena 10 (3) and AA 5 (1): 35 / 4 = 8.75 -> 8.8.
+  assert.deepEqual(byKey.m.quality_by_kind, { coding: 8, chat: 8.8 });
+  assert.equal(byKey.m.quality, 8);
+  assert.deepEqual(byKey.c.quality_by_kind, { chat: 5 });
+  assert.equal(byKey.c.quality, 5);
+  assert.equal(weightOf(source("artificial-analysis-intelligence-index"), "coding"), 2);
+  assert.equal(weightOf(source("lmarena-text-overall"), "coding"), 0);
+});
+
+test("collect marks a failing source unavailable and never invents its scores", async () => {
+  const rows = [{ key: "m", raw: 60, label: "m", date: "d" }];
+  const fetchers = Object.fromEntries(SOURCES.map((entry) => [entry.id, async () => rows]));
+  fetchers["artificial-analysis-intelligence-index"] = async () => {
+    throw new Error("no API key");
+  };
+  fetchers["bridgebench-overall"] = async () => [];
+  const { perSource, statuses } = await collect({ env: {} }, fetchers);
+  assert.equal(perSource.length, SOURCES.length - 2);
+  assert.equal(statuses["artificial-analysis-intelligence-index"].status, "unavailable");
+  assert.match(statuses["artificial-analysis-intelligence-index"].note, /no API key/);
+  const data = build(perSource, "2026-12-14", statuses);
+  const aa = data.sources.find((entry) => entry.id === "artificial-analysis-intelligence-index");
+  assert.equal(aa.status, "unavailable");
+  assert.ok(data.models.every((model) => model.scores.every((score) => score.source !== aa.id)));
+});
+
+test("the AA fetcher needs a key and the BridgeBench fetcher needs an export file", async () => {
+  await assert.rejects(FETCHERS["artificial-analysis-intelligence-index"](source("artificial-analysis-intelligence-index"), { env: {} }), /ARTIFICIAL_ANALYSIS_API_KEY/);
+  await assert.rejects(FETCHERS["artificial-analysis-intelligence-index"](source("artificial-analysis-intelligence-index"), { env: { ARTIFICIAL_ANALYSIS_API_KEY_FILE: "/nonexistent/key" } }), /ENOENT/);
+  await assert.rejects(FETCHERS["bridgebench-overall"](source("bridgebench-overall"), { env: {} }), /--bridgebench-file/);
+  const file = fileURLToPath(new URL("./fixtures/bridgebench-export.csv", import.meta.url));
+  const rows = await FETCHERS["bridgebench-overall"](source("bridgebench-overall"), { env: {}, bridgebenchFile: file });
+  assert.equal(rows.length, 2);
+  const viaEnv = await FETCHERS["bridgebench-overall"](source("bridgebench-overall"), { env: { BRIDGEBENCH_EXPORT: file } });
+  assert.equal(viaEnv.length, 2);
 });
