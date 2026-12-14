@@ -6,7 +6,7 @@ use crate::ext::{AttemptCtx, Extension, Flow};
 const KEEPS: [&str; 2] = ["openrouter", "kilo"];
 
 /// Removes `reasoning_details` from the assistant messages sent to an upstream that rejects the
-/// property (Groq answers 400 "property 'reasoning_details' is unsupported"). A client such as
+/// property (Groq answers 400 "property `reasoning_details` is unsupported"). A client such as
 /// opencode copies it from an earlier reply of another model, so a fallback chain that crosses
 /// providers would fail on the first upstream that does not know it.
 pub(crate) struct StripReasoningDetails;
