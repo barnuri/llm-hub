@@ -95,7 +95,13 @@ const PRESETS: &[ProviderPreset] = &[
         name: "cloudflare",
         display_name: "Cloudflare Workers AI",
         base_url: "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1",
-        models: &[],
+        // Workers AI has no model listing (GET /models answers 405), so the preset names the models.
+        models: &[
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/openai/gpt-oss-20b",
+            "@cf/mistralai/mistral-small-3.1-24b-instruct",
+            "@cf/meta/llama-3.2-3b-instruct",
+        ],
         policy: DataPolicy::NoTrain,
         requests_per_day: None,
     },
@@ -273,6 +279,18 @@ mod tests {
         assert_eq!(vars["LLM_HUB_KILO_BASE_URL"], KILO_URL);
         assert_eq!(vars["LLM_HUB_KILO_INPUT_USD_PER_1M"], "0");
         assert_eq!(vars["LLM_HUB_KILO_DISPLAY_NAME"], "Kilo Cloud Free");
+    }
+
+    #[test]
+    fn cloudflare_preset_names_its_models_because_it_has_no_listing() {
+        let preset = find("cloudflare").unwrap();
+
+        assert!(
+            preset
+                .models
+                .contains(&"@cf/meta/llama-3.3-70b-instruct-fp8-fast")
+        );
+        assert!(preset.models.iter().all(|model| model.starts_with("@cf/")));
     }
 
     #[test]
