@@ -152,6 +152,7 @@ impl ProviderPreset {
             data_policy: self.policy,
             provider: Some(self.name.to_owned()),
             known_quota_requests_per_day: self.requests_per_day,
+            extra_api_keys: Vec::new(),
         }
     }
 }

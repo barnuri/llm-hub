@@ -267,6 +267,7 @@ mod tests {
             data_policy: DataPolicy::default(),
             provider: Some("peer".into()),
             known_quota_requests_per_day: None,
+            extra_api_keys: Vec::new(),
         }
     }
 

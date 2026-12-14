@@ -24,6 +24,7 @@ use crate::services::cutoffs::Cutoffs;
 use crate::services::extension_toggles::{self, ExtensionToggles, ToggleError, ToggleTarget};
 use crate::services::gh_cli::GhCli;
 use crate::services::keep_warm::KeepWarm;
+use crate::services::key_pool::KeyPool;
 use crate::services::keyring_credential_store::KeyringCredentialStore;
 use crate::services::listed_prices::ListedPrices;
 use crate::services::live_feed::LiveFeed;
@@ -69,6 +70,7 @@ struct Inner {
     task_model_scores: ArcSwap<HashMap<String, i8>>,
     /// Failures, error rates and speed of each model, written by the request path.
     model_health: ModelHealth,
+    key_pool: KeyPool,
     /// Cost score (0 to 10) of each model from the price book, rebuilt with the model list.
     model_costs: ArcSwap<HashMap<String, u8>>,
     /// Price card of each model, rebuilt with the model list, so routing never rebuilds the book.
@@ -235,6 +237,7 @@ impl AppState {
             model_verdicts: ArcSwap::from_pointee(HashMap::new()),
             task_model_scores: ArcSwap::from_pointee(HashMap::new()),
             model_health: ModelHealth::default(),
+            key_pool: KeyPool::default(),
             model_costs: ArcSwap::from_pointee(HashMap::new()),
             model_prices: ArcSwap::from_pointee(HashMap::new()),
             peer_snapshots: DashMap::new(),
@@ -524,6 +527,11 @@ impl AppState {
     /// Failures, error rates and speed measured on the request path.
     pub fn model_health(&self) -> &ModelHealth {
         &self.0.model_health
+    }
+
+    /// Round-robin and cooldown record of the keys of profiles that have more than one.
+    pub fn key_pool(&self) -> &KeyPool {
+        &self.0.key_pool
     }
 
     pub fn set_upstream_models(&self, profile: &str, models: HashMap<String, UpstreamModel>) {

@@ -116,6 +116,7 @@ fn peer_profile(
         data_policy: crate::services::data_policy::DataPolicy::default(),
         provider: Some(name.into()),
         known_quota_requests_per_day: None,
+        extra_api_keys: Vec::new(),
     }
 }
 

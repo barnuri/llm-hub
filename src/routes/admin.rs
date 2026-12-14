@@ -427,6 +427,7 @@ fn upsert_profile_apply_with_metadata(
         known_quota_requests_per_day: metadata
             .and_then(|preset| preset.requests_per_day)
             .or_else(|| existing.and_then(|profile| profile.known_quota_requests_per_day)),
+        extra_api_keys: existing.map_or_else(Vec::new, |profile| profile.extra_api_keys.clone()),
         peer,
     };
     if !profile.base_url.starts_with("http://") && !profile.base_url.starts_with("https://") {
@@ -1848,6 +1849,7 @@ mod tests {
             data_policy: crate::services::data_policy::DataPolicy::default(),
             provider: None,
             known_quota_requests_per_day: None,
+            extra_api_keys: Vec::new(),
         };
         let mut input = profile_input("peer", "https://peer.example", None);
         input.peer = Some(false);

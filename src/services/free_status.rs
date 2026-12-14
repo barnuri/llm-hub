@@ -74,13 +74,42 @@ impl FreeStatus {
             .filter(|id| id.starts_with(&prefix))
             .map(|id| json!(id))
             .collect();
+        row["keys"] = Self::keys(state, profile, &row);
         row["state"] = json!(Self::state(&row, live));
         row
+    }
+
+    /// One entry per key: its position, last 4 characters and state. Never the key. A profile with a
+    /// single key is not tracked by the key pool, so it follows the cooldown of the whole profile.
+    fn keys(state: &AppState, profile: &crate::configs::ProfileConfig, row: &Value) -> Value {
+        let keys = profile.keys();
+        let mut rows = serde_json::to_value(state.key_pool().snapshot(
+            &profile.name,
+            &keys,
+            std::time::Instant::now(),
+        ))
+        .unwrap_or_default();
+        if let (1, Some(first)) = (keys.len(), rows.get_mut(0)) {
+            let left = row["cooled_until_ms"]
+                .as_u64()
+                .map(|until| until.saturating_sub(crate::services::store::now_ms()));
+            if let Some(ms) = left.filter(|ms| *ms > 0) {
+                first["state"] = json!("cooling");
+                first["cooling_seconds"] = json!(ms.div_ceil(1000));
+            }
+        }
+        rows
     }
 
     fn state(row: &Value, live: Option<&Value>) -> &'static str {
         if row["has_key"] != true || row["enabled"] != true {
             return "no_key";
+        }
+        if let Some(keys) = row["keys"].as_array().filter(|keys| keys.len() > 1)
+            && !keys.iter().any(|key| key["state"] == "ready")
+        {
+            let cooling = keys.iter().any(|key| key["state"] == "cooling");
+            return if cooling { "cooling" } else { "unhealthy" };
         }
         let cooling = live.is_some_and(|item| item["cooled_for_ms"].as_u64().unwrap_or(0) > 0);
         if cooling {
@@ -160,6 +189,67 @@ mod tests {
         assert_eq!(groq["profile"], "groq");
         assert_eq!(report["groups"]["free/private"]["ready"], true);
         assert_eq!(find(&report, "cerebras")["state"], "no_key");
+    }
+
+    fn groq_keys(extra: &[(&str, &str)]) -> AppState {
+        let mut vars = vec![
+            ("LLM_HUB_PROFILES", "groq"),
+            ("LLM_HUB_GROQ_BASE_URL", "https://groq.test/v1"),
+            ("LLM_HUB_GROQ_API_KEY", "gsk-aaaa1111"),
+            ("LLM_HUB_GROQ_PROVIDER", "groq"),
+            ("LLM_HUB_GROQ_DATA_POLICY", "no-train"),
+        ];
+        vars.extend_from_slice(extra);
+        state(&vars)
+    }
+
+    #[test]
+    fn keys_are_listed_by_last4_and_state_never_the_key() {
+        let state = groq_keys(&[("LLM_HUB_GROQ_API_KEY_2", "gsk-bbbb2222")]);
+        let pool = state.key_pool();
+        let now = std::time::Instant::now();
+        pool.pick("groq", 2, now);
+        pool.report("groq", 0, 429, now);
+
+        let report = FreeStatus::report(&state);
+
+        let groq = find(&report, "groq");
+        assert_eq!(groq["keys"][0]["last4"], "1111");
+        assert_eq!(groq["keys"][0]["state"], "cooling");
+        assert!(groq["keys"][0]["cooling_seconds"].as_u64().unwrap() > 0);
+        assert_eq!(groq["keys"][1]["last4"], "2222");
+        assert_eq!(groq["keys"][1]["state"], "ready");
+        assert_eq!(groq["state"], "ready");
+        assert!(!report.to_string().contains("gsk-"));
+    }
+
+    #[test]
+    fn the_provider_cools_when_every_key_cools_and_fails_when_every_key_is_invalid() {
+        let state = groq_keys(&[("LLM_HUB_GROQ_API_KEY_2", "gsk-bbbb2222")]);
+        let now = std::time::Instant::now();
+        state.key_pool().pick("groq", 2, now);
+        state.key_pool().report("groq", 0, 429, now);
+        state.key_pool().report("groq", 1, 429, now);
+        assert_eq!(
+            find(&FreeStatus::report(&state), "groq")["state"],
+            "cooling"
+        );
+
+        state.key_pool().report("groq", 0, 401, now);
+        state.key_pool().report("groq", 1, 403, now);
+        assert_eq!(
+            find(&FreeStatus::report(&state), "groq")["state"],
+            "unhealthy"
+        );
+    }
+
+    #[test]
+    fn one_key_lists_one_ready_entry() {
+        let report = FreeStatus::report(&groq_keys(&[]));
+
+        let keys = find(&report, "groq")["keys"].as_array().unwrap().clone();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0]["state"], "ready");
     }
 
     #[test]
