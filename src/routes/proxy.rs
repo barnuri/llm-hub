@@ -1313,6 +1313,7 @@ fn resolve_free_group(
         .profiles
         .iter()
         .filter(|profile| profile.enabled && profile.provider.is_some())
+        .filter(|profile| !profile.keys().is_empty())
         .filter(|profile| {
             !private_only
                 || profile.data_policy == crate::services::data_policy::DataPolicy::NoTrain
@@ -6696,6 +6697,50 @@ mod tests {
             "choices": [{"message": {"role": "assistant", "content": "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}
         }))
+    }
+
+    #[test]
+    fn free_group_skips_a_provider_with_no_key_and_a_model_a_worker_cannot_use() {
+        use crate::schemas::model_descriptor::ModelDescriptor;
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "keyed,bare".into()),
+            (
+                "LLM_HUB_KEYED_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_KEYED_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_KEYED_API_KEY".into(), "k".into()),
+            (
+                "LLM_HUB_BARE_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_BARE_PROVIDER".into(), "openrouter-free".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config.clone(),
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![
+            ModelDescriptor::for_test("bare/free-model"),
+            ModelDescriptor::for_test("keyed/whisper-large"),
+            ModelDescriptor::for_test("keyed/coder"),
+        ]);
+
+        let Ok(HubResolution::Resolved { primary, fallbacks }) = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/auto").unwrap(),
+            vec![],
+        ) else {
+            panic!("free/auto did not resolve");
+        };
+
+        assert_eq!(primary.qualified(), "keyed/coder");
+        assert!(fallbacks.is_empty());
     }
 
     #[tokio::test]
