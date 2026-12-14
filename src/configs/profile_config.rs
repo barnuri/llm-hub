@@ -64,6 +64,18 @@ impl ProfileConfig {
             .any(|glob| crate::utils::glob::glob_matches(glob, bare))
     }
 
+    /// True when the free model groups may pick `model` from this profile. A profile that names
+    /// `static_models` offers only those (globs allowed), because a provider such as Kilo lists its
+    /// paid catalog next to the free models. A profile with none offers every model.
+    pub fn offers_free_group_model(&self, model: &str) -> bool {
+        let bare = crate::schemas::model_context::strip_window_suffix(model).0;
+        self.static_models.is_empty()
+            || self
+                .static_models
+                .iter()
+                .any(|glob| crate::utils::glob::glob_matches(glob, bare))
+    }
+
     /// Label shown in the UI — `display_name` when set, otherwise `name`.
     pub fn label(&self) -> &str {
         self.display_name
@@ -123,6 +135,17 @@ mod tests {
             known_quota_requests_per_day: None,
             peer: None,
         }
+    }
+
+    #[test]
+    fn free_groups_offer_only_the_named_models_when_a_profile_names_any() {
+        let mut p = profile("http://x");
+        assert!(p.offers_free_group_model("anything"));
+
+        p.static_models = vec!["kilo-auto/free".into(), "*:free".into()];
+        assert!(p.offers_free_group_model("kilo-auto/free"));
+        assert!(p.offers_free_group_model("nvidia/nemotron:free[1m]"));
+        assert!(!p.offers_free_group_model("anthropic/claude-opus-5.5"));
     }
 
     #[test]
