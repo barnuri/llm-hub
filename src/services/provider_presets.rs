@@ -79,7 +79,9 @@ const PRESETS: &[ProviderPreset] = &[
         name: "gemini",
         display_name: "Gemini Free",
         base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
-        models: &[],
+        // The listing also holds embedding, image, video and audio models. Only Gemini chat models
+        // are offered to the free groups (the id may start with `models/`).
+        models: &["*gemini-*"],
         policy: DataPolicy::MayTrain,
         requests_per_day: None,
     },
