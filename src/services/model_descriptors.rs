@@ -221,6 +221,7 @@ mod tests {
             data_policy: crate::services::data_policy::DataPolicy::default(),
             provider: None,
             known_quota_requests_per_day: None,
+            extra_api_keys: Vec::new(),
         }
     }
 

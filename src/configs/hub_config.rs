@@ -23,6 +23,8 @@ use crate::services::transforms::{
 };
 
 const PREFIX: &str = "LLM_HUB_";
+/// Highest `LLM_HUB_<NAME>_API_KEY_<n>` the hub reads.
+const MAX_PROFILE_KEYS: usize = 9;
 
 #[allow(
     clippy::struct_excessive_bools,
@@ -513,6 +515,11 @@ impl HubConfig {
             known_quota_requests_per_day: get("KNOWN_QUOTA_REQUESTS_PER_DAY")
                 .and_then(|value| value.parse().ok()),
             peer,
+            extra_api_keys: (2..=MAX_PROFILE_KEYS)
+                .filter_map(|n| get(&format!("API_KEY_{n}")))
+                .map(|key| key.trim().to_owned())
+                .filter(|key| !key.is_empty())
+                .collect(),
         })
     }
 }
@@ -1697,6 +1704,19 @@ mod tests {
     #[test]
     fn dashed_profile_env_name() {
         assert_eq!(env_name("my-proxy"), "MY_PROXY");
+    }
+
+    #[test]
+    fn numbered_api_keys_join_the_first_in_order_and_empty_ones_are_dropped() {
+        let mut vars = usage_vars(&[("pool", "k1", None)]);
+        vars.insert("LLM_HUB_POOL_API_KEY_3".into(), " k3 ".into());
+        vars.insert("LLM_HUB_POOL_API_KEY_2".into(), "k2".into());
+        vars.insert("LLM_HUB_POOL_API_KEY_4".into(), "  ".into());
+        vars.insert("LLM_HUB_POOL_API_KEY_10".into(), "ignored".into());
+
+        let config = HubConfig::from_map(&vars).unwrap();
+
+        assert_eq!(config.profile("pool").unwrap().keys(), ["k1", "k2", "k3"]);
     }
 
     #[test]
