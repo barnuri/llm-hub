@@ -43,6 +43,9 @@ The provider API and the Setup UI can add these presets by name:
 | `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
 | `zen` | `https://opencode.ai/zen/v1` | `no-train` | not known | model discovery |
 | `kilo` | `https://api.kilo.ai/openai/v1` | `may-train` | not known | model discovery |
+| `ovh` | `https://oai.endpoints.kepler.ai.cloud.ovh.net/v1` | `no-train` | not known (anonymous: 2 a minute per model) | `gpt-oss-120b`, `Qwen3.8-27B`, `Qwen3.6-27B`, `DeepSeek-V4.1-Flash-1017`, `Meta-Llama-3_3-70B-Instruct` |
+| `regolo` | `https://api.regolo.ai/v1` | `no-train` | not known (30-day trial, 1M tokens a day) | `glm5.2`, `glm5.3`, `gpt-oss-120b`, `qwen3.8-27b`, `qwen3.5-122b`, `deepseek-v4.1-flash`, `mistral-small-4-119b`, `gemma4-31b` |
+| `freeinference` | `https://freeinference.org/v1` | `may-train` | not known (capacity-dependent, renews 00:00 UTC) | model discovery |
 
 A preset is off until it has a key: `POST /api/providers` returns 400 for a blank `api_key`, and no
 preset ships with a key. `cloudflare` also needs `account_id` in the body (letters and digits only),
@@ -66,6 +69,9 @@ Policies follow each vendor's own terms (read 2026-12-14). An unknown policy sta
 - `cohere`: may-train. The no-training promise covers paying customers only. A trial key allows 1,000 calls a month, so use it last.
 - `kilo`: may-train. Kilo's docs say free models may route to providers that log prompts and use
   them to improve their services, and Kilo's catalog marks every free model `mayTrainOnYourPrompts`.
+- `ovh`: no-train. OVHcloud: "Your data is never used to train our models" (ovhcloud.com AI Endpoints, read 2026-12-15). It needs no key: the hub sends no `Authorization` header when the key is empty, and OVH refuses a bearer on the anonymous lane. Anonymous capacity is 2 requests a minute per model, so it is a late source.
+- `regolo`: no-train. Zero Data Retention and no training (regolo.ai/faq, 2026-12-15). The free trial lasts 30 days from signup (1M tokens a day, no card), then a paid plan is needed.
+- `freeinference`: may-train. Terms of 2026-12-07: all prompts and responses may be logged and used for research. Experimental Harvard SEAS service, limits change with capacity.
 - GitHub Models has no preset: GitHub retired it on 2026-07-30.
 
 ```sh
