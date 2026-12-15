@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -23,9 +24,33 @@ struct SourcedQuality {
     chat: Option<f64>,
 }
 
+/// File name of an override of the embedded benchmarks, kept in the data directory.
+pub const OVERRIDE_FILE: &str = "model-benchmarks.json";
+
+/// Where the table of a hub process came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BenchOrigin {
+    /// Built into the image.
+    Embedded,
+    /// A file pushed to `PUT /api/benchmarks` that parsed with at least one sourced model.
+    Override,
+}
+
+/// The table of a process plus where it came from.
+#[derive(Debug)]
+struct Loaded {
+    table: HashMap<String, SourcedQuality>,
+    origin: BenchOrigin,
+    generated: Option<String>,
+}
+
+static OVERRIDE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
 /// Public leaderboard quality per model family, from `data/model-benchmarks.json`.
 /// `scripts/fetch-benchmarks.mjs` writes that file; every score in it names its source and
-/// fetch date. The file is embedded at build time, so a lookup never touches the disk.
+/// fetch date. The file is embedded at build time, so a lookup never touches the disk. A valid
+/// `model-benchmarks.json` in the data directory (`set_override_dir`) replaces it, read once at
+/// first use, so a new file needs a restart.
 #[derive(Debug)]
 pub struct SmartAutoBenchmarks;
 
@@ -149,9 +174,67 @@ impl SmartAutoBenchmarks {
         !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
     }
 
+    /// Names the directory that may hold an override file. Call it before the first lookup. The
+    /// first call wins. `LLM_HUB_BENCHMARKS_FILE` names a file instead.
+    pub fn set_override_dir(dir: &Path) {
+        let _ = OVERRIDE_DIR.set(dir.to_path_buf());
+    }
+
+    /// The override file path, if one is configured.
+    #[must_use]
+    pub fn override_path() -> Option<PathBuf> {
+        std::env::var_os("LLM_HUB_BENCHMARKS_FILE")
+            .map(PathBuf::from)
+            .or_else(|| OVERRIDE_DIR.get().map(|dir| dir.join(OVERRIDE_FILE)))
+    }
+
+    /// Where the running table came from, its `generated` stamp and its model count.
+    #[must_use]
+    pub fn status() -> (BenchOrigin, Option<String>, usize) {
+        let loaded = Self::loaded();
+        (loaded.origin, loaded.generated.clone(), loaded.table.len())
+    }
+
+    /// Checks a candidate file and returns its sourced model count, or why it is refused.
+    ///
+    /// # Errors
+    /// Returns a message when the text is not JSON or holds no sourced model.
+    pub fn validate(data: &str) -> Result<usize, String> {
+        serde_json::from_str::<Value>(data).map_err(|e| format!("not valid JSON: {e}"))?;
+        match Self::parse(data).len() {
+            0 => Err("no model carries a source and a fetch date".to_owned()),
+            count => Ok(count),
+        }
+    }
+
     fn table() -> &'static HashMap<String, SourcedQuality> {
-        static TABLE: OnceLock<HashMap<String, SourcedQuality>> = OnceLock::new();
-        TABLE.get_or_init(|| Self::parse(Self::DATA))
+        &Self::loaded().table
+    }
+
+    fn loaded() -> &'static Loaded {
+        static LOADED: OnceLock<Loaded> = OnceLock::new();
+        LOADED.get_or_init(|| Self::load(Self::override_path().as_deref()))
+    }
+
+    /// The override file when it reads and parses with a sourced model, else the embedded data.
+    fn load(path: Option<&Path>) -> Loaded {
+        let from_file = path
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .filter(|text| Self::validate(text).is_ok());
+        let (data, origin) = match &from_file {
+            Some(text) => (text.as_str(), BenchOrigin::Override),
+            None => (Self::DATA, BenchOrigin::Embedded),
+        };
+        let generated = serde_json::from_str::<Value>(data).ok().and_then(|root| {
+            root.get("generated")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+        Loaded {
+            table: Self::parse(data),
+            origin,
+            generated,
+        }
     }
 
     /// The `key` to `quality` map of a benchmarks file. A malformed file or row is skipped.
@@ -249,6 +332,65 @@ mod tests {
         let mini = SmartAutoBenchmarks::quality("azure/gpt-4.1-mini").unwrap();
         assert!(opus > mini);
         assert!(SmartAutoBenchmarks::quality("acme/brand-new-model").is_none());
+    }
+
+    const GOOD: &str = r#"{"generated":"2026-12-15","models":[
+        {"key":"a","quality":7,"scores":[{"source":"s","fetched":"2026-12-15"}]}]}"#;
+
+    #[test]
+    fn a_valid_override_file_replaces_the_embedded_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(OVERRIDE_FILE);
+        std::fs::write(&path, GOOD).unwrap();
+
+        let loaded = SmartAutoBenchmarks::load(Some(&path));
+
+        assert_eq!(loaded.origin, BenchOrigin::Override);
+        assert_eq!(loaded.generated.as_deref(), Some("2026-12-15"));
+        assert_eq!(loaded.table.len(), 1);
+    }
+
+    #[test]
+    fn a_missing_or_unsourced_override_falls_back_to_the_embedded_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.json");
+        std::fs::write(&bad, r#"{"models":[{"key":"a","quality":7,"scores":[]}]}"#).unwrap();
+
+        for path in [
+            Some(bad.as_path()),
+            Some(dir.path().join("none.json").as_path()),
+            None,
+        ] {
+            let loaded = SmartAutoBenchmarks::load(path);
+            assert_eq!(loaded.origin, BenchOrigin::Embedded);
+            assert!(loaded.table.len() > 20);
+        }
+    }
+
+    #[test]
+    fn validate_counts_sourced_models_and_names_the_refusal() {
+        assert_eq!(SmartAutoBenchmarks::validate(GOOD), Ok(1));
+        assert!(
+            SmartAutoBenchmarks::validate("nope")
+                .unwrap_err()
+                .contains("JSON")
+        );
+        assert!(
+            SmartAutoBenchmarks::validate(r#"{"models":[]}"#)
+                .unwrap_err()
+                .contains("source")
+        );
+    }
+
+    #[test]
+    fn status_reports_the_running_table() {
+        let (_, _, count) = SmartAutoBenchmarks::status();
+        assert!(count > 0);
+        assert!(
+            SmartAutoBenchmarks::override_path().is_none()
+                || OVERRIDE_DIR.get().is_some()
+                || std::env::var_os("LLM_HUB_BENCHMARKS_FILE").is_some()
+        );
     }
 
     #[test]
