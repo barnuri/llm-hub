@@ -65,6 +65,8 @@ pub mod model_descriptors;
 pub mod model_health;
 pub mod model_limits;
 pub(crate) mod model_picker;
+pub mod model_probe;
+pub mod model_prober;
 pub mod multipart_model;
 pub mod notifications;
 pub mod opencode_catalog;

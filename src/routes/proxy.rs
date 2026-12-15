@@ -1318,6 +1318,8 @@ fn resolve_free_group(
         }
     };
     let free_order = state.free_order().current();
+    let probes = state.model_probes();
+    let now = crate::services::store::now_ms();
     let mut candidates = config
         .profiles
         .iter()
@@ -1339,10 +1341,16 @@ fn resolve_free_group(
                         .is_some_and(|(_, model)| profile.offers_free_group_model(model))
                 })
                 .filter(|descriptor| crate::services::free_eligibility::fits_worker(descriptor))
-                .map(|descriptor| {
+                .filter_map(|descriptor| {
+                    let standing = probes.standing(&descriptor.qualified_id, now);
+                    (standing != crate::services::model_probe::Standing::Unusable)
+                        .then_some((descriptor, standing))
+                })
+                .map(|(descriptor, standing)| {
                     (
                         descriptor.qualified_id.clone(),
                         (
+                            standing.rank(),
                             crate::services::free_order::rank(
                                 &free_order,
                                 profile.provider.as_deref(),
@@ -6904,6 +6912,89 @@ mod tests {
 
         assert_eq!(primary.qualified(), "groq/llama-3.3-70b");
         assert!(fallbacks.is_empty());
+    }
+
+    fn resolve_auto(config: &HubConfig, state: &AppState) -> (String, Vec<String>) {
+        let Ok(HubResolution::Resolved { primary, fallbacks }) =
+            resolve_free_group(state, config, &ModelId::parse("free/auto").unwrap(), vec![])
+        else {
+            panic!("free/auto did not resolve");
+        };
+        (primary.qualified(), fallbacks)
+    }
+
+    fn record(state: &AppState, id: &str, probe_state: crate::services::model_probe::ProbeState) {
+        use crate::services::model_probe::ProbeEntry;
+        let entry = ProbeEntry::after(
+            None,
+            probe_state,
+            5,
+            Some(true),
+            "",
+            crate::services::store::now_ms(),
+        );
+        state.model_probes().record(id, entry);
+    }
+
+    #[test]
+    fn free_auto_never_routes_to_a_model_the_probe_found_unusable() {
+        use crate::services::model_probe::ProbeState;
+        let (config, state, _dir) = gemini_and_groq_state();
+        record(
+            &state,
+            "gemini/models/gemini-2.5-flash",
+            ProbeState::NotEntitled,
+        );
+
+        let (primary, fallbacks) = resolve_auto(&config, &state);
+
+        assert_eq!(primary, "groq/llama-3.3-70b");
+        assert!(fallbacks.is_empty());
+    }
+
+    #[test]
+    fn free_auto_puts_a_verified_model_before_an_unprobed_one_of_a_better_provider() {
+        use crate::services::model_probe::ProbeState;
+        let (config, state, _dir) = gemini_and_groq_state();
+        record(&state, "groq/llama-3.3-70b", ProbeState::Works);
+
+        let (primary, fallbacks) = resolve_auto(&config, &state);
+
+        assert_eq!(primary, "groq/llama-3.3-70b");
+        assert_eq!(
+            fallbacks,
+            vec!["gemini/models/gemini-2.5-flash".to_string()]
+        );
+    }
+
+    #[test]
+    fn free_auto_ranks_a_model_without_tool_calls_last_and_has_no_route_when_all_are_unusable() {
+        use crate::services::model_probe::{ProbeEntry, ProbeState};
+        let (config, state, _dir) = gemini_and_groq_state();
+        let now = crate::services::store::now_ms();
+        state.model_probes().record(
+            "gemini/models/gemini-2.5-flash",
+            ProbeEntry::after(None, ProbeState::Works, 5, Some(false), "", now),
+        );
+        let (primary, fallbacks) = resolve_auto(&config, &state);
+        assert_eq!(primary, "groq/llama-3.3-70b");
+        assert_eq!(
+            fallbacks,
+            vec!["gemini/models/gemini-2.5-flash".to_string()]
+        );
+
+        record(&state, "groq/llama-3.3-70b", ProbeState::Balance);
+        record(&state, "gemini/models/gemini-2.5-flash", ProbeState::Auth);
+        let none = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/auto").unwrap(),
+            vec![],
+        );
+        assert!(matches!(
+            none,
+            Err(AppError::Rejected(StatusCode::SERVICE_UNAVAILABLE, _))
+        ));
     }
 
     #[tokio::test]

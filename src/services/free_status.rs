@@ -78,7 +78,25 @@ impl FreeStatus {
             .collect();
         row["keys"] = Self::keys(state, profile, &row);
         row["state"] = json!(Self::state(&row, live));
+        Self::add_probes(state, profile, &mut row);
         row
+    }
+
+    /// Adds what the probes learned. A key that is fine but has no model it can call is
+    /// `no_working_model`, with the reason, so the card never says ready for it.
+    fn add_probes(state: &AppState, profile: &crate::configs::ProfileConfig, row: &mut Value) {
+        let Some(report) = crate::services::model_prober::report(state, profile)
+            .as_object()
+            .cloned()
+        else {
+            return;
+        };
+        for (key, value) in report {
+            row[key] = value;
+        }
+        if row["state"] == "ready" && row["verification"] == "no_working_model" {
+            row["state"] = json!("no_working_model");
+        }
     }
 
     /// One entry per key: its position, last 4 characters and state. Never the key. A profile with a
@@ -203,6 +221,66 @@ mod tests {
         ];
         vars.extend_from_slice(extra);
         state(&vars)
+    }
+
+    #[test]
+    fn a_keyed_provider_with_no_model_the_key_can_call_is_not_ready() {
+        use crate::services::model_probe::{ProbeEntry, ProbeState};
+        let state = groq_keys(&[]);
+        state.set_model_descriptors(vec![
+            crate::schemas::model_descriptor::ModelDescriptor::for_test("groq/llama-3.3-70b"),
+        ]);
+        let before = FreeStatus::report(&state);
+        assert_eq!(find(&before, "groq")["state"], "ready");
+        assert_eq!(find(&before, "groq")["verification"], "unprobed");
+        assert_eq!(
+            find(&before, "groq")["models_verified"][0]["state"],
+            "unprobed"
+        );
+
+        state.model_probes().record(
+            "groq/llama-3.3-70b",
+            ProbeEntry::after(None, ProbeState::Balance, 5, None, "no package", 1),
+        );
+        let after = FreeStatus::report(&state);
+
+        let groq = find(&after, "groq");
+        assert_eq!(groq["state"], "no_working_model");
+        assert_eq!(groq["verified_count"], 0);
+        assert_eq!(groq["candidate_count"], 1);
+        assert_eq!(groq["reason"]["state"], "balance");
+        assert_eq!(groq["models_verified"][0]["detail"], "no package");
+        assert_eq!(after["groups"]["free/auto"]["ready"], false);
+        assert_eq!(after["groups"]["free/private"]["ready"], false);
+    }
+
+    #[test]
+    fn a_verified_model_makes_the_provider_ready_and_lists_its_latency() {
+        use crate::services::model_probe::{ProbeEntry, ProbeState};
+        let state = groq_keys(&[]);
+        state.set_model_descriptors(vec![
+            crate::schemas::model_descriptor::ModelDescriptor::for_test("groq/llama-3.3-70b"),
+        ]);
+        state.model_probes().record(
+            "groq/llama-3.3-70b",
+            ProbeEntry::after(
+                None,
+                ProbeState::Works,
+                420,
+                Some(true),
+                "",
+                crate::services::store::now_ms(),
+            ),
+        );
+
+        let report = FreeStatus::report(&state);
+
+        let groq = find(&report, "groq");
+        assert_eq!(groq["state"], "ready");
+        assert_eq!(groq["verified_count"], 1);
+        assert_eq!(groq["models_verified"][0]["latency_ms"], 420);
+        assert_eq!(groq["models_verified"][0]["tools"], true);
+        assert_eq!(groq["verification"], "verified");
     }
 
     #[test]
