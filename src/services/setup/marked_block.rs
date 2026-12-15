@@ -28,7 +28,9 @@ impl MarkedBlock {
         }
     }
 
-    fn without_block(text: &str) -> String {
+    /// `text` without the block, trimmed.
+    #[must_use]
+    pub fn without_block(text: &str) -> String {
         let mut kept: Vec<&str> = Vec::new();
         let mut in_block = false;
         for line in text.lines() {
@@ -43,6 +45,56 @@ impl MarkedBlock {
             kept.push(line);
         }
         kept.join("\n").trim().to_string()
+    }
+
+    /// True when `text` holds the block.
+    #[must_use]
+    pub fn has_block(text: &str) -> bool {
+        text.lines()
+            .any(|line| line.trim_start().starts_with(Self::START))
+    }
+
+    /// `configured: <path>` or `not configured: <path>`.
+    ///
+    /// # Errors
+    /// Returns a message when the file cannot be read.
+    pub fn status(path: &Path) -> Result<String, String> {
+        let present = SetupPlan::read_existing(path)?.is_some_and(|text| Self::has_block(&text));
+        let state = if present {
+            "configured"
+        } else {
+            "not configured"
+        };
+        Ok(format!("{state}: {}", path.display()))
+    }
+
+    /// The plan that removes the block from `path` and keeps every other line.
+    ///
+    /// # Errors
+    /// Returns a message when the existing file cannot be read.
+    pub fn removal(path: &Path) -> Result<SetupOutcome, String> {
+        let Some(existing) = SetupPlan::read_existing(path)? else {
+            return Ok(SetupOutcome::Manual(format!(
+                "{} does not exist, nothing to remove",
+                path.display()
+            )));
+        };
+        if !Self::has_block(&existing) {
+            return Ok(SetupOutcome::Manual(format!(
+                "{} has no llm-hub block, nothing to remove",
+                path.display()
+            )));
+        }
+        let rest = Self::without_block(&existing);
+        let content = if rest.is_empty() {
+            String::new()
+        } else {
+            format!("{rest}\n")
+        };
+        Ok(SetupOutcome::Write(SetupPlan {
+            path: path.to_path_buf(),
+            content,
+        }))
     }
 
     /// The write plan for `path`. A file that exists and has no `.llm-hub.bak` yet is copied to
@@ -72,7 +124,9 @@ impl MarkedBlock {
         }
     }
 
-    fn backup_path(path: &Path) -> PathBuf {
+    /// The `.llm-hub.bak` copy of `path`.
+    #[must_use]
+    pub fn backup_path(path: &Path) -> PathBuf {
         let mut name = path.as_os_str().to_owned();
         name.push(".llm-hub.bak");
         PathBuf::from(name)

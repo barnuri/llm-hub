@@ -153,6 +153,7 @@ The shared OpenAI launcher supports these harnesses:
 | `llm-hub kilo` | Kilo CLI | `kilo` | Passes the hub model and endpoint to the Kilo CLI. |
 | `llm-hub freehand` | Microsoft Freehand | `freehand` | Passes `--provider openai-chat --api-base <hub>/v1 --api-key-env LLM_HUB_API_KEY --model <model>`; default `hub/smart-auto-balance`. A first argument that is a Freehand subcommand (`web`, `acp`, `login`, `sessions`, `skills`, `models`, `mcp`, `gc`) is passed through, not read as a model. |
 | `llm-hub grok` | Grok Build | `grok` | Defines the hub as the `llm-hub` model through the inline `GROK_CONFIG` overlay and passes `--model llm-hub`. The key stays in `LLM_HUB_API_KEY`. |
+| `llm-hub droid`, `qwen`, `kimi`, `crush`, `hermes`, `mini` | Factory Droid, Qwen Code, Kimi Code, Crush, Hermes Agent, mini-swe-agent | `droid`, `qwen`, `kimi`, `crush`, `hermes`, `mini` | Details, sources and status per harness: [harnesses.md](harnesses.md). `llm-hub unsetup <harness>` and `llm-hub setup status <harness>` work for these and for grok and dsh. |
 | `llm-hub dsh` | DeepSeek Harness | `dsh` | Sets `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY`. `dsh` has no `--model` flag, so arguments pass through unchanged. |
 
 The launcher supports Aider, Goose, Cline and Kilo. It sets the connection variables required by
@@ -161,7 +162,7 @@ separate login. The launcher performs the shared health check before it starts t
 
 ## Persistent setup: llm-hub setup
 
-`llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|grok|dsh|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
+`llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|grok|dsh|droid|qwen|kimi|crush|hermes|mini|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
 so the plain command talks to the hub with no `llm-hub` in front. It reads the hub at
 `LLM_HUB_URL` and `LLM_HUB_API_KEY`, like the launch commands, and stops when the hub does not
 answer. It merges into an existing file and keeps keys it does not own, writes through a temp file

@@ -28,6 +28,18 @@ impl DshSetup {
         MarkedBlock::outcome(&path, "dsh", &body)
     }
 
+    /// # Errors
+    /// Returns a message when no config dir is known or the file cannot be read.
+    pub fn unplan(lookup: impl Fn(&str) -> Option<String>) -> Result<SetupOutcome, String> {
+        MarkedBlock::removal(&ConfigPaths::dir(lookup, "DSH_HOME", ".dsh")?.join(Self::FILE))
+    }
+
+    /// # Errors
+    /// Returns a message when no config dir is known or the file cannot be read.
+    pub fn status(lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+        MarkedBlock::status(&ConfigPaths::dir(lookup, "DSH_HOME", ".dsh")?.join(Self::FILE))
+    }
+
     /// Printed after the write.
     #[must_use]
     pub fn notes() -> &'static str {

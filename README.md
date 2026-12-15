@@ -99,6 +99,7 @@ fall back to another provider. An `all` cutoff uses the existing graceful shutdo
 | `llm-hub pi` | pi (`pi`) | OpenAI chat completions | `llm-hub pi copilot/claude-sonnet-4-5` |
 | `llm-hub freehand` | Microsoft Freehand (`freehand`), frontier models only, no sandbox | OpenAI chat completions | `llm-hub freehand copilot/claude-opus-5-5 -p "fix the tests"` |
 | `llm-hub grok` | Grok Build (`grok`) | OpenAI chat completions | `llm-hub grok -p "fix the tests"` |
+| `llm-hub droid`, `qwen`, `kimi`, `crush`, `hermes`, `mini` | Factory Droid, Qwen Code, Kimi Code, Crush, Hermes Agent, mini-swe-agent | OpenAI-compatible, see [harnesses](docs/harnesses.md) | `llm-hub qwen -p "fix the tests"` |
 | `llm-hub dsh` | DeepSeek Harness (`dsh`) | OpenAI-compatible, by `DEEPSEEK_BASE_URL` | `llm-hub dsh --profile headless --json "fix the tests"` |
 
 See [Coding agents](docs/coding-agents.md) for what each command sets. `llm-hub setup <harness>`
