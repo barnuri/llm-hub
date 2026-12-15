@@ -3,6 +3,7 @@ pub mod claude_setup;
 pub mod codex_setup;
 pub mod config_paths;
 pub mod copilot_cli_setup;
+pub mod freehand_setup;
 pub mod json_config;
 pub mod opencode_setup;
 pub mod pi_setup;
@@ -12,6 +13,7 @@ use self::agent_setup::AgentSetup;
 use self::claude_setup::ClaudeSetup;
 use self::codex_setup::CodexSetup;
 use self::copilot_cli_setup::CopilotCliSetup;
+use self::freehand_setup::FreehandSetup;
 use self::opencode_setup::OpencodeSetup;
 use self::pi_setup::PiSetup;
 use self::setup_plan::SetupOutcome;
@@ -28,7 +30,7 @@ pub struct SetupCommand {
 }
 
 impl SetupCommand {
-    const USAGE: &str = "usage: llm-hub setup <aider|claude|cline|codex|goose|kilo|opencode|copilot-cli|pi> [--dry-run]";
+    const USAGE: &str = "usage: llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|opencode|copilot-cli|pi> [--dry-run]";
     const DRY_RUN_FLAG: &str = "--dry-run";
 
     /// Reads the arguments after `llm-hub`. Returns `None` when the first one is not `setup`.
@@ -65,6 +67,9 @@ impl SetupCommand {
 pub async fn run(command: SetupCommand) -> Result<(), String> {
     let outcome = prepare(command.harness, |name| std::env::var(name).ok()).await?;
     println!("{}", outcome.apply(command.dry_run)?);
+    if command.harness == Harness::Freehand {
+        println!("{}", FreehandSetup::notes());
+    }
     if command.harness == Harness::Opencode {
         println!(
             "Restart the OpenCode service to load OPENCODE_MODELS_URL. No catalog startup plugin is needed."
@@ -98,6 +103,7 @@ async fn prepare(
         Harness::Goose => Ok(AgentSetup::goose(endpoint)),
         Harness::Cline => AgentSetup::cline(lookup, endpoint),
         Harness::Kilo => AgentSetup::kilo(lookup, endpoint),
+        Harness::Freehand => FreehandSetup::plan(lookup, endpoint),
     }
 }
 
@@ -228,6 +234,7 @@ mod tests {
             Harness::Goose,
             Harness::Cline,
             Harness::Kilo,
+            Harness::Freehand,
         ] {
             let outcome = prepare(harness, lookup_of(vars.clone())).await.unwrap();
             let message = outcome.apply(true).unwrap();

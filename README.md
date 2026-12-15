@@ -97,6 +97,7 @@ fall back to another provider. An `all` cutoff uses the existing graceful shutdo
 | `llm-hub opencode` | opencode (`opencode`) | OpenAI chat completions | `llm-hub opencode groq/llama-3.3-70b-versatile` |
 | `llm-hub copilot-cli` | GitHub Copilot CLI (`copilot`) | OpenAI chat completions | `llm-hub copilot-cli copilot/gpt-4.1` |
 | `llm-hub pi` | pi (`pi`) | OpenAI chat completions | `llm-hub pi copilot/claude-sonnet-4-5` |
+| `llm-hub freehand` | Microsoft Freehand (`freehand`), frontier models only, no sandbox | OpenAI chat completions | `llm-hub freehand copilot/claude-opus-5-5 -p "fix the tests"` |
 
 See [Coding agents](docs/coding-agents.md) for what each command sets. `llm-hub setup <harness>`
 writes the same hub settings into the harness's own user config, so the plain command (for example

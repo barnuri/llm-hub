@@ -18,6 +18,7 @@ use crate::schemas::launch::smart_auto_flags::SmartAutoFlags;
 use crate::services::launch::claude_launcher::ClaudeLauncher;
 use crate::services::launch::codex_launcher::CodexLauncher;
 use crate::services::launch::copilot_cli_launcher::CopilotCliLauncher;
+use crate::services::launch::freehand_launcher::FreehandLauncher;
 use crate::services::launch::harness::Harness;
 use crate::services::launch::hub_endpoint::HubEndpoint;
 use crate::services::launch::openai_launcher::OpenAiLauncher;
@@ -241,6 +242,9 @@ fn build_spec(
             "--auto".to_owned(),
             prompt.to_owned(),
         ]),
+        Harness::Freehand => {
+            LaunchArgs::parse(vec![model.to_owned(), "-p".to_owned(), prompt.to_owned()])
+        }
     };
     let profiles = ProfileFilter::default();
     let smart_auto = SmartAutoFlags::default();
@@ -267,6 +271,7 @@ fn build_spec(
         Harness::Goose => OpenAiLauncher::goose(endpoint, args),
         Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, args),
         Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, args),
+        Harness::Freehand => FreehandLauncher::spec(endpoint, args),
     };
     let (program, args, env) = launch.command_parts();
     let mut env = env.to_vec();
@@ -560,6 +565,7 @@ mod tests {
             Harness::Goose,
             Harness::Cline,
             Harness::Kilo,
+            Harness::Freehand,
         ] {
             let spec = build_spec(harness, &endpoint, "local/m", "fix it", home.path()).unwrap();
             assert_eq!(
@@ -574,6 +580,7 @@ mod tests {
                     Harness::Goose => "goose",
                     Harness::Cline => "cline",
                     Harness::Kilo => "kilo",
+                    Harness::Freehand => "freehand",
                 }
             );
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
@@ -587,6 +594,7 @@ mod tests {
                 Harness::Goose => vec!["--interactive=false"],
                 Harness::Cline => vec!["--auto-approve", "true"],
                 Harness::Kilo => vec!["--auto"],
+                Harness::Freehand => vec!["-p"],
             };
             assert!(
                 spec.args

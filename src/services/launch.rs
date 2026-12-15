@@ -1,6 +1,7 @@
 pub mod claude_launcher;
 pub mod codex_launcher;
 pub mod copilot_cli_launcher;
+pub mod freehand_launcher;
 pub mod harness;
 pub mod hub_client;
 pub mod hub_endpoint;
@@ -15,6 +16,7 @@ use std::collections::BTreeMap;
 use self::claude_launcher::ClaudeLauncher;
 use self::codex_launcher::CodexLauncher;
 use self::copilot_cli_launcher::CopilotCliLauncher;
+use self::freehand_launcher::FreehandLauncher;
 use self::harness::Harness;
 use self::hub_client::HubClient;
 use self::hub_endpoint::HubEndpoint;
@@ -105,6 +107,9 @@ impl LaunchCommand {
 /// Returns a message when the hub is unreachable, the pi extension cannot be
 /// written, the harness binary cannot start, or the Smart Auto flags do not fit the harness.
 pub async fn run(command: LaunchCommand) -> Result<(), String> {
+    if command.harness == Harness::Freehand {
+        eprintln!("{}", FreehandLauncher::WARNING);
+    }
     prepare(command, |name| std::env::var(name).ok())
         .await?
         .exec()
@@ -205,6 +210,7 @@ async fn build_spec(
         Harness::Goose => OpenAiLauncher::goose(endpoint, preset_args(args, smart_auto)?),
         Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, preset_args(args, smart_auto)?),
         Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, preset_args(args, smart_auto)?),
+        Harness::Freehand => FreehandLauncher::spec(endpoint, preset_args(args, smart_auto)?),
     };
     Ok(spec)
 }
@@ -617,6 +623,27 @@ mod tests {
             Some("96000")
         );
         assert_eq!(spec.argv(), ["--yolo"]);
+    }
+
+    #[tokio::test]
+    async fn freehand_runs_against_a_fake_hub_through_openai_chat() {
+        let server = hub().await;
+
+        let spec = build_spec(
+            Harness::Freehand,
+            &client_for(&server),
+            LaunchArgs::from_strs(&["copilot/m", "-p", "hi"]),
+            &SmartAutoFlags::default(),
+            OpencodeContextCaps::default(),
+            lookup_of(&[]),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(spec.program(), "freehand");
+        assert_eq!(spec.argv()[..2], ["--provider", "openai-chat"]);
+        assert_eq!(spec.argv()[3], format!("{}/v1", server.uri()));
+        assert_eq!(spec.argv()[7..], ["copilot/m", "-p", "hi"]);
     }
 
     #[tokio::test]

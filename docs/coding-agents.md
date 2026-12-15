@@ -151,6 +151,7 @@ The shared OpenAI launcher supports these harnesses:
 | `llm-hub goose` | Goose | `goose` | Sets an OpenAI provider through the Goose config for each run. |
 | `llm-hub cline` | Cline CLI | `cline` | Passes the hub model and OpenAI-compatible endpoint. |
 | `llm-hub kilo` | Kilo CLI | `kilo` | Passes the hub model and endpoint to the Kilo CLI. |
+| `llm-hub freehand` | Microsoft Freehand | `freehand` | Passes `--provider openai-chat --api-base <hub>/v1 --api-key-env LLM_HUB_API_KEY --model <model>`; default `hub/smart-auto-balance`. A first argument that is a Freehand subcommand (`web`, `acp`, `login`, `sessions`, `skills`, `models`, `mcp`, `gc`) is passed through, not read as a model. |
 
 The launcher supports Aider, Goose, Cline and Kilo. It sets the connection variables required by
 the selected harness. The harness must already be installed and authenticated if it needs a
@@ -158,7 +159,7 @@ separate login. The launcher performs the shared health check before it starts t
 
 ## Persistent setup: llm-hub setup
 
-`llm-hub setup <aider|claude|cline|codex|goose|kilo|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
+`llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
 so the plain command talks to the hub with no `llm-hub` in front. It reads the hub at
 `LLM_HUB_URL` and `LLM_HUB_API_KEY`, like the launch commands, and stops when the hub does not
 answer. It merges into an existing file and keeps keys it does not own, writes through a temp file
@@ -175,6 +176,7 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 | `goose` | none | Prints `GOOSE_PROVIDER__TYPE`, `GOOSE_PROVIDER__HOST`, `GOOSE_PROVIDER__API_KEY` and `GOOSE_MODEL` lines for your shell profile. |
 | `cline` | `$CLINE_CONFIG_DIR/settings.json`, else `~/.config/cline/settings.json` | Hub endpoint, key and `hub/smart-auto-balance`. |
 | `kilo` | `$XDG_CONFIG_HOME/kilo/kilo.jsonc`, else `~/.config/kilo/kilo.jsonc` | Hub provider with the endpoint and key. |
+| `freehand` | `$FREEHAND_HOME/config.json`, else `~/.freehand/config.json` | `provider` `openai-chat`, `api_base` (hub `/v1`), `api_key_env` `LLM_HUB_API_KEY` and `model` `hub/smart-auto-balance`. Other keys stay. The old file is copied once to `config.json.llm-hub.bak` before the first change. The file names the key variable and never holds the key: export `LLM_HUB_API_KEY` yourself. |
 | `pi` | `$PI_CODING_AGENT_DIR/models.json`, else `~/.pi/agent/models.json` | The `llm-hub` provider with every hub model, with the limits the launcher extension uses. |
 
 For Aider and Goose, `--dry-run` prints the same environment setup as a normal run. Those commands
@@ -196,6 +198,23 @@ The source replaces the built-in provider catalog with the hub's catalog. Other 
 providers configured in JSONC stay configured. The key stays in `service.json` (owner-only),
 never in the catalog. OpenCode's catalog loader sends no authentication headers, so setup refuses
 the change when the hub requires a key to fetch the catalog. It does not weaken hub authentication.
+
+## Freehand: needs a frontier model
+
+[Microsoft Freehand](https://github.com/microsoft/FreeHand) (MIT, `uv tool install freehand-ai`,
+Python 3.10+; Linux, macOS, WSL2) is a harness with one bash tool and a model-managed context.
+Sources read on 2026-12-15: the [docs site](https://microsoft.github.io/FreeHand/) and the repo's
+`docs/usage.md` (headless `freehand -p`, `-c`, `--json`), `docs/config.md` (`~/.freehand/config.json`),
+`docs/gateway.md`, `docs/acp.md`, `docs/container.md` and `docs/security.md`.
+
+- The hub is the `openai-chat` provider (any OpenAI-compatible Chat Completions API). `llm-hub freehand`
+  sets it per run, `llm-hub setup freehand` saves it.
+- Freehand has **no sandbox and no approval prompt**: every command the model runs has your permissions.
+  Run it inside a container for any repo you do not trust. `llm-hub freehand` prints this warning.
+- Its authors say it pays off with frontier models and that weaker models do better in a traditional
+  harness. Free hub models are weaker: pick a frontier model (for example `llm-hub freehand copilot/claude-opus-5-5`),
+  not `hub/smart-auto-*` on a free chain.
+- `llm-hub bench` does not include Freehand in its default harness set.
 
 ## A shell wrapper
 
