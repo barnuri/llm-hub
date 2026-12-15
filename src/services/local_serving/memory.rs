@@ -83,8 +83,8 @@ pub enum NoRoom {
     TooBig,
 }
 
-/// Total RAM of the machine in bytes, read once per process. `None` on an OS other than macOS
-/// and Linux, or when the OS does not report it.
+/// Total RAM of the machine in bytes, read once per process. `None` on an OS other than macOS,
+/// Linux and Windows, or when the OS does not report it.
 pub fn total_ram_bytes() -> Option<u64> {
     static TOTAL_RAM: OnceLock<Option<u64>> = OnceLock::new();
     *TOTAL_RAM.get_or_init(read_total_ram_bytes)
@@ -113,9 +113,43 @@ fn read_total_ram_bytes() -> Option<u64> {
     parse_meminfo_total(&std::fs::read_to_string("/proc/meminfo").ok()?)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+#[cfg(windows)]
+fn read_total_ram_bytes() -> Option<u64> {
+    // PowerShell ships with every supported Windows; `wmic` is gone from Windows 11 24H2.
+    let output = std::process::Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+        ])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .or_else(|| {
+            std::process::Command::new("wmic")
+                .args(["computersystem", "get", "TotalPhysicalMemory"])
+                .output()
+                .ok()
+                .filter(|output| output.status.success())
+        })?;
+    parse_windows_total(&String::from_utf8_lossy(&output.stdout))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn read_total_ram_bytes() -> Option<u64> {
     None
+}
+
+/// Reads the byte count of PowerShell or `wmic` output: the first line that is a plain number.
+#[cfg_attr(
+    not(windows),
+    allow(dead_code, reason = "only the Windows RAM reader and tests call it")
+)]
+fn parse_windows_total(text: &str) -> Option<u64> {
+    text.lines()
+        .filter_map(|line| line.trim().parse::<u64>().ok())
+        .find(|bytes| *bytes > 0)
 }
 
 /// Reads `MemTotal: <n> kB` of `/proc/meminfo` text as bytes.
@@ -457,6 +491,22 @@ fn invalid_data(message: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn windows_output_reads_powershell_and_wmic_text() {
+        assert_eq!(parse_windows_total("21474836480\r\n"), Some(21_474_836_480));
+        assert_eq!(
+            parse_windows_total("TotalPhysicalMemory  \r\n34359738368  \r\n\r\n"),
+            Some(34_359_738_368)
+        );
+        assert_eq!(parse_windows_total("Get-CimInstance : failed"), None);
+        assert_eq!(parse_windows_total(""), None);
+    }
+
+    #[test]
+    fn this_os_reports_its_ram() {
+        assert!(total_ram_bytes().is_some_and(|bytes| bytes > 0));
+    }
+
     use std::time::Duration;
 
     use super::*;

@@ -75,14 +75,21 @@ fn bytes_to_gb(bytes: u64) -> f64 {
 }
 
 fn detect_nvidia_vram_gb() -> Option<f64> {
-    let output = Command::new("nvidia-smi")
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
+    // On Windows the tool is often missing from `PATH`: try its two install folders too.
+    let mut programs = vec!["nvidia-smi".to_owned()];
+    if cfg!(windows) {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+        programs.push(format!(r"{root}\System32\nvidia-smi.exe"));
+        programs.push(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe".to_owned());
     }
-    parse_nvidia_vram_gb(&String::from_utf8_lossy(&output.stdout))
+    programs.iter().find_map(|program| {
+        let output = Command::new(program)
+            .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())?;
+        parse_nvidia_vram_gb(&String::from_utf8_lossy(&output.stdout))
+    })
 }
 
 /// Sums the per-GPU `memory.total` lines (MiB) into GB.

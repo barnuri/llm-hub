@@ -419,6 +419,15 @@ pub type Skipped = (String, Option<u64>, String);
 
 type Key = (String, usize, String);
 
+/// Key slot of a test limit. A test limit covers every key of the profile, so one request counts
+/// once and no other key keeps the model open.
+const TEST_KEY: usize = usize::MAX;
+
+/// A model name without the `models/` prefix Gemini lists carry, so a test limit matches both forms.
+fn bare(model: &str) -> &str {
+    model.strip_prefix("models/").unwrap_or(model)
+}
+
 /// The windows per (profile, key index, model), saved across restarts.
 #[derive(Debug)]
 pub struct QuotaStore {
@@ -595,7 +604,7 @@ impl QuotaStore {
             .test_limit
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let name = format!("{profile}|{model}");
+        let name = format!("{profile}|{}", bare(model));
         match per_minute {
             Some(n) => limits.insert(name, n),
             None => limits.remove(&name),
@@ -608,12 +617,12 @@ impl QuotaStore {
             .test_limit
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&format!("{profile}|{model}"))
+            .get(&format!("{profile}|{}", bare(model)))
             .copied();
         let Some(limit) = limit else { return false };
         let mut all = self.lock();
         let slot = all
-            .entry((profile.to_owned(), 0, model.to_owned()))
+            .entry((profile.to_owned(), TEST_KEY, bare(model).to_owned()))
             .or_default();
         let pos = slot
             .iter()
@@ -656,9 +665,12 @@ impl QuotaStore {
         now_ms: u64,
     ) -> Verdict {
         let all = self.lock();
+        let test_block = all
+            .get(&(profile.to_owned(), TEST_KEY, bare(model).to_owned()))
+            .and_then(|windows| windows.iter().filter_map(|w| w.blocks(1, now_ms)).max());
         let mut soonest: Option<u64> = None;
         for key in 0..keys.max(1) {
-            let mut key_block: Option<u64> = None;
+            let mut key_block: Option<u64> = test_block;
             for scope in [model, ALL_MODELS] {
                 let Some(windows) = all.get(&(profile.to_owned(), key, scope.to_owned())) else {
                     continue;
@@ -738,7 +750,7 @@ impl QuotaStore {
             .map(|((profile, key, model), windows)| {
                 json!({
                     "profile": profile,
-                    "key": key + 1,
+                    "key": if *key == TEST_KEY { 0 } else { key + 1 },
                     "model": model,
                     "windows": windows.iter().map(|w| {
                         let mut row = serde_json::to_value(w).unwrap_or_default();
@@ -1094,5 +1106,23 @@ mod tests {
         assert!(!store.count_test_request("gemini", "m", NOW + 61_000));
         store.set_test_limit("gemini", "m", None);
         assert!(!store.count_test_request("gemini", "m", NOW + 62_000));
+    }
+
+    #[test]
+    fn a_test_limit_blocks_every_key_and_both_model_name_forms() {
+        let store = QuotaStore::in_memory();
+        store.set_test_limit("gemini", "gemini-x", Some(1));
+        assert!(store.count_test_request("gemini", "models/gemini-x", NOW));
+        for model in ["gemini-x", "models/gemini-x"] {
+            assert!(
+                matches!(
+                    store.verdict("gemini", model, 5, 1, NOW + 1),
+                    Verdict::Skip { .. }
+                ),
+                "{model}: a second key must not keep a capped model open"
+            );
+        }
+        assert_eq!(store.verdict("gemini", "other", 5, 1, NOW + 1), Verdict::Go);
+        assert_eq!(store.report(NOW)[0]["key"], 0);
     }
 }
