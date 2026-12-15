@@ -37,7 +37,7 @@ The provider API and the Setup UI can add these presets by name:
 | `cloudflare` | `https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1` | `no-train` | not known (10,000 neurons a day) | model discovery |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `may-train` | not known | `*gemini-*` (chat models only; about 1M context, tool calling) |
 | `nvidia` | `https://integrate.api.nvidia.com/v1` | `may-train` | not known (about 40 a minute) | model discovery |
-| `zai` | `https://api.z.ai/api/paas/v4` | `no-train` | not known (about 1,000, check on the site) | `glm-4.7-flash`, `glm-4.5-flash` (free models only) |
+| `zai` | `https://api.z.ai/api/paas/v4` | `no-train` | not known (about 1,000, check on the site) | `glm-4.7-flash`, `glm-4.5-flash`, `glm-4.6v-flash` (free models only; paid ids such as `glm-5` return code 1113, there is no package to activate; code 1305 means Z.ai is overloaded, retry later; the free models allow one request at a time) |
 | `cohere` | `https://api.cohere.ai/compatibility/v1` | `may-train` | not known (trial: 1,000 calls a month, 20 a minute) | model discovery |
 | `openrouter-free` | `https://openrouter.ai/api/v1` | `may-train` | 200 | `:free` |
 | `mistral` | `https://api.mistral.ai/v1` | `may-train` | not known | model discovery |
@@ -225,3 +225,12 @@ LLM_HUB_COPILOT_API_MODELS=gpt-4.1,claude-sonnet-4.5
 
 llm-hub does not proxy Claude Pro/Max, ChatGPT Plus/Pro or Cursor Pro plans. See
 [Subscriptions](subscriptions.md).
+
+
+## Model verification
+
+The hub probes each candidate chat model of a keyed free provider with a 16-token request, after a key change and then daily. `GET /api/free/status` lists the result per model in `models_verified[]` (state, standing, latency_ms, tools, probed_at_ms, failures, quarantined_until_ms, detail). A row also carries `candidate_count`, `verified_count`, `verification` (`verified`, `unprobed`, `no_working_model`) and `reason`.
+
+States: `works`, `balance` (402, or Z.ai code 1113), `not_entitled` (404), `auth`, `timeout` (over 45 s), `rate_limited`, `overloaded`, `error`. A model that failed 3 times in a row is quarantined for 24 hours. Free groups and smart-auto route only to verified models, and unprobed models rank low. A model without tool calling ranks last.
+
+`POST /api/free/probe` with an optional `{"provider": "name"}` starts a forced pass in the background and returns 202.

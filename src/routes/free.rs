@@ -25,6 +25,34 @@ pub async fn free_refresh(State(state): State<AppState>) -> Json<Value> {
     Json(FreeStatus::report(&state))
 }
 
+/// Request body of `POST /api/free/probe`.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct FreeProbeInput {
+    /// A free provider name such as `zai`. Omit it to probe every keyed provider.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+#[utoipa::path(post, path = "/api/free/probe", tag = "providers", summary = "Probe the models of the keyed free providers now", request_body(content = FreeProbeInput, content_type = "application/json"), responses((status = 202, description = "The passes started in the background. Read the verdicts from /api/free/status.", body = Object), (status = 400, description = "Unknown provider.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn free_probe(
+    State(state): State<AppState>,
+    input: Option<Json<FreeProbeInput>>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let provider = input.and_then(|Json(body)| body.provider);
+    if let Some(name) = provider.as_deref()
+        && crate::services::provider_presets::find(name).is_none()
+    {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(
+                json!({ "error": { "message": format!("unknown provider: {name}"), "type": "invalid_request_error" } }),
+            ),
+        ));
+    }
+    let started = crate::services::model_prober::start_now(&state, provider.as_deref());
+    Ok((StatusCode::ACCEPTED, Json(json!({ "started": started }))))
+}
+
 /// Request body of `PUT /api/free/order`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct FreeOrderInput {
@@ -134,6 +162,25 @@ mod tests {
             set_benchmarks(bytes).await.unwrap_err().0,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn probe_rejects_an_unknown_provider_and_accepts_a_known_one() {
+        let state = state_for("http://127.0.0.1:9/v1");
+
+        let bad = free_probe(
+            State(state.clone()),
+            Some(Json(FreeProbeInput {
+                provider: Some("nope".into()),
+            })),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+
+        let (status, Json(body)) = free_probe(State(state.clone()), None).await.unwrap();
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert!(body["started"].is_array());
     }
 
     #[tokio::test]

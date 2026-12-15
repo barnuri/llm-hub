@@ -1167,6 +1167,57 @@
         }
       }
     },
+    "/api/free/probe": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Probe the models of the keyed free providers now",
+        "operationId": "free_probe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FreeProbeInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "The passes started in the background. Read the verdicts from /api/free/status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown provider.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/free/refresh": {
       "post": {
         "tags": [
@@ -5743,6 +5794,19 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "FreeProbeInput": {
+        "type": "object",
+        "description": "Request body of `POST /api/free/probe`.",
+        "properties": {
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A free provider name such as `zai`. Omit it to probe every keyed provider."
           }
         }
       },

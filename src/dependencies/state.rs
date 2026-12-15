@@ -131,6 +131,8 @@ struct Inner {
     /// The user-editable Smart Auto include and exclude rules.
     smart_auto_rules: SmartAutoRulesStore,
     free_order: crate::services::free_order::FreeOrderStore,
+    /// What the cheap probes learned about each model of a keyed free provider.
+    model_probes: crate::services::model_probe::ProbeStore,
     /// Idle Copilot Claude streams kept warm with pings.
     keep_warm: Arc<KeepWarm>,
     /// The running extensions: `all_extensions` without what `extension_toggles` turns off.
@@ -232,6 +234,7 @@ impl AppState {
             |path| store_dir(Some(path)),
         );
         let free_order = crate::services::free_order::FreeOrderStore::open(&free_order_dir)?;
+        let model_probes = crate::services::model_probe::ProbeStore::open(&free_order_dir)?;
         crate::services::smart_auto_benchmarks::SmartAutoBenchmarks::set_override_dir(
             &free_order_dir,
         );
@@ -292,6 +295,7 @@ impl AppState {
             selection_log,
             smart_auto_rules,
             free_order,
+            model_probes,
             keep_warm: Arc::new(KeepWarm::default()),
             extensions: ArcSwap::from_pointee(extensions),
             all_extensions: ArcSwap::from_pointee(all_extensions),
@@ -641,6 +645,11 @@ impl AppState {
     /// The saved order of the free providers.
     pub fn free_order(&self) -> &crate::services::free_order::FreeOrderStore {
         &self.0.free_order
+    }
+
+    /// The probe verdicts on the models of the keyed free providers.
+    pub fn model_probes(&self) -> &crate::services::model_probe::ProbeStore {
+        &self.0.model_probes
     }
 
     /// The Smart Auto include and exclude rules, read at startup and on each save.

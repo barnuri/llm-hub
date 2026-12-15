@@ -5,9 +5,9 @@ use crate::schemas::model_descriptor::ModelDescriptor;
 /// The least context a worker turn needs: opencode sends a long system prompt and tool list.
 pub const MIN_WORKER_CONTEXT: u64 = 32_000;
 
-/// Id fragments of models that cannot run a coding turn: OCR, embedding, speech, moderation,
-/// guard and rerank models.
-const NOT_FOR_CODING: [&str; 22] = [
+/// Id fragments of models that cannot run a coding turn: OCR, embedding, speech, video, audio,
+/// image, moderation, guard, safety and rerank models.
+const NOT_FOR_CODING: [&str; 32] = [
     "ocr",
     "embed",
     "whisper",
@@ -30,6 +30,16 @@ const NOT_FOR_CODING: [&str; 22] = [
     "/aqa",
     "-latest-tts",
     "decision-",
+    "video",
+    "audio",
+    "speech",
+    "-asr",
+    "parakeet",
+    "nemoguard",
+    "safety",
+    "reward",
+    "diffusion",
+    "flux",
 ];
 
 /// Whether a free group may route a coding worker to `descriptor`: a chat model that is not on the

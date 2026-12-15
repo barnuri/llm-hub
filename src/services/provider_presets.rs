@@ -98,7 +98,7 @@ const PRESETS: &[ProviderPreset] = &[
         display_name: "Z.ai GLM Flash",
         base_url: "https://api.z.ai/api/paas/v4",
         // Only the free Flash models: Z.ai's other GLM models are paid.
-        models: &["glm-4.7-flash", "glm-4.5-flash"],
+        models: &["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"],
         policy: DataPolicy::NoTrain,
         requests_per_day: None,
     },
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(policy("cohere"), Some(DataPolicy::MayTrain));
         assert_eq!(
             find("zai").unwrap().models,
-            ["glm-4.7-flash", "glm-4.5-flash"]
+            ["glm-4.7-flash", "glm-4.5-flash", "glm-4.6v-flash"]
         );
         assert!(find("github-models").is_none());
         let cloudflare = find("cloudflare").unwrap();

@@ -194,6 +194,7 @@ fn build_server(hub: Hub, runtime: HubRuntime) -> Result<Built, String> {
     routes::models::restore_catalogs(&state);
     state.cutoffs().spawn_scheduler();
     routes::models::spawn_background_refresh(state.clone());
+    services::model_prober::spawn_probe_loop(state.clone());
     services::copilot_prices::CopilotPrices::spawn_refresh_loop(state.clone());
     services::keep_warm::KeepWarm::spawn_refresh_loop(state.clone());
     services::quota_snapshots::QuotaSnapshots::spawn_poll_loop(state.clone());
@@ -753,6 +754,7 @@ fn free_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(routes::free::free_status))
         .routes(routes!(routes::free::free_refresh))
+        .routes(routes!(routes::free::free_probe))
         .routes(routes!(
             routes::free::benchmarks_status,
             routes::free::set_benchmarks
