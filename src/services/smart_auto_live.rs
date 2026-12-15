@@ -51,6 +51,8 @@ impl SmartAutoLive {
         let mut quotas: HashMap<&str, Option<f64>> = HashMap::new();
         let mut by_model = HashMap::with_capacity(pool.len());
         let mut unavailable = health.cooled;
+        // A model the probes found unusable for this key stays out of every pool.
+        unavailable.extend(state.model_probes().unusable(now_ms()));
         for descriptor in pool {
             let id = strip_window_suffix(&descriptor.qualified_id).0;
             if health.cooled_profiles.contains(&descriptor.profile) {
