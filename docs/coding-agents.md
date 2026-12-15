@@ -152,6 +152,8 @@ The shared OpenAI launcher supports these harnesses:
 | `llm-hub cline` | Cline CLI | `cline` | Passes the hub model and OpenAI-compatible endpoint. |
 | `llm-hub kilo` | Kilo CLI | `kilo` | Passes the hub model and endpoint to the Kilo CLI. |
 | `llm-hub freehand` | Microsoft Freehand | `freehand` | Passes `--provider openai-chat --api-base <hub>/v1 --api-key-env LLM_HUB_API_KEY --model <model>`; default `hub/smart-auto-balance`. A first argument that is a Freehand subcommand (`web`, `acp`, `login`, `sessions`, `skills`, `models`, `mcp`, `gc`) is passed through, not read as a model. |
+| `llm-hub grok` | Grok Build | `grok` | Defines the hub as the `llm-hub` model through the inline `GROK_CONFIG` overlay and passes `--model llm-hub`. The key stays in `LLM_HUB_API_KEY`. |
+| `llm-hub dsh` | DeepSeek Harness | `dsh` | Sets `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY`. `dsh` has no `--model` flag, so arguments pass through unchanged. |
 
 The launcher supports Aider, Goose, Cline and Kilo. It sets the connection variables required by
 the selected harness. The harness must already be installed and authenticated if it needs a
@@ -159,11 +161,11 @@ separate login. The launcher performs the shared health check before it starts t
 
 ## Persistent setup: llm-hub setup
 
-`llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
+`llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|grok|dsh|opencode|copilot-cli|pi> [--dry-run]` configures the harness,
 so the plain command talks to the hub with no `llm-hub` in front. It reads the hub at
 `LLM_HUB_URL` and `LLM_HUB_API_KEY`, like the launch commands, and stops when the hub does not
 answer. It merges into an existing file and keeps keys it does not own, writes through a temp file
-and a rename, and prints the path. A second run with the same hub changes nothing. `--dry-run`
+and a rename, and prints the path. A second run with the same hub changes nothing. `grok` and `dsh` edit text files, so they keep every other line and copy a file you already had to `<file>.llm-hub.bak` once. `--dry-run`
 prints the content and writes nothing. The files hold the hub key in plain text.
 
 | Harness | File | What it writes |
@@ -171,6 +173,8 @@ prints the content and writes nothing. The files hold the hub key in plain text.
 | `claude` | `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json` | The hub's `/api/claude-code/settings` body, and `env` with `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the other variables `llm-hub claude` sets. |
 | `codex` | `$CODEX_HOME/config.toml`, else `~/.codex/config.toml` | `model_provider = "llm_hub"` and a `[model_providers.llm_hub]` table (`wire_api = "responses"`), each in a block marked `# >>> llm-hub`. A rerun replaces only those blocks and any top-level `model_provider` key. |
 | `opencode` | `$XDG_CONFIG_HOME/opencode/`, else `~/.config/opencode/` | `env.OPENCODE_MODELS_URL` and `env.LLM_HUB_API_KEY` in the shared service's `service.json`, so the service loads the hub catalog. The catalog carries the models and the hub's `/v1` address, so `opencode.json` and `opencode.jsonc` need no `llm-hub` entry: setup removes the `provider.llm-hub` block that earlier versions wrote there and keeps every other setting, comment and symlink. |
+| `grok` | `$GROK_HOME/config.toml`, else `~/.grok/config.toml` | A `[model.llm-hub]` table (`base_url`, `env_key = "LLM_HUB_API_KEY"`, `api_backend = "chat_completions"`) in a block marked `# >>> llm-hub`. The key is not written. |
+| `dsh` | `$DSH_HOME/.env`, else `~/.dsh/.env` | `DEEPSEEK_BASE_URL` and `DEEPSEEK_API_KEY` in a block marked `# >>> llm-hub`. |
 | `copilot-cli` | none | Copilot CLI takes its provider from the environment only. The command prints the `export` lines and writes nothing. |
 | `aider` | none | Prints `OPENAI_BASE_URL` and `OPENAI_API_KEY` lines for your shell profile. |
 | `goose` | none | Prints `GOOSE_PROVIDER__TYPE`, `GOOSE_PROVIDER__HOST`, `GOOSE_PROVIDER__API_KEY` and `GOOSE_MODEL` lines for your shell profile. |

@@ -457,6 +457,8 @@ Coding agents on the hub ([model] is optional, e.g. copilot/claude-opus-5-5):
   llm-hub cline [model] [args]        Cline CLI
   llm-hub kilo [model] [args]         Kilo CLI
   llm-hub freehand [model] [args]     Microsoft Freehand (needs a frontier model, no sandbox)
+  llm-hub grok [model] [args]         Grok Build
+  llm-hub dsh [args]                  DeepSeek Harness (no --model flag)
   --profiles a,b                      only list models from those profiles; goes before or
                                       after the agent name (also --profiles=a,b), e.g.
                                       llm-hub --profiles copilot,ivrit claude
