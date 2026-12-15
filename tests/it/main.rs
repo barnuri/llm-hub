@@ -22,6 +22,7 @@ mod managed_process;
 mod model_health;
 mod models_aggregation;
 mod proxy_fallback;
+mod quota_routing;
 mod review_routing;
 mod smart_auto_e2e;
 mod transforms;
