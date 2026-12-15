@@ -232,6 +232,9 @@ impl AppState {
             |path| store_dir(Some(path)),
         );
         let free_order = crate::services::free_order::FreeOrderStore::open(&free_order_dir)?;
+        crate::services::smart_auto_benchmarks::SmartAutoBenchmarks::set_override_dir(
+            &free_order_dir,
+        );
         let extension_toggles =
             ExtensionToggles::load(&config.extensions_disabled, store.as_deref());
         let all_extensions = ExtensionSet::new(builtins());

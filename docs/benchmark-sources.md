@@ -59,3 +59,16 @@ claude-opus-4-5,78.2
 
 A model id matches a row by its bare name. The `:free` and `-free` suffixes are dropped, so an
 OpenRouter `:free` model shares the score of its paid twin.
+
+## Replace the data at run time
+
+The embedded file is the default. A hub reads `model-benchmarks.json` from its data directory
+(`LLM_HUB_DATA_DIR`, or the file named by `LLM_HUB_BENCHMARKS_FILE`) once, at first use. The file
+replaces the embedded data when it parses and at least one model carries a source and a fetch
+date. Otherwise the hub keeps the embedded data.
+
+- `GET /api/benchmarks` returns `{origin, generated, models}` for the running table. `origin` is `embedded` or `override`.
+- `PUT /api/benchmarks` takes a file of the shape above, checks it and writes it to the data directory. The hub uses it after its next start. It answers 400 for text that is not JSON or holds no sourced model.
+
+The agent-sandbox "Ranking data" card fetches the sources on the host, pushes the file here and
+restarts the hub.

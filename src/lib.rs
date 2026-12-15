@@ -747,6 +747,21 @@ async fn run_service_command() {
     }
 }
 
+/// The free-provider and benchmark routes.
+fn free_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(routes::free::free_status))
+        .routes(routes!(routes::free::free_refresh))
+        .routes(routes!(
+            routes::free::benchmarks_status,
+            routes::free::set_benchmarks
+        ))
+        .routes(routes!(
+            routes::free::free_order,
+            routes::free::set_free_order
+        ))
+}
+
 /// Every documented route, collected with its `#[utoipa::path]`. A route added here without
 /// that attribute does not compile. Raw `.route(...)` calls (wildcards) are checked by a test.
 fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
@@ -773,12 +788,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::add_provider))
         .routes(routes!(admin::test_provider))
         .routes(routes!(admin::provider_health))
-        .routes(routes!(routes::free::free_status))
-        .routes(routes!(routes::free::free_refresh))
-        .routes(routes!(
-            routes::free::free_order,
-            routes::free::set_free_order
-        ))
+        .merge(free_router())
         .routes(routes!(admin::set_local_model_engine))
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))

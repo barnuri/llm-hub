@@ -1,6 +1,7 @@
 //! Free-provider status and refresh for the `free/*` groups.
 
 use axum::Json;
+use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::StatusCode;
 use serde::Deserialize;
@@ -10,6 +11,8 @@ use utoipa::ToSchema;
 use crate::dependencies::state::AppState;
 use crate::schemas::error_body::ErrorBody;
 use crate::services::free_status::FreeStatus;
+use crate::services::smart_auto_benchmarks::{BenchOrigin, SmartAutoBenchmarks};
+use crate::utils::atomic_write::write_atomically;
 
 #[utoipa::path(get, path = "/api/free/status", tag = "providers", summary = "Free provider status", responses((status = 200, description = "Per free provider: key present, cooldown, quota left and models, plus whether free/auto and free/private can serve", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn free_status(State(state): State<AppState>) -> Json<Value> {
@@ -47,6 +50,41 @@ pub async fn set_free_order(
     Ok(Json(json!({ "order": state.free_order().current() })))
 }
 
+#[utoipa::path(get, path = "/api/benchmarks", tag = "providers", summary = "Benchmark data in use", responses((status = 200, description = "Where the ranking data of this process came from (embedded or override), its generated date and model count", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn benchmarks_status() -> Json<Value> {
+    let (origin, generated, models) = SmartAutoBenchmarks::status();
+    Json(json!({
+        "origin": match origin { BenchOrigin::Embedded => "embedded", BenchOrigin::Override => "override" },
+        "generated": generated,
+        "models": models,
+    }))
+}
+
+#[utoipa::path(put, path = "/api/benchmarks", tag = "providers", summary = "Replace the benchmark data", request_body(content = Object, content_type = "application/json"), responses((status = 200, description = "Saved in the data directory. The hub reads it at its next start.", body = Object), (status = 400, description = "Not JSON, or no model carries a source and a fetch date.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody), (status = 500, description = "The file could not be written.", body = ErrorBody)))]
+pub async fn set_benchmarks(body: Bytes) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let error = |status: StatusCode, message: String| {
+        (
+            status,
+            Json(json!({ "error": { "message": message, "type": "invalid_request_error" } })),
+        )
+    };
+    let text =
+        std::str::from_utf8(&body).map_err(|e| error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let models =
+        SmartAutoBenchmarks::validate(text).map_err(|m| error(StatusCode::BAD_REQUEST, m))?;
+    let path = SmartAutoBenchmarks::override_path().ok_or_else(|| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "no data directory is configured".to_owned(),
+        )
+    })?;
+    write_atomically(&path, &body)
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(
+        json!({ "saved": true, "models": models, "applies": "at the next hub start" }),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -72,6 +110,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap().keep();
         let runtime = crate::HubRuntime::in_dir(&dir, vars);
         AppState::new_in(config, None, runtime).unwrap()
+    }
+
+    #[tokio::test]
+    async fn benchmarks_status_reports_the_embedded_table() {
+        let Json(body) = benchmarks_status().await;
+        assert!(body["models"].as_u64().unwrap() > 20);
+        assert!(body["origin"] == "embedded" || body["origin"] == "override");
+    }
+
+    #[tokio::test]
+    async fn benchmarks_put_refuses_bad_data() {
+        let not_json = set_benchmarks(Bytes::from_static(b"nope"))
+            .await
+            .unwrap_err();
+        assert_eq!(not_json.0, StatusCode::BAD_REQUEST);
+        let empty = set_benchmarks(Bytes::from_static(br#"{"models":[]}"#))
+            .await
+            .unwrap_err();
+        assert_eq!(empty.0, StatusCode::BAD_REQUEST);
+        let bytes = Bytes::from_static(&[0xff, 0xfe]);
+        assert_eq!(
+            set_benchmarks(bytes).await.unwrap_err().0,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]
