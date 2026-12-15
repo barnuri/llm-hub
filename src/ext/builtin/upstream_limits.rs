@@ -1,7 +1,8 @@
 use super::AttemptNote;
 use crate::ext::{Extension, ResponseCtx, ResponseFlow};
+use crate::services::quota::{QuotaNote, parse_error_body};
 use crate::services::rate_limit::{
-    BodyHint, CooldownHint, CooldownScope, MODEL_UNAVAILABLE_COOLDOWN, body_hint,
+    BodyHint, CooldownHint, CooldownScope, MODEL_UNAVAILABLE_COOLDOWN, body_hint, reset_after,
 };
 
 /// Reads what a 400, 402, 403 or 429 body says about the limit it hit. An out-of-credits reply
@@ -13,7 +14,7 @@ pub(crate) struct UpstreamLimits;
 
 impl UpstreamLimits {
     fn applies(status: u16) -> bool {
-        matches!(status, 400 | 402 | 403 | 429)
+        matches!(status, 400 | 402 | 403 | 413 | 429)
     }
 }
 
@@ -30,6 +31,14 @@ impl Extension for UpstreamLimits {
         let status = ctx.status().as_u16();
         if !Self::applies(status) {
             return ResponseFlow::Continue;
+        }
+        let now = crate::services::store::now_ms();
+        let wait = reset_after(ctx.headers(), i64::try_from(now).unwrap_or(0)).map(|(w, _)| w);
+        let window = ctx
+            .error_body()
+            .and_then(|body| parse_error_body(status, body, wait, now));
+        if let Some(window) = window {
+            ctx.state_mut().insert(QuotaNote(window));
         }
         let Some(hint) = ctx.error_body().and_then(|body| body_hint(status, body)) else {
             return ResponseFlow::Continue;
@@ -108,6 +117,17 @@ mod tests {
         assert_eq!((hint.scope, hint.wait), (CooldownScope::Profile, None));
         assert!(hint.reason.starts_with("out of credits: You exceeded"));
         assert!(state.get::<AttemptNote>().is_some());
+    }
+
+    #[test]
+    fn a_413_and_a_429_leave_a_quota_note_for_the_attempt_loop() {
+        let too_large = json!({"error": {"message": "Request too large on tokens per minute (TPM): Limit 6000, Requested 9000."}});
+        let (wants, _, state) = run(413, Some(too_large));
+        assert!(wants);
+        let note = state.get::<crate::services::quota::QuotaNote>().unwrap();
+        assert_eq!(note.0.limit, Some(6000));
+        let (_, _, state) = run(429, Some(json!({"error": {"message": "slow down"}})));
+        assert!(state.get::<crate::services::quota::QuotaNote>().is_some());
     }
 
     #[test]

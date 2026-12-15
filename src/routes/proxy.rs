@@ -422,6 +422,18 @@ pub(crate) async fn attempt_loop(
         }
         let routed_by = routed_by_label(auto.is_some(), smart.as_ref().map(|plan| plan.tier));
         let qualified = model_id.qualified();
+        if let Some(wait) = quota_gate(
+            state,
+            model_id,
+            &bodies,
+            index < last_index,
+            &mut attempts_trail,
+        ) {
+            if wait.is_zero() {
+                continue;
+            }
+            tokio::time::sleep(wait).await;
+        }
         let attempt_headers: Option<HeaderMap>;
         let mut attempt = bodies
             .for_model(state, model_id)
@@ -633,6 +645,14 @@ pub(crate) async fn attempt_loop(
                 let note = ext_state.remove::<AttemptNote>();
                 if ext_state.remove::<TokenLimitFallback>().is_some() {
                     state.output_caps().count_fell_back();
+                }
+                if let Some(note) = ext_state.remove::<crate::services::quota::QuotaNote>() {
+                    state.quota().observe_window(
+                        &model_id.profile,
+                        &model_id.model,
+                        note.0,
+                        crate::services::store::now_ms(),
+                    );
                 }
                 if let Some(hint) = ext_state.remove::<CooldownHint>() {
                     apply_cooldown_hint(state, &config, model_id, client_path, hint);
@@ -1368,6 +1388,29 @@ fn resolve_free_group(
     let mut candidates = candidates.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let mut seen = HashSet::new();
     candidates.retain(|id| seen.insert(strip_window_suffix(id).0.to_owned()));
+    let (kept, skipped) = state.quota().filter_chain(
+        candidates.clone(),
+        |profile| config.profile(profile).map_or(1, |p| p.keys().len().max(1)),
+        1,
+        crate::services::store::now_ms(),
+    );
+    for (id, until, reason) in &skipped {
+        tracing::info!(model = %id, ?until, %reason, "free group skips a model without quota");
+    }
+    if kept.is_empty() && !skipped.is_empty() {
+        let soonest = skipped.iter().filter_map(|(_, until, _)| *until).min();
+        let wait = soonest.map_or(60, |when| {
+            when.saturating_sub(crate::services::store::now_ms()) / 1000
+        });
+        return Err(AppError::Rejected(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!(
+                "every {} model is out of quota; the earliest resets in {wait} s",
+                requested.qualified()
+            ),
+        ));
+    }
+    candidates = kept;
     let primary = candidates
         .first()
         .and_then(|id| ModelId::parse(id))
@@ -3300,6 +3343,13 @@ impl<'a> AttemptSender<'a> {
             session_token: self.session_token,
         };
         let (response, copilot_bearer) = upstream.send(body.clone()).await?;
+        note_quota(
+            state,
+            profile,
+            self.model_id,
+            copilot_bearer.as_deref(),
+            &response,
+        );
         let rejected = upstream_auth::invalidate_if_unauthorized(
             state,
             &profile.name,
@@ -3321,6 +3371,52 @@ impl<'a> AttemptSender<'a> {
             (lease, active) => hold_lease(response, (lease, active)),
         })
     }
+}
+
+/// Reads the quota store before an attempt. `None`: send. `Some(zero)`: skip this model (another
+/// attempt follows). `Some(wait)`: a short wait, then send. The last attempt is always sent.
+fn quota_gate(
+    state: &AppState,
+    model_id: &ModelId,
+    bodies: &AttemptBodies<'_>,
+    has_next: bool,
+    trail: &mut Vec<String>,
+) -> Option<Duration> {
+    let keys = state
+        .config()
+        .profile(&model_id.profile)
+        .map_or(1, |profile| profile.keys().len().max(1));
+    let est = u64::try_from(bodies.original.len() / 4).unwrap_or(0);
+    let now = crate::services::store::now_ms();
+    match state
+        .quota()
+        .verdict(&model_id.profile, &model_id.model, keys, est, now)
+    {
+        crate::services::quota::Verdict::Smooth(wait) => Some(wait),
+        crate::services::quota::Verdict::Skip { reason, .. } if has_next => {
+            tracing::info!(model = %model_id.qualified(), %reason, "quota skip");
+            trail.push(format!("{}=quota-skip", model_id.qualified()));
+            Some(Duration::ZERO)
+        }
+        crate::services::quota::Verdict::Go | crate::services::quota::Verdict::Skip { .. } => None,
+    }
+}
+
+/// Feeds the quota store with the headers of one reply and counts a request against a test limit.
+fn note_quota(
+    state: &AppState,
+    profile: &ProfileConfig,
+    model_id: &ModelId,
+    bearer: Option<&str>,
+    response: &reqwest::Response,
+) {
+    let key = bearer
+        .and_then(|b| profile.keys().iter().position(|k| *k == b))
+        .unwrap_or(0);
+    let now = u64::try_from(unix_ms_now()).unwrap_or(0);
+    let quota = state.quota();
+    quota.observe_headers(&profile.name, key, &model_id.model, response.headers(), now);
+    quota.count_test_request(&profile.name, &model_id.model, now);
 }
 
 /// How a request reaches the model of its profile when the hub serves that model itself.

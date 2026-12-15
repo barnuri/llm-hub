@@ -81,6 +81,7 @@ pub mod prompt_cache;
 pub mod prompt_shape_reader;
 pub mod provider_health;
 pub mod provider_presets;
+pub mod quota;
 pub mod quota_snapshots;
 pub mod rate_limit;
 pub mod rate_limiter;

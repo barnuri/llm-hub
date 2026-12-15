@@ -22,6 +22,7 @@ pub async fn free_status(State(state): State<AppState>) -> Json<Value> {
 #[utoipa::path(post, path = "/api/free/refresh", tag = "providers", summary = "Refresh free provider models", responses((status = 200, description = "Free provider status after every upstream model list was fetched again", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn free_refresh(State(state): State<AppState>) -> Json<Value> {
     crate::routes::models::refresh_models(&state).await;
+    poll_quota(&state).await;
     Json(FreeStatus::report(&state))
 }
 
@@ -76,6 +77,65 @@ pub async fn set_free_order(
         )
     })?;
     Ok(Json(json!({ "order": state.free_order().current() })))
+}
+
+/// Reads the usage endpoint of every `OpenRouter` key and stores what it reports.
+pub(crate) async fn poll_quota(state: &AppState) {
+    let config = state.config();
+    for profile in config
+        .profiles
+        .iter()
+        .filter(|p| p.enabled && p.provider.as_deref() == Some("openrouter"))
+    {
+        let Some(client) = state.client(&profile.name) else {
+            continue;
+        };
+        for (index, key) in profile.keys().iter().enumerate() {
+            let url = format!("{}/key", profile.base_url.trim_end_matches('/'));
+            let Ok(response) = client.get(url).bearer_auth(key).send().await else {
+                continue;
+            };
+            if !response.status().is_success() {
+                continue;
+            }
+            let Ok(body) = response.json::<Value>().await else {
+                continue;
+            };
+            let now = crate::services::store::now_ms();
+            let windows = crate::services::quota::parse_openrouter_key(&body, now);
+            state
+                .quota()
+                .observe_poll(&profile.name, index, windows, now);
+        }
+    }
+}
+
+#[utoipa::path(post, path = "/api/free/quota/poll", tag = "providers", summary = "Poll provider quota endpoints", responses((status = 200, description = "Free provider status after the provider usage endpoints (OpenRouter key) were read", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn free_quota_poll(State(state): State<AppState>) -> Json<Value> {
+    poll_quota(&state).await;
+    Json(FreeStatus::report(&state))
+}
+
+/// Request body of `PUT /api/free/quota/test-limit`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct QuotaTestLimit {
+    pub provider: String,
+    pub model: String,
+    /// Requests per minute; `null` removes the test limit.
+    pub per_minute: Option<u64>,
+}
+
+#[utoipa::path(put, path = "/api/free/quota/test-limit", tag = "providers", summary = "Cap one model for a live quota proof", request_body(content = QuotaTestLimit, content_type = "application/json"), responses((status = 200, description = "Saved. Never a default: it only simulates exhaustion without calling the provider more often.", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn set_quota_test_limit(
+    State(state): State<AppState>,
+    Json(input): Json<QuotaTestLimit>,
+) -> Json<Value> {
+    state
+        .quota()
+        .set_test_limit(&input.provider, &input.model, input.per_minute);
+    Json(
+        json!({ "provider": input.provider, "model": input.model, "per_minute": input.per_minute }),
+    )
 }
 
 #[utoipa::path(get, path = "/api/benchmarks", tag = "providers", summary = "Benchmark data in use", responses((status = 200, description = "Where the ranking data of this process came from (embedded or override), its generated date and model count", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
@@ -249,5 +309,55 @@ mod tests {
         assert_eq!(groq["models"], json!(["groq/llama-3.3-70b-versatile"]));
         assert_eq!(groq["state"], "ready");
         assert_eq!(body["groups"]["free/private"]["ready"], true);
+    }
+
+    #[tokio::test]
+    async fn quota_poll_stores_the_openrouter_key_usage() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"data": {"limit": 10.0, "usage": 4.0, "is_free_tier": false}}),
+            ))
+            .mount(&upstream)
+            .await;
+        let vars: HashMap<String, String> = [
+            ("LLM_HUB_PROFILES", "openrouter"),
+            ("LLM_HUB_OPENROUTER_BASE_URL", upstream.uri().as_str()),
+            ("LLM_HUB_OPENROUTER_API_KEY", "k"),
+            ("LLM_HUB_OPENROUTER_PROVIDER", "openrouter"),
+        ]
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+        .collect();
+        let config = crate::configs::HubConfig::from_map(&vars).unwrap();
+        let dir = tempfile::tempdir().unwrap().keep();
+        let runtime = crate::HubRuntime::in_dir(&dir, vars);
+        let state = AppState::new_in(config, None, runtime).unwrap();
+        let Json(body) = free_quota_poll(State(state)).await;
+        let row = &body["quota"][0];
+        assert_eq!(row["profile"], "openrouter");
+        assert_eq!(row["windows"][0]["remaining"], 6000);
+        assert_eq!(row["windows"][0]["confidence"], "published");
+    }
+
+    #[tokio::test]
+    async fn the_test_limit_route_sets_and_clears_a_cap() {
+        let state = state_for("http://127.0.0.1:1");
+        let input = || QuotaTestLimit {
+            provider: "groq".into(),
+            model: "m".into(),
+            per_minute: Some(1),
+        };
+        let Json(body) = set_quota_test_limit(State(state.clone()), Json(input())).await;
+        assert_eq!(body["per_minute"], 1);
+        let now = crate::services::store::now_ms();
+        assert!(state.quota().count_test_request("groq", "m", now));
+        let clear = QuotaTestLimit {
+            per_minute: None,
+            ..input()
+        };
+        let _ = set_quota_test_limit(State(state.clone()), Json(clear)).await;
+        assert!(!state.quota().count_test_request("groq", "m", now));
     }
 }

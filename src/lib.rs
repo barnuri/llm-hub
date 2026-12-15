@@ -754,6 +754,8 @@ fn free_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(routes::free::free_status))
         .routes(routes!(routes::free::free_refresh))
+        .routes(routes!(routes::free::free_quota_poll))
+        .routes(routes!(routes::free::set_quota_test_limit))
         .routes(routes!(routes::free::free_probe))
         .routes(routes!(
             routes::free::benchmarks_status,

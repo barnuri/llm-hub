@@ -38,6 +38,7 @@ impl FreeStatus {
             },
             "order": state.free_order().current(),
             "token_limits": state.output_caps().report(),
+            "quota": state.quota().report(crate::services::store::now_ms()),
         })
     }
 
