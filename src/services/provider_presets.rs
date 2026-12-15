@@ -329,9 +329,18 @@ mod tests {
     fn vendor_free_tier_presets_name_chat_models_only() {
         let ovh = find("ovh").unwrap();
         assert!(ovh.models.contains(&"gpt-oss-120b"));
-        assert!(ovh.models.iter().all(|m| !m.contains("whisper") && !m.contains("Guard")));
+        assert!(
+            ovh.models
+                .iter()
+                .all(|m| !m.contains("whisper") && !m.contains("Guard"))
+        );
         let regolo = find("regolo").unwrap();
-        assert!(regolo.models.iter().all(|m| !m.contains("brick") && !m.contains("ocr")));
+        assert!(
+            regolo
+                .models
+                .iter()
+                .all(|m| !m.contains("brick") && !m.contains("ocr"))
+        );
         assert!(find("freeinference").unwrap().models.is_empty());
     }
 
