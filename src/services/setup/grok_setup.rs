@@ -24,6 +24,18 @@ impl GrokSetup {
         MarkedBlock::outcome(&path, "grok", &Self::body(endpoint))
     }
 
+    /// # Errors
+    /// Returns a message when no config dir is known or the file cannot be read.
+    pub fn unplan(lookup: impl Fn(&str) -> Option<String>) -> Result<SetupOutcome, String> {
+        MarkedBlock::removal(&ConfigPaths::dir(lookup, "GROK_HOME", ".grok")?.join(Self::FILE))
+    }
+
+    /// # Errors
+    /// Returns a message when no config dir is known or the file cannot be read.
+    pub fn status(lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+        MarkedBlock::status(&ConfigPaths::dir(lookup, "GROK_HOME", ".grok")?.join(Self::FILE))
+    }
+
     fn body(endpoint: &HubEndpoint) -> String {
         format!(
             "[model.llm-hub]\nname = \"llm-hub\"\nmodel = \"hub/smart-auto-balance\"\nbase_url = {url}\nenv_key = {key}\napi_backend = \"chat_completions\"",

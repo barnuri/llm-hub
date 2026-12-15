@@ -9,6 +9,8 @@ pub enum SetupOutcome {
     Write(SetupPlan),
     WriteMany(Vec<SetupPlan>),
     Manual(String),
+    /// Deletes a file llm-hub wrote on its own (never one the user owns).
+    Remove(PathBuf),
 }
 
 impl SetupOutcome {
@@ -25,7 +27,22 @@ impl SetupOutcome {
                 .collect::<Result<Vec<_>, _>>()
                 .map(|messages| messages.join("\n")),
             Self::Manual(text) => Ok(text.clone()),
+            Self::Remove(path) => Self::remove(path, dry_run),
         }
+    }
+}
+
+impl SetupOutcome {
+    fn remove(path: &Path, dry_run: bool) -> Result<String, String> {
+        let shown = path.display();
+        if !path.exists() {
+            return Ok(format!("{shown} does not exist, nothing to remove"));
+        }
+        if dry_run {
+            return Ok(format!("dry run, would remove {shown}"));
+        }
+        fs::remove_file(path).map_err(|e| format!("cannot remove {shown}: {e}"))?;
+        Ok(format!("removed {shown}"))
     }
 }
 

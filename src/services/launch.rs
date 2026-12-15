@@ -2,6 +2,7 @@ pub mod claude_launcher;
 pub mod codex_launcher;
 pub mod copilot_cli_launcher;
 pub mod dsh_launcher;
+pub mod endpoint_launchers;
 pub mod freehand_launcher;
 pub mod grok_launcher;
 pub mod harness;
@@ -19,6 +20,7 @@ use self::claude_launcher::ClaudeLauncher;
 use self::codex_launcher::CodexLauncher;
 use self::copilot_cli_launcher::CopilotCliLauncher;
 use self::dsh_launcher::DshLauncher;
+use self::endpoint_launchers::EndpointLaunchers;
 use self::freehand_launcher::FreehandLauncher;
 use self::grok_launcher::GrokLauncher;
 use self::harness::Harness;
@@ -217,6 +219,12 @@ async fn build_spec(
         Harness::Freehand => FreehandLauncher::spec(endpoint, preset_args(args, smart_auto)?),
         Harness::Grok => GrokLauncher::spec(endpoint, preset_args(args, smart_auto)?),
         Harness::Dsh => DshLauncher::spec(endpoint, preset_args(args, smart_auto)?),
+        Harness::Droid => EndpointLaunchers::droid(endpoint, preset_args(args, smart_auto)?),
+        Harness::Qwen => EndpointLaunchers::qwen(endpoint, preset_args(args, smart_auto)?),
+        Harness::Kimi => EndpointLaunchers::kimi(endpoint, preset_args(args, smart_auto)?),
+        Harness::Crush => EndpointLaunchers::crush(endpoint, preset_args(args, smart_auto)?),
+        Harness::Hermes => EndpointLaunchers::hermes(endpoint, preset_args(args, smart_auto)?),
+        Harness::Mini => EndpointLaunchers::mini(endpoint, preset_args(args, smart_auto)?),
     };
     Ok(spec)
 }
@@ -689,6 +697,49 @@ mod tests {
             dsh.env_value("DEEPSEEK_BASE_URL"),
             Some(format!("{}/v1", server.uri()).as_str())
         );
+    }
+
+    #[tokio::test]
+    async fn the_custom_endpoint_harnesses_start_against_a_fake_hub() {
+        let server = hub().await;
+        let url = format!("{}/v1", server.uri());
+
+        for (harness, program, var) in [
+            (Harness::Qwen, "qwen", "OPENAI_BASE_URL"),
+            (Harness::Kimi, "kimi", "KIMI_BASE_URL"),
+            (Harness::Mini, "mini", "OPENAI_API_BASE"),
+        ] {
+            let spec = build_spec(
+                harness,
+                &client_for(&server),
+                LaunchArgs::from_strs(&["copilot/m"]),
+                &SmartAutoFlags::default(),
+                OpencodeContextCaps::default(),
+                lookup_of(&[]),
+            )
+            .await
+            .unwrap();
+            assert_eq!(spec.program(), program);
+            assert_eq!(spec.env_value(var), Some(url.as_str()));
+        }
+        for (harness, program) in [
+            (Harness::Droid, "droid"),
+            (Harness::Crush, "crush"),
+            (Harness::Hermes, "hermes"),
+        ] {
+            let spec = build_spec(
+                harness,
+                &client_for(&server),
+                LaunchArgs::from_strs(&["--help"]),
+                &SmartAutoFlags::default(),
+                OpencodeContextCaps::default(),
+                lookup_of(&[]),
+            )
+            .await
+            .unwrap();
+            assert_eq!(spec.program(), program);
+            assert!(spec.env_value("LLM_HUB_API_KEY").is_some());
+        }
     }
 
     #[tokio::test]

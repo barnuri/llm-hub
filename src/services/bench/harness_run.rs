@@ -193,6 +193,17 @@ fn build_spec(
     home: &Path,
 ) -> Result<HarnessSpec, String> {
     let args = match harness {
+        Harness::Droid
+        | Harness::Qwen
+        | Harness::Kimi
+        | Harness::Crush
+        | Harness::Hermes
+        | Harness::Mini => {
+            return Err(format!(
+                "the benchmark has no headless recipe for {} yet",
+                harness.command()
+            ));
+        }
         Harness::Claude => LaunchArgs::parse(vec![
             model.to_owned(),
             "-p".to_owned(),
@@ -283,6 +294,14 @@ fn build_spec(
         Harness::Freehand => FreehandLauncher::spec(endpoint, args),
         Harness::Grok => GrokLauncher::spec(endpoint, args),
         Harness::Dsh => DshLauncher::spec(endpoint, args),
+        Harness::Droid
+        | Harness::Qwen
+        | Harness::Kimi
+        | Harness::Crush
+        | Harness::Hermes
+        | Harness::Mini => {
+            return Err("no headless recipe".to_owned());
+        }
     };
     let (program, args, env) = launch.command_parts();
     let mut env = env.to_vec();
@@ -596,6 +615,7 @@ mod tests {
                     Harness::Freehand => "freehand",
                     Harness::Grok => "grok",
                     Harness::Dsh => "dsh",
+                    _ => unreachable!("not in the list above"),
                 }
             );
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
@@ -611,6 +631,7 @@ mod tests {
                 Harness::Kilo => vec!["--auto"],
                 Harness::Freehand | Harness::Grok => vec!["-p"],
                 Harness::Dsh => vec!["--json"],
+                _ => unreachable!("not in the list above"),
             };
             assert!(
                 spec.args

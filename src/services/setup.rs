@@ -3,39 +3,62 @@ pub mod claude_setup;
 pub mod codex_setup;
 pub mod config_paths;
 pub mod copilot_cli_setup;
+pub mod crush_setup;
 pub mod dsh_setup;
+pub mod factory_setup;
 pub mod freehand_setup;
 pub mod grok_setup;
+pub mod hermes_setup;
 pub mod json_config;
+pub mod json_harness;
+pub mod kimi_setup;
 pub mod marked_block;
+pub mod mini_setup;
 pub mod opencode_setup;
 pub mod pi_setup;
+pub mod qwen_setup;
 pub mod setup_plan;
 
 use self::agent_setup::AgentSetup;
 use self::claude_setup::ClaudeSetup;
 use self::codex_setup::CodexSetup;
 use self::copilot_cli_setup::CopilotCliSetup;
+use self::crush_setup::CrushSetup;
 use self::dsh_setup::DshSetup;
+use self::factory_setup::FactorySetup;
 use self::freehand_setup::FreehandSetup;
 use self::grok_setup::GrokSetup;
+use self::hermes_setup::HermesSetup;
+use self::kimi_setup::KimiSetup;
+use self::mini_setup::MiniSetup;
 use self::opencode_setup::OpencodeSetup;
 use self::pi_setup::PiSetup;
+use self::qwen_setup::QwenSetup;
 use self::setup_plan::SetupOutcome;
 use super::launch::harness::Harness;
 use super::launch::hub_client::HubClient;
 use super::launch::hub_endpoint::HubEndpoint;
 
+/// What a `setup` command does to the harness config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupAction {
+    Setup,
+    Unsetup,
+    Status,
+}
+
 /// `llm-hub setup <harness> [--dry-run]`: writes the harness's own user config so it uses the
-/// hub without `llm-hub <harness>`.
+/// hub without `llm-hub <harness>`. `llm-hub unsetup <harness>` removes what setup wrote and
+/// `llm-hub setup status <harness>` tells whether it is there.
 #[derive(Debug, PartialEq, Eq)]
 pub struct SetupCommand {
     pub harness: Harness,
     pub dry_run: bool,
+    pub action: SetupAction,
 }
 
 impl SetupCommand {
-    const USAGE: &str = "usage: llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|grok|dsh|opencode|copilot-cli|pi> [--dry-run]";
+    const USAGE: &str = "usage: llm-hub setup <aider|claude|cline|codex|goose|kilo|freehand|grok|dsh|droid|qwen|kimi|crush|hermes|mini|opencode|copilot-cli|pi> [--dry-run]\n       llm-hub unsetup <grok|dsh|droid|qwen|kimi|crush|hermes|mini> [--dry-run]\n       llm-hub setup status <grok|dsh|droid|qwen|kimi|crush|hermes|mini>";
     const DRY_RUN_FLAG: &str = "--dry-run";
 
     /// Reads the arguments after `llm-hub`. Returns `None` when the first one is not `setup`.
@@ -43,13 +66,17 @@ impl SetupCommand {
     /// # Errors
     /// Returns the usage line when the harness is missing or unknown, or a flag is unknown.
     pub fn parse(args: &[String]) -> Result<Option<Self>, String> {
-        if args.first().map(String::as_str) != Some("setup") {
-            return Ok(None);
-        }
+        let mut action = match args.first().map(String::as_str) {
+            Some("setup") => SetupAction::Setup,
+            Some("unsetup") => SetupAction::Unsetup,
+            _ => return Ok(None),
+        };
         let mut harness = None;
         let mut dry_run = false;
         for arg in &args[1..] {
-            if arg == Self::DRY_RUN_FLAG {
+            if arg == "status" && action == SetupAction::Setup && harness.is_none() {
+                action = SetupAction::Status;
+            } else if arg == Self::DRY_RUN_FLAG {
                 dry_run = true;
             } else if harness.is_none() {
                 harness = Harness::from_command(arg);
@@ -61,7 +88,11 @@ impl SetupCommand {
             }
         }
         let harness = harness.ok_or_else(|| Self::USAGE.to_string())?;
-        Ok(Some(Self { harness, dry_run }))
+        Ok(Some(Self {
+            harness,
+            dry_run,
+            action,
+        }))
     }
 }
 
@@ -70,6 +101,21 @@ impl SetupCommand {
 /// # Errors
 /// Returns a message when the hub is unreachable or the config cannot be read, merged or written.
 pub async fn run(command: SetupCommand) -> Result<(), String> {
+    let lookup = |name: &str| std::env::var(name).ok();
+    match command.action {
+        SetupAction::Unsetup => {
+            println!(
+                "{}",
+                unplan(command.harness, lookup)?.apply(command.dry_run)?
+            );
+            return Ok(());
+        }
+        SetupAction::Status => {
+            println!("{}", status(command.harness, lookup)?);
+            return Ok(());
+        }
+        SetupAction::Setup => {}
+    }
     let outcome = prepare(command.harness, |name| std::env::var(name).ok()).await?;
     println!("{}", outcome.apply(command.dry_run)?);
     if command.harness == Harness::Freehand {
@@ -77,6 +123,16 @@ pub async fn run(command: SetupCommand) -> Result<(), String> {
     }
     if command.harness == Harness::Dsh {
         println!("{}", DshSetup::notes());
+    }
+    let notes = match command.harness {
+        Harness::Droid => Some(FactorySetup::notes()),
+        Harness::Kimi => Some(KimiSetup::notes()),
+        Harness::Hermes => Some(HermesSetup::notes()),
+        Harness::Mini => Some(MiniSetup::notes()),
+        _ => None,
+    };
+    if let Some(notes) = notes {
+        println!("{notes}");
     }
     if command.harness == Harness::Opencode {
         println!(
@@ -114,6 +170,58 @@ async fn prepare(
         Harness::Freehand => FreehandSetup::plan(lookup, endpoint),
         Harness::Grok => GrokSetup::plan(lookup, endpoint),
         Harness::Dsh => DshSetup::plan(lookup, endpoint),
+        Harness::Droid => FactorySetup::plan(lookup, endpoint),
+        Harness::Qwen => QwenSetup::plan(lookup, endpoint),
+        Harness::Kimi => KimiSetup::plan(lookup, endpoint),
+        Harness::Crush => CrushSetup::plan(lookup, endpoint),
+        Harness::Hermes => HermesSetup::plan(lookup, endpoint),
+        Harness::Mini => MiniSetup::plan(lookup, endpoint),
+    }
+}
+
+fn unsupported(harness: Harness, what: &str) -> String {
+    format!(
+        "{what} is not available for {} yet: it works for grok, dsh, droid, qwen, kimi, crush, hermes and mini",
+        harness.command()
+    )
+}
+
+/// What `llm-hub unsetup <harness>` removes: only the entry or block that setup wrote.
+///
+/// # Errors
+/// Returns a message when the harness has no unsetup or its config cannot be read.
+pub fn unplan(
+    harness: Harness,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<SetupOutcome, String> {
+    match harness {
+        Harness::Grok => GrokSetup::unplan(lookup),
+        Harness::Dsh => DshSetup::unplan(lookup),
+        Harness::Droid => FactorySetup::unplan(lookup),
+        Harness::Qwen => QwenSetup::unplan(lookup),
+        Harness::Kimi => KimiSetup::unplan(lookup),
+        Harness::Crush => CrushSetup::unplan(lookup),
+        Harness::Hermes => HermesSetup::unplan(lookup),
+        Harness::Mini => MiniSetup::unplan(lookup),
+        other => Err(unsupported(other, "unsetup")),
+    }
+}
+
+/// `configured: <path>` or `not configured: <path>` for `llm-hub setup status <harness>`.
+///
+/// # Errors
+/// Returns a message when the harness has no status or its config cannot be read.
+pub fn status(harness: Harness, lookup: impl Fn(&str) -> Option<String>) -> Result<String, String> {
+    match harness {
+        Harness::Grok => GrokSetup::status(lookup),
+        Harness::Dsh => DshSetup::status(lookup),
+        Harness::Droid => FactorySetup::status(lookup),
+        Harness::Qwen => QwenSetup::status(lookup),
+        Harness::Kimi => KimiSetup::status(lookup),
+        Harness::Crush => CrushSetup::status(lookup),
+        Harness::Hermes => HermesSetup::status(lookup),
+        Harness::Mini => MiniSetup::status(lookup),
+        other => Err(unsupported(other, "status")),
     }
 }
 
@@ -135,14 +243,16 @@ mod tests {
             parse(&["setup", "opencode"]),
             Ok(Some(SetupCommand {
                 harness: Harness::Opencode,
-                dry_run: false
+                dry_run: false,
+                action: SetupAction::Setup
             }))
         );
         assert_eq!(
             parse(&["setup", "--dry-run", "copilot-cli"]),
             Ok(Some(SetupCommand {
                 harness: Harness::CopilotCli,
-                dry_run: true
+                dry_run: true,
+                action: SetupAction::Setup
             }))
         );
     }
