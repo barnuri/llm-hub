@@ -111,6 +111,53 @@ const PRESETS: &[ProviderPreset] = &[
         policy: DataPolicy::MayTrain,
         requests_per_day: None,
     },
+    // Added 2026-12-15 from the vendor free-tier research (agent-sandbox docs/free-sources-2026-12.md).
+    // OVHcloud AI Endpoints: anonymous OpenAI-compatible lane, no key, no card; the docs say the
+    // data is never used for training. The listing holds embedding, speech, image and guard models
+    // too, so the chat models are named. Anonymous capacity is 2 requests a minute per model.
+    ProviderPreset {
+        name: "ovh",
+        display_name: "OVHcloud AI Endpoints",
+        base_url: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+        models: &[
+            "gpt-oss-120b",
+            "Qwen3.8-27B",
+            "Qwen3.6-27B",
+            "DeepSeek-V4.1-Flash-1017",
+            "Meta-Llama-3_3-70B-Instruct",
+        ],
+        policy: DataPolicy::NoTrain,
+        requests_per_day: None,
+    },
+    // Regolo AI: 30-day trial with 1M tokens a day, no card; zero data retention and no training
+    // (regolo.ai/faq). The listing holds embedding, rerank, image and OCR models, so chat models are named.
+    ProviderPreset {
+        name: "regolo",
+        display_name: "Regolo AI Trial",
+        base_url: "https://api.regolo.ai/v1",
+        models: &[
+            "glm5.2",
+            "glm5.3",
+            "gpt-oss-120b",
+            "qwen3.8-27b",
+            "qwen3.5-122b",
+            "deepseek-v4.1-flash",
+            "mistral-small-4-119b",
+            "gemma4-31b",
+        ],
+        policy: DataPolicy::NoTrain,
+        requests_per_day: None,
+    },
+    // FreeInference (Harvard SEAS research service): free API key, no card. Terms (2026-12-07): all
+    // prompts and responses may be logged and used for research, so it is may-train.
+    ProviderPreset {
+        name: "freeinference",
+        display_name: "FreeInference (Harvard)",
+        base_url: "https://freeinference.org/v1",
+        models: &[],
+        policy: DataPolicy::MayTrain,
+        requests_per_day: None,
+    },
     ProviderPreset {
         name: "cloudflare",
         display_name: "Cloudflare Workers AI",
@@ -265,6 +312,9 @@ mod tests {
         assert_eq!(policy("nvidia"), Some(DataPolicy::MayTrain));
         assert_eq!(policy("zai"), Some(DataPolicy::NoTrain));
         assert_eq!(policy("cohere"), Some(DataPolicy::MayTrain));
+        assert_eq!(policy("ovh"), Some(DataPolicy::NoTrain));
+        assert_eq!(policy("regolo"), Some(DataPolicy::NoTrain));
+        assert_eq!(policy("freeinference"), Some(DataPolicy::MayTrain));
         assert_eq!(
             find("zai").unwrap().models,
             ["glm-4.7-flash", "glm-4.5-flash"]
@@ -273,6 +323,16 @@ mod tests {
         let cloudflare = find("cloudflare").unwrap();
         assert!(cloudflare.needs_account_id());
         assert!(!find("groq").unwrap().needs_account_id());
+    }
+
+    #[test]
+    fn vendor_free_tier_presets_name_chat_models_only() {
+        let ovh = find("ovh").unwrap();
+        assert!(ovh.models.contains(&"gpt-oss-120b"));
+        assert!(ovh.models.iter().all(|m| !m.contains("whisper") && !m.contains("Guard")));
+        let regolo = find("regolo").unwrap();
+        assert!(regolo.models.iter().all(|m| !m.contains("brick") && !m.contains("ocr")));
+        assert!(find("freeinference").unwrap().models.is_empty());
     }
 
     #[test]
