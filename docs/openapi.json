@@ -1167,6 +1167,78 @@
         }
       }
     },
+    "/api/free/quota/poll": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Poll provider quota endpoints",
+        "operationId": "free_quota_poll",
+        "responses": {
+          "200": {
+            "description": "Free provider status after the provider usage endpoints (OpenRouter key) were read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/free/quota/test-limit": {
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Cap one model for a live quota proof",
+        "operationId": "set_quota_test_limit",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuotaTestLimit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved. Never a default: it only simulates exhaustion without calling the provider more often.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/free/refresh": {
       "post": {
         "tags": [
@@ -6335,6 +6407,31 @@
               "string",
               "null"
             ]
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
+      "QuotaTestLimit": {
+        "type": "object",
+        "description": "Request body of `PUT /api/free/quota/test-limit`.",
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "per_minute": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Requests per minute; `null` removes the test limit.",
+            "minimum": 0
           },
           "provider": {
             "type": "string"

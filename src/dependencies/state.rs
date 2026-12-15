@@ -131,6 +131,7 @@ struct Inner {
     /// The user-editable Smart Auto include and exclude rules.
     smart_auto_rules: SmartAutoRulesStore,
     free_order: crate::services::free_order::FreeOrderStore,
+    quota: crate::services::quota::QuotaStore,
     /// Idle Copilot Claude streams kept warm with pings.
     keep_warm: Arc<KeepWarm>,
     /// The running extensions: `all_extensions` without what `extension_toggles` turns off.
@@ -232,6 +233,11 @@ impl AppState {
             |path| store_dir(Some(path)),
         );
         let free_order = crate::services::free_order::FreeOrderStore::open(&free_order_dir)?;
+        let quota = if config.store_path.is_some() || free_order_dir != std::path::Path::new(".") {
+            crate::services::quota::QuotaStore::open(&free_order_dir)?
+        } else {
+            crate::services::quota::QuotaStore::in_memory()
+        };
         crate::services::smart_auto_benchmarks::SmartAutoBenchmarks::set_override_dir(
             &free_order_dir,
         );
@@ -292,6 +298,7 @@ impl AppState {
             selection_log,
             smart_auto_rules,
             free_order,
+            quota,
             keep_warm: Arc::new(KeepWarm::default()),
             extensions: ArcSwap::from_pointee(extensions),
             all_extensions: ArcSwap::from_pointee(all_extensions),
@@ -636,6 +643,11 @@ impl AppState {
     /// The bounded log of Smart Auto routes.
     pub fn smart_auto_decisions(&self) -> &SmartAutoDecisionLog {
         &self.0.smart_auto_decisions
+    }
+
+    /// What the hub knows about the quota of each provider key and model.
+    pub fn quota(&self) -> &crate::services::quota::QuotaStore {
+        &self.0.quota
     }
 
     /// The saved order of the free providers.
