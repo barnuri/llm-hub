@@ -18,7 +18,9 @@ use crate::schemas::launch::smart_auto_flags::SmartAutoFlags;
 use crate::services::launch::claude_launcher::ClaudeLauncher;
 use crate::services::launch::codex_launcher::CodexLauncher;
 use crate::services::launch::copilot_cli_launcher::CopilotCliLauncher;
+use crate::services::launch::dsh_launcher::DshLauncher;
 use crate::services::launch::freehand_launcher::FreehandLauncher;
+use crate::services::launch::grok_launcher::GrokLauncher;
 use crate::services::launch::harness::Harness;
 use crate::services::launch::hub_endpoint::HubEndpoint;
 use crate::services::launch::openai_launcher::OpenAiLauncher;
@@ -182,6 +184,7 @@ pub(crate) async fn run_harness(model: &str, harness: Harness, limits: Limits) -
     }
 }
 
+#[allow(clippy::too_many_lines, reason = "one match arm per harness")]
 fn build_spec(
     harness: Harness,
     endpoint: &HubEndpoint,
@@ -242,9 +245,15 @@ fn build_spec(
             "--auto".to_owned(),
             prompt.to_owned(),
         ]),
-        Harness::Freehand => {
+        Harness::Freehand | Harness::Grok => {
             LaunchArgs::parse(vec![model.to_owned(), "-p".to_owned(), prompt.to_owned()])
         }
+        Harness::Dsh => LaunchArgs::parse(vec![
+            "--profile".to_owned(),
+            "headless".to_owned(),
+            "--json".to_owned(),
+            prompt.to_owned(),
+        ]),
     };
     let profiles = ProfileFilter::default();
     let smart_auto = SmartAutoFlags::default();
@@ -272,6 +281,8 @@ fn build_spec(
         Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, args),
         Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, args),
         Harness::Freehand => FreehandLauncher::spec(endpoint, args),
+        Harness::Grok => GrokLauncher::spec(endpoint, args),
+        Harness::Dsh => DshLauncher::spec(endpoint, args),
     };
     let (program, args, env) = launch.command_parts();
     let mut env = env.to_vec();
@@ -566,6 +577,8 @@ mod tests {
             Harness::Cline,
             Harness::Kilo,
             Harness::Freehand,
+            Harness::Grok,
+            Harness::Dsh,
         ] {
             let spec = build_spec(harness, &endpoint, "local/m", "fix it", home.path()).unwrap();
             assert_eq!(
@@ -581,6 +594,8 @@ mod tests {
                     Harness::Cline => "cline",
                     Harness::Kilo => "kilo",
                     Harness::Freehand => "freehand",
+                    Harness::Grok => "grok",
+                    Harness::Dsh => "dsh",
                 }
             );
             assert!(spec.args.iter().any(|arg| arg.contains("fix it")));
@@ -594,7 +609,8 @@ mod tests {
                 Harness::Goose => vec!["--interactive=false"],
                 Harness::Cline => vec!["--auto-approve", "true"],
                 Harness::Kilo => vec!["--auto"],
-                Harness::Freehand => vec!["-p"],
+                Harness::Freehand | Harness::Grok => vec!["-p"],
+                Harness::Dsh => vec!["--json"],
             };
             assert!(
                 spec.args

@@ -11,10 +11,12 @@ pub enum Harness {
     Cline,
     Kilo,
     Freehand,
+    Grok,
+    Dsh,
 }
 
 impl Harness {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 12] = [
         Self::Claude,
         Self::Codex,
         Self::Opencode,
@@ -25,6 +27,8 @@ impl Harness {
         Self::Cline,
         Self::Kilo,
         Self::Freehand,
+        Self::Grok,
+        Self::Dsh,
     ];
 
     /// The harness that `llm-hub <command>` names, if any.
@@ -49,6 +53,8 @@ impl Harness {
             Self::Cline => "cline",
             Self::Kilo => "kilo",
             Self::Freehand => "freehand",
+            Self::Grok => "grok",
+            Self::Dsh => "dsh",
         }
     }
 }

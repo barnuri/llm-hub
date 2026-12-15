@@ -1,7 +1,9 @@
 pub mod claude_launcher;
 pub mod codex_launcher;
 pub mod copilot_cli_launcher;
+pub mod dsh_launcher;
 pub mod freehand_launcher;
+pub mod grok_launcher;
 pub mod harness;
 pub mod hub_client;
 pub mod hub_endpoint;
@@ -16,7 +18,9 @@ use std::collections::BTreeMap;
 use self::claude_launcher::ClaudeLauncher;
 use self::codex_launcher::CodexLauncher;
 use self::copilot_cli_launcher::CopilotCliLauncher;
+use self::dsh_launcher::DshLauncher;
 use self::freehand_launcher::FreehandLauncher;
+use self::grok_launcher::GrokLauncher;
 use self::harness::Harness;
 use self::hub_client::HubClient;
 use self::hub_endpoint::HubEndpoint;
@@ -211,6 +215,8 @@ async fn build_spec(
         Harness::Cline => OpencodeHarnessLauncher::cline(endpoint, preset_args(args, smart_auto)?),
         Harness::Kilo => OpencodeHarnessLauncher::spec(endpoint, preset_args(args, smart_auto)?),
         Harness::Freehand => FreehandLauncher::spec(endpoint, preset_args(args, smart_auto)?),
+        Harness::Grok => GrokLauncher::spec(endpoint, preset_args(args, smart_auto)?),
+        Harness::Dsh => DshLauncher::spec(endpoint, preset_args(args, smart_auto)?),
     };
     Ok(spec)
 }
@@ -644,6 +650,45 @@ mod tests {
         assert_eq!(spec.argv()[..2], ["--provider", "openai-chat"]);
         assert_eq!(spec.argv()[3], format!("{}/v1", server.uri()));
         assert_eq!(spec.argv()[7..], ["copilot/m", "-p", "hi"]);
+    }
+
+    #[tokio::test]
+    async fn grok_and_dsh_run_against_a_fake_hub() {
+        let server = hub().await;
+
+        let grok = build_spec(
+            Harness::Grok,
+            &client_for(&server),
+            LaunchArgs::from_strs(&["copilot/m", "-p", "hi"]),
+            &SmartAutoFlags::default(),
+            OpencodeContextCaps::default(),
+            lookup_of(&[]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(grok.program(), "grok");
+        assert_eq!(grok.argv(), ["--model", "llm-hub", "-p", "hi"]);
+        assert!(
+            grok.env_value("GROK_CONFIG")
+                .unwrap()
+                .contains(&format!("{}/v1", server.uri()))
+        );
+
+        let dsh = build_spec(
+            Harness::Dsh,
+            &client_for(&server),
+            LaunchArgs::from_strs(&["--json", "task"]),
+            &SmartAutoFlags::default(),
+            OpencodeContextCaps::default(),
+            lookup_of(&[]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(dsh.program(), "dsh");
+        assert_eq!(
+            dsh.env_value("DEEPSEEK_BASE_URL"),
+            Some(format!("{}/v1", server.uri()).as_str())
+        );
     }
 
     #[tokio::test]
