@@ -24,10 +24,13 @@ if ! cargo llvm-cov --version >/dev/null 2>&1; then
 fi
 
 min="${COVERAGE_MIN:-80}"
+# COVERAGE_SOFT=1 (push to master): a coverage shortfall warns, a failing test still fails.
+gate="--fail-under-lines $min"
+[ "${COVERAGE_SOFT:-}" = 1 ] && gate=""
 if cargo nextest --version >/dev/null 2>&1; then
-  cargo llvm-cov nextest --no-fail-fast --json --summary-only --fail-under-lines "$min" --output-path target/coverage.json
+  cargo llvm-cov nextest --no-fail-fast --json --summary-only $gate --output-path target/coverage.json
 else
-  cargo llvm-cov --all-targets --json --summary-only --fail-under-lines "$min" --output-path target/coverage.json
+  cargo llvm-cov --all-targets --json --summary-only $gate --output-path target/coverage.json
 fi
 below=$(jq -r --argjson min "$min" --arg src "$PWD/src/" '
   .data[0].files[]
@@ -36,7 +39,11 @@ below=$(jq -r --argjson min "$min" --arg src "$PWD/src/" '
 if [ -n "$below" ]; then
   echo "Files under $min% line coverage (CI measures on Linux):"
   echo "$below"
-  exit 1
+  if [ "${COVERAGE_SOFT:-}" = 1 ]; then
+    echo "::warning::coverage below $min% (not blocking on master)"
+  else
+    exit 1
+  fi
 fi
 bun scripts/test-speed.ts
 echo "All checks passed."
