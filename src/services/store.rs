@@ -769,11 +769,11 @@ impl Store {
                 let mut stmt = guard.prepare(&list_sql).map_err(|e| e.to_string())?;
                 let recent = stmt
                     .query_map(rusqlite::params_from_iter(list_params), |r| {
-                        Ok(ErrorEntry {
-                            id: Some(r.get(19)?),
-                            resolved_ms: r.get::<_, Option<i64>>(20)?.map(db_u64),
-                            row: map_usage_row(r)?,
-                        })
+                        Ok(ErrorEntry::new(
+                            Some(r.get(19)?),
+                            r.get::<_, Option<i64>>(20)?.map(db_u64),
+                            map_usage_row(r)?,
+                        ))
                     })
                     .map_err(|e| e.to_string())?
                     .filter_map(Result::ok)
@@ -793,11 +793,7 @@ impl Store {
                             && since_ms.is_none_or(|since| row.ts_ms >= since)
                     })
                     .cloned()
-                    .map(|row| ErrorEntry {
-                        id: None,
-                        resolved_ms: None,
-                        row,
-                    })
+                    .map(|row| ErrorEntry::new(None, None, row))
                     .collect();
                 let total_errors = if since_ms.is_none() {
                     guard.state.totals.errors
@@ -810,6 +806,7 @@ impl Store {
     }
 
     /// Count of failed rows in the window that are marked solved.
+    #[cfg(test)]
     pub fn solved_error_count(&self, since_ms: Option<u64>) -> Result<u64, String> {
         match self {
             Store::Sqlite(conn) => {

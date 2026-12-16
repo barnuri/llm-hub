@@ -5763,7 +5763,8 @@ fn extract_model_prefix(buffered: &Bytes) -> Option<String> {
 /// Short, human-readable reason for a failed upstream body: the JSON
 /// `error.message` / `message` / `detail` when present, else the raw text.
 fn error_reason(status: u16, body: &[u8]) -> String {
-    let text = String::from_utf8_lossy(body);
+    let body = crate::utils::decode::decode_body(body);
+    let text = String::from_utf8_lossy(&body);
     let trimmed = text.trim();
     let from_json = serde_json::from_str::<Value>(trimmed).ok().and_then(|v| {
         let error = v.get("error");
@@ -6709,6 +6710,18 @@ mod tests {
         assert_eq!(filter(" "), None);
         assert_eq!(filter("hub, Beta"), Some("hub,beta".to_string()));
         assert_eq!(concrete_profile_filter(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn error_reason_reads_a_gzip_error_body() {
+        use std::io::Write;
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(br#"{"error":{"message":"quota exceeded for this key"}}"#)
+            .unwrap();
+        assert_eq!(
+            error_reason(429, &enc.finish().unwrap()),
+            "quota exceeded for this key"
+        );
     }
 
     #[test]

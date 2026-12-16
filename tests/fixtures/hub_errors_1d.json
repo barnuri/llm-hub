@@ -1,0 +1,570 @@
+[
+ {
+  "error": "HTTP 429; retried on the next fallback",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 90,
+  "open": 90
+ },
+ {
+  "error": "Insufficient balance or no resource package. Please recharge.",
+  "status": 429,
+  "model": "zai/glm-5",
+  "profile": "zai",
+  "count": 19,
+  "open": 19
+ },
+ {
+  "error": "HTTP 413; retried on the next fallback",
+  "status": 413,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 11,
+  "open": 11
+ },
+ {
+  "error": "Request too large for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on output tokens per minute (OTPM): Limit 1000, Requested 1485. The request's expected output tokens exceed the enforced limit; reduce max_tokens (or the request's expected output) and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 11,
+  "open": 11
+ },
+ {
+  "error": "Request too large for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Requested 17101, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 413,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 9,
+  "open": 9
+ },
+ {
+  "error": "Request too large for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 8287, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 413,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 5,
+  "open": 5
+ },
+ {
+  "error": "Request too large for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 8233, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 413,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 4,
+  "open": 4
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6031, Requested 6282. Please try again in 32.347499999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 2,
+  "open": 2
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4534, Requested 5741. Please try again in 17.0625s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5597, Requested 5651. Please try again in 24.36s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 1970, Requested 6243. Please try again in 1.5975s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 2200, Requested 5857. Please try again in 427.5ms. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 2863, Requested 5667. Please try again in 3.975s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5816, Requested 5064. Please try again in 21.599999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6305, Requested 6305. Please try again in 34.575s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6011, Requested 6406. Please try again in 33.127499999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6775, Requested 5992. Please try again in 49.431428571s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 2731, Requested 5917. Please try again in 14.125714285s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6754, Requested 3691. Please try again in 29.528571428s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 3443, Requested 5812. Please try again in 19.328571428s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6775, Requested 6497. Please try again in 53.76s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 822, Requested 6466. Please try again in 2.468571428s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 4240, Requested 5740. Please try again in 25.542857142s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 2131, Requested 6403. Please try again in 4.005s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 2333, Requested 7968. Please try again in 17.2575s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6781, Requested 6521. Please try again in 39.765s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 1736, Requested 6938. Please try again in 5.055s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5641, Requested 6218. Please try again in 28.9425s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7360, Requested 6038. Please try again in 40.485s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 2075, Requested 7687. Please try again in 13.215s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6611, Requested 6915. Please try again in 41.445s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 192956, Requested 16795. Please try again in 1h10m12.432s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198980, Requested 3014. Please try again in 14m21.408s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198980, Requested 7114. Please try again in 43m52.608s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198066, Requested 7969. Please try again in 43m27.12s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198066, Requested 9867. Please try again in 57m7.056s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6656, Requested 5625. Please try again in 45.265714285s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6812, Requested 5390. Please try again in 44.588571428s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6660, Requested 5307. Please try again in 42.574285714s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6852, Requested 5625. Please try again in 46.945714285s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6856, Requested 5389. Please try again in 44.957142857s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `qwen/qwen3.8-27b` in organization `org_<id>` service tier `on_demand` on input tokens per minute (ITPM): Limit 7000, Used 6899, Requested 5278. Please try again in 44.374285714s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/qwen/qwen3.8-27b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6921, Requested 4966. Please try again in 29.1525s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7316, Requested 5994. Please try again in 39.824999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 3646, Requested 5903. Please try again in 11.6175s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4701, Requested 6444. Please try again in 23.5875s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4996, Requested 6361. Please try again in 25.1775s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5618, Requested 7674. Please try again in 39.69s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4448, Requested 5032. Please try again in 11.1s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4457, Requested 7044. Please try again in 26.2575s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4594, Requested 7861. Please try again in 33.4125s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per day (TPD): Limit 200000, Used 198866, Requested 6852. Please try again in 41m10.176s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "\ufffd\ufffd\ufffd\b\u0000\ufffd\ufffd",
+  "status": 429,
+  "model": "gemini/models/gemini-3-flash-preview",
+  "profile": "gemini",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6601, Requested 7415. Please try again in 45.12s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6656, Requested 4379. Please try again in 22.7625s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5717, Requested 6463. Please try again in 31.349999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 4098, Requested 6932. Please try again in 22.724999999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 6679, Requested 5603. Please try again in 32.115s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5760, Requested 4541. Please try again in 17.2575s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-20b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5653, Requested 5680. Please try again in 24.9975s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-20b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Rate limit reached for model `openai/gpt-oss-120b` in organization `org_<id>` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 3704, Requested 7189. Please try again in 21.697499999s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing",
+  "status": 429,
+  "model": "groq/openai/gpt-oss-120b",
+  "profile": "groq",
+  "count": 1,
+  "open": 1
+ },
+ {
+  "error": "Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit",
+  "status": 429,
+  "model": "zen/deepseek-v4.1-flash-free",
+  "profile": "zen",
+  "count": 1,
+  "open": 1
+ }
+]

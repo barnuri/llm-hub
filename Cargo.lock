@@ -1365,6 +1365,7 @@ dependencies = [
  "chrono",
  "dashmap",
  "dotenvy",
+ "flate2",
  "futures-util",
  "hdrhistogram",
  "jsonc-parser",

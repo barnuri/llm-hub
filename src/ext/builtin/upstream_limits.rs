@@ -1,8 +1,10 @@
 use super::AttemptNote;
 use crate::ext::{Extension, ResponseCtx, ResponseFlow};
+use crate::services::error_class::is_entitlement;
 use crate::services::quota::{QuotaNote, parse_error_body};
 use crate::services::rate_limit::{
-    BodyHint, CooldownHint, CooldownScope, MODEL_UNAVAILABLE_COOLDOWN, body_hint, reset_after,
+    BodyHint, CooldownHint, CooldownScope, HINT_CAP, MODEL_UNAVAILABLE_COOLDOWN, body_hint,
+    reset_after,
 };
 
 /// Reads what a 400, 402, 403 or 429 body says about the limit it hit. An out-of-credits reply
@@ -47,9 +49,11 @@ impl Extension for UpstreamLimits {
             BodyHint::OutOfCredits(message) => {
                 let reason = format!("out of credits: {message}");
                 ctx.state_mut().insert(AttemptNote(reason.clone()));
+                // No balance or plan: cool the profile for the longest cooldown, not until the next request.
+                let wait = is_entitlement(&reason).then_some(HINT_CAP);
                 ctx.state_mut().insert(CooldownHint {
                     scope: CooldownScope::Profile,
-                    wait: None,
+                    wait,
                     reason,
                 });
                 ResponseFlow::RetryNext
@@ -117,6 +121,20 @@ mod tests {
         assert_eq!((hint.scope, hint.wait), (CooldownScope::Profile, None));
         assert!(hint.reason.starts_with("out of credits: You exceeded"));
         assert!(state.get::<AttemptNote>().is_some());
+    }
+
+    #[test]
+    fn zai_no_balance_cools_the_profile_for_the_longest_cooldown() {
+        let body = json!({"error": {"code": "1113", "message": "Insufficient balance or no resource package. Please recharge."}});
+        let (_, flow, state) = run(429, Some(body));
+
+        assert_eq!(flow, ResponseFlow::RetryNext);
+        let hint = state.get::<CooldownHint>().unwrap();
+        assert_eq!(
+            (hint.scope, hint.wait),
+            (CooldownScope::Profile, Some(HINT_CAP))
+        );
+        assert!(hint.reason.contains("Insufficient balance"));
     }
 
     #[test]

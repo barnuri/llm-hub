@@ -32,6 +32,7 @@ bench = false
 [dependencies]
 arc-swap = "1.9.2"
 base64 = "0.22.1"
+flate2 = "1"
 axum = "0.8.9"
 bytes = "1.12.1"
 chrono = { version = "0.4.45", features = ["serde"] }

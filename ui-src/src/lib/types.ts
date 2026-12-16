@@ -272,7 +272,11 @@ export interface ErrorEntry extends UsageRow {
   readonly id: number | null;
   /** Unix ms when the error was marked solved. Null while open. */
   readonly resolved_ms: number | null;
+  readonly class: ErrorClass;
 }
+
+/** `real`: the client saw it. `recovered`: a fallback absorbed it. `entitlement`: the key has no balance or plan. */
+export type ErrorClass = "real" | "recovered" | "entitlement";
 
 export interface ErrorsReport {
   readonly range: string;
@@ -280,6 +284,10 @@ export interface ErrorsReport {
   readonly total_errors: number;
   /** Failed calls in the window not yet marked solved. */
   readonly open_errors: number;
+  /** Failed attempts a fallback absorbed. Not in `open_errors`. */
+  readonly recovered_errors: number;
+  /** Failures of a key or model without balance or plan. Not in `open_errors`. */
+  readonly entitlement_errors: number;
   readonly recent: readonly ErrorEntry[];
   /** Every failure in the window grouped by normalized signature, largest first. */
   readonly groups: readonly ErrorGroup[];
@@ -306,6 +314,7 @@ export interface ErrorGroup {
   /** Raw reason of the newest failure in the group. */
   readonly sample: string | null;
   readonly sample_status: number;
+  readonly class: ErrorClass;
 }
 
 export type ErrorsRange = "1d" | "7d" | "30d" | "all";

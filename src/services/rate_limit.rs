@@ -161,7 +161,10 @@ pub fn body_hint(status: u16, body: &Value) -> Option<BodyHint> {
         .iter()
         .find_map(|pointer| body.pointer(pointer).and_then(Value::as_str))
         .unwrap_or_default();
-    if status == 402 || QUOTA_CODES.contains(&code) {
+    if status == 402
+        || QUOTA_CODES.contains(&code)
+        || crate::services::error_class::is_entitlement(message)
+    {
         return Some(BodyHint::OutOfCredits(short(message, code)));
     }
     if status == 429
