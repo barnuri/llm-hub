@@ -357,10 +357,76 @@ mod tests {
             Harness::Freehand,
             Harness::Grok,
             Harness::Dsh,
+            Harness::Droid,
+            Harness::Qwen,
+            Harness::Kimi,
+            Harness::Crush,
+            Harness::Hermes,
+            Harness::Mini,
         ] {
             let outcome = prepare(harness, lookup_of(vars.clone())).await.unwrap();
             let message = outcome.apply(true).unwrap();
             assert!(!message.is_empty(), "{harness:?}");
         }
+    }
+    const REMOVABLE: [Harness; 8] = [
+        Harness::Grok,
+        Harness::Dsh,
+        Harness::Droid,
+        Harness::Qwen,
+        Harness::Kimi,
+        Harness::Crush,
+        Harness::Hermes,
+        Harness::Mini,
+    ];
+
+    fn home_lookup(home: &tempfile::TempDir) -> impl Fn(&str) -> Option<String> {
+        lookup_of(vec![("HOME", home.path().to_string_lossy().into_owned())])
+    }
+
+    #[test]
+    fn status_and_unsetup_work_for_every_harness_that_setup_writes() {
+        let home = tempfile::tempdir().unwrap();
+        for harness in REMOVABLE {
+            let status = status(harness, home_lookup(&home)).unwrap();
+            assert!(status.contains("configured"), "{harness:?}: {status}");
+            let removal = unplan(harness, home_lookup(&home)).unwrap();
+            assert!(removal.apply(true).is_ok(), "{harness:?}");
+        }
+    }
+
+    #[test]
+    fn status_and_unsetup_refuse_a_harness_without_them() {
+        let home = tempfile::tempdir().unwrap();
+        let status = status(Harness::Pi, home_lookup(&home)).unwrap_err();
+        assert!(
+            status.starts_with("status is not available for"),
+            "{status}"
+        );
+        let removal = unplan(Harness::Claude, home_lookup(&home)).unwrap_err();
+        assert!(
+            removal.starts_with("unsetup is not available for"),
+            "{removal}"
+        );
+    }
+
+    #[test]
+    fn unsetup_and_status_parse_with_their_flags() {
+        assert_eq!(
+            parse(&["unsetup", "--dry-run", "dsh"]),
+            Ok(Some(SetupCommand {
+                harness: Harness::Dsh,
+                dry_run: true,
+                action: SetupAction::Unsetup
+            }))
+        );
+        assert_eq!(
+            parse(&["setup", "status", "grok"]),
+            Ok(Some(SetupCommand {
+                harness: Harness::Grok,
+                dry_run: false,
+                action: SetupAction::Status
+            }))
+        );
     }
 }

@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:22-slim AS ui-builder
+FROM public.ecr.aws/docker/library/node:22-slim AS ui-builder
 WORKDIR /build
 # Manifests first: the npm install layer stays cached until a manifest changes.
 COPY --link ui-src/package.json ui-src/package-lock.json ./ui-src/
@@ -10,7 +10,7 @@ COPY --link ui-src ./ui-src
 # vite writes ../ui (vite.config outDir).
 RUN npm --prefix ui-src run build
 
-FROM rust:1.97-trixie AS builder
+FROM public.ecr.aws/docker/library/rust:1.97-trixie AS builder
 WORKDIR /build
 COPY --link Cargo.toml Cargo.lock rust-toolchain.toml build.rs ./
 COPY --link src ./src

@@ -69,4 +69,33 @@ mod tests {
         assert!(text.contains("DEEPSEEK_API_KEY=llm-hub\n"));
         assert_eq!(text.matches("# >>> llm-hub").count(), 1);
     }
+    #[test]
+    fn status_and_unplan_follow_the_block_in_the_dotenv() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_string_lossy().to_string();
+        let lookup = |name: &str| (name == "DSH_HOME").then(|| home.clone());
+        let endpoint = HubEndpoint::from_lookup(|_| None);
+
+        assert!(
+            DshSetup::status(lookup)
+                .unwrap()
+                .starts_with("not configured")
+        );
+        DshSetup::plan(lookup, &endpoint)
+            .unwrap()
+            .apply(false)
+            .unwrap();
+        assert!(DshSetup::status(lookup).unwrap().starts_with("configured"));
+        DshSetup::unplan(lookup).unwrap().apply(false).unwrap();
+        assert!(
+            DshSetup::status(lookup)
+                .unwrap()
+                .starts_with("not configured")
+        );
+    }
+
+    #[test]
+    fn notes_say_dsh_has_no_model_flag() {
+        assert!(DshSetup::notes().contains("no --model flag"));
+    }
 }
