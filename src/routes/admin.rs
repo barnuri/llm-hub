@@ -36,6 +36,7 @@ use crate::schemas::model_id::ModelId;
 use crate::schemas::profile_input::ProfileInput;
 use crate::schemas::usage_report::UsageReport;
 use crate::services::env_writer;
+use crate::services::error_class::{ErrorClass, classify};
 use crate::services::error_signature::{error_signature, group_errors};
 use crate::services::extension_phases;
 use crate::services::insights;
@@ -1155,9 +1156,6 @@ pub async fn errors(
     let range = query.range.as_deref().unwrap_or("7d");
     let since_ms = errors_since_ms(range)?;
     let (total_errors, mut recent) = store.errors(since_ms).map_err(AppError::Internal)?;
-    let solved_errors = store
-        .solved_error_count(since_ms)
-        .map_err(AppError::Internal)?;
     let tallies = store.error_tallies(since_ms).map_err(AppError::Internal)?;
     let mut priced = UsageReport {
         total_requests: total_errors,
@@ -1168,18 +1166,43 @@ pub async fn errors(
     };
     let book = state.pricing_book();
     crate::services::pricing::apply_usage_costs(&mut priced, &book);
+    let counts = ClassCounts::from_tallies(&tallies);
     for (entry, row) in recent.iter_mut().zip(priced.recent) {
         entry.row = row;
     }
     let body = serde_json::to_value(ErrorsReport {
         range: range.to_string(),
         total_errors,
-        open_errors: total_errors.saturating_sub(solved_errors),
+        open_errors: counts.real_open,
+        recovered_errors: counts.recovered,
+        entitlement_errors: counts.entitlement,
         recent,
         groups: group_errors(&tallies, MAX_ERROR_GROUPS),
     })
     .map_err(|e| AppError::Internal(format!("serialize errors report failed: {e}")))?;
     Ok(Json(body))
+}
+
+/// Failure counts of a window by class, from the grouped tallies.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ClassCounts {
+    real_open: u64,
+    recovered: u64,
+    entitlement: u64,
+}
+
+impl ClassCounts {
+    fn from_tallies(tallies: &[crate::services::error_signature::ErrorTally]) -> Self {
+        let mut counts = Self::default();
+        for tally in tallies {
+            match classify(tally.error.as_deref(), tally.status) {
+                ErrorClass::Real => counts.real_open += tally.open,
+                ErrorClass::Recovered => counts.recovered += tally.count,
+                ErrorClass::Entitlement => counts.entitlement += tally.count,
+            }
+        }
+        counts
+    }
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -1655,6 +1678,34 @@ async fn insights_catalog(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn open_errors_count_only_real_unsolved_failures() {
+        use crate::services::error_signature::ErrorTally;
+        let tally = |error: &str, count: u64, open: u64| ErrorTally {
+            error: Some(error.to_owned()),
+            status: 429,
+            model: "m".into(),
+            profile: "p".into(),
+            count,
+            open,
+            first_ts_ms: 1,
+            last_ts_ms: 2,
+        };
+        let counts = super::ClassCounts::from_tallies(&[
+            tally("Rate limit reached", 5, 3),
+            tally("HTTP 429; retried on the next fallback", 7, 7),
+            tally("Insufficient balance or no resource package.", 4, 4),
+        ]);
+        assert_eq!(
+            counts,
+            super::ClassCounts {
+                real_open: 3,
+                recovered: 7,
+                entitlement: 4
+            }
+        );
+    }
+
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::sync::Arc;

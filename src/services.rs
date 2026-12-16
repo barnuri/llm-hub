@@ -27,6 +27,7 @@ pub mod daily_budget;
 pub mod data_policy;
 pub mod effort_levels;
 pub mod env_writer;
+pub mod error_class;
 pub mod error_signature;
 pub mod extension_http;
 pub mod extension_loader;

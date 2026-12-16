@@ -26,7 +26,7 @@ pub const ALL_MODELS: &str = "*";
 /// How long a limit with no reset information stays cooled.
 const DEFAULT_RESET: Duration = Duration::from_mins(1);
 /// How long an out-of-credits window with no reset information stays cooled.
-const CREDIT_RESET: Duration = Duration::from_hours(1);
+const CREDIT_RESET: Duration = Duration::from_hours(6);
 /// Windows are written at most this often while nothing is exhausted.
 const SAVE_EVERY_MS: u64 = 5_000;
 
@@ -887,7 +887,7 @@ mod tests {
         let balance = json!({"error": {"code": "1113", "message": "Insufficient balance or no resource package."}});
         let w = parse_error_body(429, &balance, None, NOW).unwrap();
         assert_eq!(w.unit, Unit::Credits);
-        assert_eq!(w.resets_at_ms, Some(NOW + 3_600_000));
+        assert_eq!(w.resets_at_ms, Some(NOW + 6 * 3_600_000));
         let busy = json!({"error": {"code": "1305", "message": "Too many requests"}});
         let w = parse_error_body(429, &busy, Some(Duration::from_secs(20)), NOW).unwrap();
         assert_eq!(

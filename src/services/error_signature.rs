@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use axum::http::StatusCode;
 
 use crate::schemas::errors_report::{ErrorGroup, NameCount};
+use crate::services::error_class::{UNREADABLE_REASON, classify, is_binary};
 
 /// Longest signature kept, in characters.
 pub const MAX_SIGNATURE_CHARS: usize = 200;
@@ -35,13 +36,16 @@ pub fn error_signature(error: Option<&str>, status: u16) -> String {
     if is_budget_exceeded(error, status) {
         return BUDGET_EXCEEDED_SIGNATURE.to_owned();
     }
+    if error.is_some_and(is_binary) {
+        return format!("HTTP {status} ({UNREADABLE_REASON})");
+    }
     let line = error
         .map(strip_ansi)
         .and_then(|text| {
             text.lines()
                 .map(str::trim)
                 .find(|line| !line.is_empty())
-                .map(normalize_line)
+                .map(|line| normalize_line(without_limit_figures(line)))
         })
         .unwrap_or_default();
     if line.is_empty() {
@@ -49,6 +53,12 @@ pub fn error_signature(error: Option<&str>, status: u16) -> String {
     } else {
         line
     }
+}
+
+/// A rate-limit line without its running figures (`: Limit 8000, Used 4534, Requested 5741 ...`),
+/// so repeats of one limit group together whatever the usage was.
+fn without_limit_figures(line: &str) -> &str {
+    line.split_once(": Limit ").map_or(line, |(head, _)| head)
 }
 
 fn is_budget_exceeded(error: Option<&str>, status: u16) -> bool {
@@ -285,7 +295,8 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             model_count: acc.models.len(),
             profiles: top_names(acc.profiles),
             models: top_names(acc.models),
-            sample: acc.sample,
+            class: classify(acc.sample.as_deref(), acc.sample_status),
+            sample: crate::services::error_class::readable(acc.sample),
             sample_status: acc.sample_status,
         })
         .collect();
@@ -315,6 +326,21 @@ mod tests {
 
     fn sig(text: &str) -> String {
         error_signature(Some(text), 500)
+    }
+
+    #[test]
+    fn rate_limits_of_one_model_share_a_signature_whatever_the_usage() {
+        let a = "Rate limit reached for model `m` in organization `org_x` on tokens per minute (TPM): Limit 8000, Used 4534, Requested 5741. Please try again in 17.0625s.";
+        let b = "Rate limit reached for model `m` in organization `org_x` on tokens per minute (TPM): Limit 8000, Used 100, Requested 9000. Please try again in 3s.";
+        assert_eq!(error_signature(Some(a), 429), error_signature(Some(b), 429));
+    }
+
+    #[test]
+    fn a_binary_reason_gets_one_readable_signature() {
+        let a = "\u{fffd}\u{8}\u{0}\u{fffd}T]O\u{fffd}";
+        let b = "\u{fffd}\u{8}\u{0}\u{fffd}x]o\u{fffd}\u{fffd}";
+        assert_eq!(error_signature(Some(a), 429), error_signature(Some(b), 429));
+        assert!(error_signature(Some(a), 429).starts_with("HTTP 429 (upstream error body"));
     }
 
     #[test]

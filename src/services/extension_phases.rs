@@ -145,12 +145,18 @@ pub(crate) async fn response_phase(
     let original = response.headers().clone();
     let mut headers = original.clone();
     let mut ctx = ResponseCtx::new(target, status, &mut headers, state);
-    let readable = status.as_u16() >= 400 && !is_compressed(ctx.headers());
+    let readable = status.as_u16() >= 400;
+    let encoded = original
+        .get(header::CONTENT_ENCODING)
+        .is_some_and(|e| e != "identity");
     let (response, flow) = if readable && set.wants_error_body(&ctx) {
         let version = response.version();
         match read_capped(response, MAX_TRANSFORM_BUFFER_BYTES).await {
             Ok(raw) => {
-                ctx.set_error_body(serde_json::from_slice::<Value>(&raw).ok());
+                // The client still gets the encoded bytes; only the parsed copy is decoded.
+                ctx.set_error_body(
+                    serde_json::from_slice::<Value>(&crate::utils::decode::decode_body(&raw)).ok(),
+                );
                 let flow = set.response(&mut ctx);
                 (
                     rebuilt_response(status, version, original.clone(), raw),
@@ -178,7 +184,10 @@ pub(crate) async fn response_phase(
             .filter(|name| !headers.contains_key(*name))
             .cloned()
             .collect(),
-        body: changed_body.and_then(|value| serde_json::to_vec(&value).ok().map(Bytes::from)),
+        // A rewritten body would be plain text under the upstream's content-encoding.
+        body: changed_body
+            .filter(|_| !encoded)
+            .and_then(|value| serde_json::to_vec(&value).ok().map(Bytes::from)),
     };
     (response, flow, changes)
 }
@@ -194,12 +203,6 @@ fn changed_headers(before: &HeaderMap, after: &HeaderMap) -> HeaderMap {
         }
     }
     changed
-}
-
-fn is_compressed(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_ENCODING)
-        .is_some_and(|encoding| encoding != "identity")
 }
 
 /// The whole body when it fits in `cap` bytes. Otherwise, or on a read error, a body that replays
@@ -328,16 +331,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_compressed_error_body_is_not_read() {
+    async fn a_compressed_error_body_is_read_but_never_rewritten() {
+        use std::io::Write;
         let body = json!({"error": {"code": "x"}}).to_string();
-        let reply = upstream(400, &[("content-encoding", "gzip")], body.clone());
+        let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(body.as_bytes()).unwrap();
+        let gz = enc.finish().unwrap();
+        let reply = upstream(400, &[("content-encoding", "gzip")], gz.clone());
         let mut state = Extensions::new();
 
         let (hub_reply, _, changes) = response_phase(&renamer(), target(), reply, &mut state).await;
 
         let client = changes.apply(delivered(hub_reply).await).await;
         let raw = to_bytes(client.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(raw, body.as_bytes());
+        assert_eq!(&raw[..], &gz[..]);
     }
 
     #[tokio::test]

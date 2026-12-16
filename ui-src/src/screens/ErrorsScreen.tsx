@@ -105,6 +105,7 @@ export function ErrorsScreen() {
   const [showAllReasons, setShowAllReasons] = useState(false);
   const [calls, setCalls] = useState<StatsSnapshot | null>(null);
   const [showSolved, setShowSolved] = useState(false);
+  const [showHandled, setShowHandled] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [solveError, setSolveError] = useState<string | null>(null);
@@ -159,8 +160,9 @@ export function ErrorsScreen() {
     );
   }
 
-  const allRows: readonly ErrorEntry[] = report?.recent ?? [];
-  const solvedCount = (report?.total_errors ?? 0) - (report?.open_errors ?? 0);
+  const handledCount = (report?.recovered_errors ?? 0) + (report?.entitlement_errors ?? 0);
+  const allRows: readonly ErrorEntry[] = (report?.recent ?? []).filter((row) => showHandled || row.class === "real");
+  const solvedCount = (report?.total_errors ?? 0) - (report?.open_errors ?? 0) - handledCount;
   const scopedRows = showSolved ? allRows : allRows.filter((row) => row.resolved_ms === null);
   const reasons = groupReasons(scopedRows);
   const rows = reasonFilter ? scopedRows.filter((row) => reasonOf(row) === reasonFilter) : scopedRows;
@@ -186,7 +188,7 @@ export function ErrorsScreen() {
   const solveGroup = (group: ErrorGroup, solved: boolean) =>
     post("/api/errors/resolve-group", { signature: group.signature, range, solved });
 
-  const allGroups: readonly ErrorGroup[] = report?.groups ?? [];
+  const allGroups: readonly ErrorGroup[] = (report?.groups ?? []).filter((group) => showHandled || group.class === "real");
   // The server ranks by total count; with solved hidden, rank by the open count shown.
   const groups = showSolved
     ? allGroups
@@ -195,7 +197,11 @@ export function ErrorsScreen() {
   // The JSON store keeps no row ids, so it cannot mark errors solved.
   const canSolve = allRows.some((row) => row.id !== null);
 
-  const totalErrors = report ? (showSolved ? report.total_errors : report.open_errors) : 0;
+  const totalErrors = report
+    ? showSolved
+      ? report.total_errors - (showHandled ? 0 : handledCount)
+      : report.open_errors
+    : 0;
   const modelsAffected = new Set(scopedRows.map((row) => row.model)).size;
   const lastError = scopedRows.reduce<UsageRow | null>(
     (latest, row) => (latest === null || row.ts_ms > latest.ts_ms ? row : latest),
@@ -235,6 +241,15 @@ export function ErrorsScreen() {
           }}
         >
           {showSolved ? "Hide solved" : `Show solved (${formatNumber(solvedCount)})`}
+        </button>
+        <button
+          type="button"
+          className="btn small"
+          aria-pressed={showHandled}
+          title="Recovered: a fallback answered, the client saw no error. Entitlement: a key without balance or plan, cooled for hours."
+          onClick={() => setShowHandled((current) => !current)}
+        >
+          {showHandled ? "Hide recovered" : `Show recovered and entitlement (${formatNumber(handledCount)})`}
         </button>
       </div>
 
