@@ -20,6 +20,7 @@ import { ProfilesScreen } from "./screens/ProfilesScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { StatsScreen } from "./screens/StatsScreen";
 import { ErrorsScreen } from "./screens/ErrorsScreen";
+import { RankingsScreen } from "./screens/RankingsScreen";
 import { InsightsScreen } from "./screens/InsightsScreen";
 import { NotificationsScreen } from "./screens/NotificationsScreen";
 import { SessionsScreen } from "./screens/SessionsScreen";
@@ -56,7 +57,7 @@ const NAV_TABS: readonly NavTab[] = [
   { label: "Errors", pages: [{ id: "errors", label: "Errors" }] },
   { label: "Notifications", pages: [{ id: "notifications", label: "Notifications" }] },
   { label: "Stats", pages: [{ id: "stats", label: "Stats" }] },
-  { label: "Models", pages: [{ id: "models", label: "Models" }] },
+  { label: "Models", pages: [{ id: "models", label: "Models" }, { id: "rankings", label: "Rankings" }] },
   { label: "Copilot Auto", pages: [{ id: "auto", label: "Copilot Auto" }] },
   { label: "Smart Auto", pages: [{ id: "smart-auto", label: "Smart Auto" }] },
   { label: "Profiles", pages: [{ id: "profiles", label: "Profiles" }] },
@@ -364,6 +365,7 @@ export function App() {
               <UsageScreen period={overviewPeriod(route.query.get("range"))} />
             ) : null}
             {tab === "errors" ? <ErrorsScreen /> : null}
+            {tab === "rankings" ? <RankingsScreen /> : null}
             {tab === "notifications" ? (
               <NotificationsScreen onCopy={copy} onToast={toast} onPending={setNotificationsPending} />
             ) : null}

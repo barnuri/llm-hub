@@ -60,6 +60,19 @@ export const SOURCES = [
     note: "arena.ai answers scripts with a Cloudflare challenge and is never fetched. The public Hugging Face dataset (config text, split latest) is read through datasets-server.",
   },
   {
+    id: "hf-open-llm-leaderboard",
+    name: "Hugging Face Open LLM Leaderboard v2 (average)",
+    url: "https://huggingface.co/datasets/open-llm-leaderboard/contents",
+    metric: "Average of 6 evaluations (0-100)",
+    kinds: ["chat"],
+    weight: 1,
+    floor: 10,
+    top: 50,
+    attribution: "Data: Hugging Face Open LLM Leaderboard (open-llm-leaderboard/contents), https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard",
+    envKey: "HF_TOKEN",
+    note: "Read through the Hugging Face datasets-server API (HF_TOKEN optional, raises the rate limit). Only rows of the model's own publisher count, so community fine-tunes never take a base model's name. The leaderboard was archived in 2025, so it lists open-weight models up to then.",
+  },
+  {
     id: "bridgebench-overall",
     name: "BridgeBench overall rating",
     url: "https://bridgebench.ai/leaderboard",
@@ -178,6 +191,22 @@ export function parseArena(json) {
   return rows;
 }
 
+/** Publishers whose Open LLM Leaderboard rows name an official model. */
+export const HF_OFFICIAL_ORGS = new Set(["meta-llama", "qwen", "google", "mistralai", "microsoft", "deepseek-ai", "01-ai", "tiiuae", "cohereforai", "ibm-granite", "nvidia", "allenai", "internlm", "thudm", "upstage"]);
+
+/** Open LLM Leaderboard rows from datasets-server: `fullname` and `Average ⬆️`, official publishers only. */
+export function parseHfOpenLlm(json) {
+  const rows = [];
+  for (const { row } of json?.rows ?? []) {
+    const name = row?.fullname;
+    const raw = row?.["Average ⬆️"];
+    if (typeof name !== "string" || typeof raw !== "number") continue;
+    if (!HF_OFFICIAL_ORGS.has(name.split("/")[0].toLowerCase())) continue;
+    rows.push({ key: normalize(name), raw, label: name, date: row["Submission Date"] ?? "" });
+  }
+  return rows;
+}
+
 /** A user-saved BridgeBench export: a JSON array or CSV with `model` and `rating` (optional `date`). */
 export function parseBridgeBench(text) {
   const trimmed = text.trim();
@@ -223,7 +252,7 @@ export function build(perSource, fetched, statuses = {}) {
         quality: scale(row.raw, source),
         label: row.label,
         date: String(row.date ?? ""),
-        fetched,
+        fetched: row.fetched ?? fetched,
       });
       models.set(row.key, entry);
     }
@@ -263,6 +292,7 @@ export function build(perSource, fetched, statuses = {}) {
         status: state.status,
         ...(state.note ? { note: state.note } : {}),
         fetched,
+        ...(state.status === "ok" ? { last_ok: fetched } : state.last_ok ? { last_ok: state.last_ok } : {}),
       };
     }),
     models: list,
@@ -287,6 +317,8 @@ async function getPages(next, more, limit, headers) {
 }
 
 const ARENA_FILTER = "https://datasets-server.huggingface.co/filter?dataset=lmarena-ai/leaderboard-dataset&config=text&split=latest";
+
+const HF_ROWS = "https://datasets-server.huggingface.co/rows?dataset=open-llm-leaderboard/contents&config=default&split=train";
 
 /** The fetchers by source id. Each returns rows or throws; a throw marks the source unavailable. */
 export const FETCHERS = {
@@ -313,6 +345,17 @@ export const FETCHERS = {
     );
     return pages.flatMap(parseArena);
   },
+  "hf-open-llm-leaderboard": async (source, options) => {
+    const token = options.env[source.envKey];
+    const headers = token ? { authorization: `Bearer ${token}` } : {};
+    const pages = await getPages(
+      (page) => `${HF_ROWS}&offset=${(page - 1) * 100}&length=100`,
+      (json) => (json.rows?.length ?? 0) === 100,
+      80,
+      headers,
+    );
+    return pages.flatMap(parseHfOpenLlm);
+  },
   "bridgebench-overall": async (source, options) => {
     const file = options.bridgebenchFile ?? options.env[source.envFile];
     if (!file) throw new Error("no public feed: pass --bridgebench-file <export.json|csv>");
@@ -337,6 +380,28 @@ export async function collect(options, fetchers = FETCHERS) {
   return { perSource, statuses };
 }
 
+/**
+ * Keeps the last good scores of a source that failed now: its rows come back from `previous` (the
+ * last written file) with their old fetch date, and its status becomes `stale` with the age.
+ */
+export function carryOver(previous, perSource, statuses) {
+  const byId = new Map(SOURCES.map((source) => [source.id, source]));
+  for (const [id, state] of Object.entries(statuses)) {
+    if (state.status === "ok") continue;
+    const rows = [];
+    for (const model of previous?.models ?? []) {
+      for (const score of model.scores ?? []) {
+        if (score.source === id) rows.push({ key: model.key, raw: score.raw, label: score.label, date: score.date, fetched: score.fetched });
+      }
+    }
+    if (rows.length === 0) continue;
+    const last = previous.sources?.find((source) => source.id === id)?.last_ok ?? rows[0].fetched;
+    perSource.push({ source: byId.get(id), rows });
+    statuses[id] = { status: "stale", note: `kept the last good values from ${last}: ${state.note}`, last_ok: last };
+  }
+  return { perSource, statuses };
+}
+
 function option(argv, name) {
   const at = argv.indexOf(name);
   return at >= 0 ? argv[at + 1] : undefined;
@@ -345,7 +410,10 @@ function option(argv, name) {
 async function main(argv) {
   const out = option(argv, "--out") ?? "data/model-benchmarks.json";
   const fetched = option(argv, "--date") ?? new Date().toISOString().slice(0, 10);
-  const { perSource, statuses } = await collect({ env: process.env, bridgebenchFile: option(argv, "--bridgebench-file") });
+  const collected = await collect({ env: process.env, bridgebenchFile: option(argv, "--bridgebench-file") });
+  let previous = null;
+  try { previous = JSON.parse(readFileSync(out, "utf8")); } catch { previous = null; }
+  const { perSource, statuses } = carryOver(previous, collected.perSource, collected.statuses);
   const data = build(perSource, fetched, statuses);
   writeFileSync(out, `${JSON.stringify(data, null, 2)}\n`);
   for (const [id, state] of Object.entries(statuses)) console.log(`${id}: ${state.status}${state.note ? ` (${state.note})` : ""}`);

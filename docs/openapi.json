@@ -3726,6 +3726,37 @@
         }
       }
     },
+    "/api/rankings": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Model rankings",
+        "operationId": "rankings",
+        "responses": {
+          "200": {
+            "description": "Per hub model: each source score (0..100 with source, metric, date, age), the composite Smart Auto routes by, and the rank; plus source status and the hub models no leaderboard matched",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/restart": {
       "post": {
         "tags": [

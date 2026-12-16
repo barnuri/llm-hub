@@ -12,6 +12,8 @@ import {
   parseArena,
   parseArtificialAnalysis,
   parseBridgeBench,
+  parseHfOpenLlm,
+  carryOver,
   parseSweBench,
   scale,
   weightOf,
@@ -161,4 +163,27 @@ test("the AA fetcher needs a key and the BridgeBench fetcher needs an export fil
   assert.equal(rows.length, 2);
   const viaEnv = await FETCHERS["bridgebench-overall"](source("bridgebench-overall"), { env: { BRIDGEBENCH_EXPORT: file } });
   assert.equal(viaEnv.length, 2);
+});
+
+test("parseHfOpenLlm keeps official publishers only, from the recorded fixture", () => {
+  const rows = parseHfOpenLlm(JSON.parse(fixture("hf-open-llm-rows.json")));
+  assert.deepEqual(rows.map((row) => row.key).sort(), ["llama-3-3-70b", "qwen2-5-72b"]);
+  const qwen = rows.find((row) => row.key === "qwen2-5-72b");
+  assert.equal(Math.round(qwen.raw), 48);
+  assert.equal(qwen.date, "2024-10-16");
+});
+
+test("carryOver keeps the last good values of a failed source with their age", () => {
+  const previous = {
+    sources: [{ id: "lmarena-text-overall", last_ok: "2026-12-01" }],
+    models: [{ key: "gpt-oss-120b", scores: [{ source: "lmarena-text-overall", raw: 1350, label: "gpt-oss", date: "2026-11-22", fetched: "2026-12-01" }] }],
+  };
+  const statuses = { "lmarena-text-overall": { status: "unavailable", note: "HTTP 503" } };
+  const { perSource } = carryOver(previous, [], statuses);
+  assert.equal(statuses["lmarena-text-overall"].status, "stale");
+  assert.equal(statuses["lmarena-text-overall"].last_ok, "2026-12-01");
+  const data = build(perSource, "2026-12-16", statuses);
+  const model = data.models.find((entry) => entry.key === "gpt-oss-120b");
+  assert.equal(model.scores[0].fetched, "2026-12-01");
+  assert.equal(data.sources.find((source) => source.id === "lmarena-text-overall").last_ok, "2026-12-01");
 });
