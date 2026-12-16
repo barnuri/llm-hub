@@ -104,6 +104,9 @@ jobs:
         uses: oven-sh/setup-bun@v2
       - name: Tests with the coverage gate
         if: steps.race.outputs.state != 'won'
+        env:
+          # A push to master must still release when only the coverage gate fails.
+          COVERAGE_SOFT: ${{ github.event_name == 'push' && '1' || '' }}
         run: scripts/check.sh coverage
       - name: Coverage summary
         if: always() && steps.race.outputs.state != 'won'
