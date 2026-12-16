@@ -138,6 +138,28 @@ pub async fn set_quota_test_limit(
     )
 }
 
+#[utoipa::path(get, path = "/api/rankings", tag = "providers", summary = "Model rankings", responses((status = 200, description = "Per hub model: each source score (0..100 with source, metric, date, age), the composite Smart Auto routes by, and the rank; plus source status and the hub models no leaderboard matched", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn rankings(State(state): State<AppState>) -> Json<Value> {
+    let models = crate::routes::models::enabled_models(&state).await;
+    let ids: Vec<String> = models["data"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let doc: Value =
+        serde_json::from_str(&SmartAutoBenchmarks::active_text()).unwrap_or_else(|_| json!({}));
+    let mut out = crate::services::rankings::build(&doc, &ids, chrono::Utc::now().date_naive());
+    let (origin, _, _) = SmartAutoBenchmarks::status();
+    out["origin"] = json!(match origin {
+        BenchOrigin::Embedded => "embedded",
+        BenchOrigin::Override => "override",
+    });
+    Json(out)
+}
+
 #[utoipa::path(get, path = "/api/benchmarks", tag = "providers", summary = "Benchmark data in use", responses((status = 200, description = "Where the ranking data of this process came from (embedded or override), its generated date and model count", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn benchmarks_status() -> Json<Value> {
     let (origin, generated, models) = SmartAutoBenchmarks::status();
@@ -204,6 +226,16 @@ mod tests {
     async fn benchmarks_status_reports_the_embedded_table() {
         let Json(body) = benchmarks_status().await;
         assert!(body["models"].as_u64().unwrap() > 20);
+        assert!(body["origin"] == "embedded" || body["origin"] == "override");
+    }
+
+    #[tokio::test]
+    async fn rankings_reports_sources_and_lists_models() {
+        let state = state_for("http://127.0.0.1:9/v1");
+        let Json(body) = rankings(State(state)).await;
+        assert!(body["sources"].as_array().unwrap().len() >= 5);
+        assert!(body["models"].is_array());
+        assert!(body["unmatched"].is_array());
         assert!(body["origin"] == "embedded" || body["origin"] == "override");
     }
 

@@ -207,6 +207,18 @@ impl SmartAutoBenchmarks {
         }
     }
 
+    /// The text of the active benchmarks file: the valid override, else the embedded data.
+    #[must_use]
+    pub fn active_text() -> std::borrow::Cow<'static, str> {
+        Self::override_path()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .filter(|text| Self::validate(text).is_ok())
+            .map_or(
+                std::borrow::Cow::Borrowed(Self::DATA),
+                std::borrow::Cow::Owned,
+            )
+    }
+
     fn table() -> &'static HashMap<String, SourcedQuality> {
         &Self::loaded().table
     }

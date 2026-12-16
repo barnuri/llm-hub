@@ -11,6 +11,7 @@ is ever invented.
 | Aider polyglot | <https://aider.chat/docs/leaderboards/> | Share of 225 exercises in 6 languages solved with edits | coding (2) | public YAML on GitHub, no key |
 | Artificial Analysis Intelligence Index | <https://artificialanalysis.ai/leaderboards/models> | Blend of 10 evaluations | coding (2), chat (1) | official free API, optional key |
 | LMArena text, overall | <https://arena.ai/leaderboard> | Human preference votes (Elo rating) | chat (3) | public Hugging Face dataset, no key |
+| Hugging Face Open LLM Leaderboard v2 | <https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard> | Average of 6 evaluations | chat (1) | public Hugging Face dataset, optional `HF_TOKEN` |
 | BridgeBench overall | <https://www.bridgebench.ai/leaderboard> | Coding benchmark rating | coding (2) | user export file |
 
 ## Fetch status
@@ -23,6 +24,28 @@ Analysis `unavailable` (needs a free key). BridgeBench `unavailable` (no public 
 Scores are scaled to 0 to 10 per source, then averaged by weight per kind. A model's coding
 quality feeds every Smart Auto role except conversation. Conversation uses the chat quality and
 falls back to coding. A file without kinds counts as coding.
+
+## Rankings API and page
+
+`GET /api/rankings` joins the active table to the hub's model ids. Per model: each source score
+scaled to 0..100 (quality x 10) with its source, metric, date and age in days, the composite (the
+same weighted quality Smart Auto routes by, x 10) and the rank. It also lists every source with its
+status and age, and `unmatched`: hub models no leaderboard row matched. A hub model matches by
+`key` (the normalization below), then by the alias table in `src/services/rankings.rs`. The page is
+Models > Rankings in the hub UI, with cards for the two optional keys (never their values).
+`/api/rankings` reads the active file on every call, so a `PUT /api/benchmarks` shows there at
+once. Routing still reads it at the next start.
+
+When a source fails, the fetch script keeps the last good values from the previous file: the
+source gets `status: "stale"`, a note with the date, and `last_ok`. The scores keep their old
+`fetched` date, so their age shows. Refresh cadence: run the script weekly.
+
+## Hugging Face Open LLM Leaderboard
+
+Read from the dataset `open-llm-leaderboard/contents` through the datasets-server `/rows` API.
+`HF_TOKEN` is optional. Only rows of the model's own publisher (meta-llama, Qwen, google, ...)
+count, so a community fine-tune never takes a base model's name. The leaderboard was archived in
+2025, so it covers open-weight models up to then.
 
 ## Artificial Analysis (optional key)
 

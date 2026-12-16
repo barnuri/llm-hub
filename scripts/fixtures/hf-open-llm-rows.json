@@ -1,0 +1,25 @@
+{
+  "rows": [
+    {
+      "row": {
+        "fullname": "MaziyarPanahi/calme-3.2-instruct-78b",
+        "Average ⬆️": 52.08138397879168,
+        "Submission Date": "2024-11-28"
+      }
+    },
+    {
+      "row": {
+        "fullname": "Qwen/Qwen2.5-72B-Instruct",
+        "Average ⬆️": 47.98045991216864,
+        "Submission Date": "2024-10-16"
+      }
+    },
+    {
+      "row": {
+        "fullname": "meta-llama/Llama-3.3-70B-Instruct",
+        "Average ⬆️": 44.84747145129876,
+        "Submission Date": "2024-12-03"
+      }
+    }
+  ]
+}

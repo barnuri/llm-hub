@@ -88,6 +88,7 @@ pub mod rate_limit;
 pub mod rate_limiter;
 
 pub mod instance;
+pub mod rankings;
 pub mod request_images;
 pub mod responses_chat;
 pub mod responses_item_ids;
