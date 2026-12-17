@@ -103,6 +103,7 @@ use crate::services::smart_auto_live::SmartAutoLive;
 use crate::services::smart_auto_pool::SmartAutoPool;
 use crate::services::smart_auto_router::SmartAutoRouter;
 use crate::services::smart_auto_rules::LoadedRules;
+use crate::services::smart_auto_suitability::SmartAutoSuitability;
 use crate::services::split_choices::SplitChoices;
 use crate::services::stage_client::StageClient;
 use crate::services::stats::{RequestOutcome, ScrapedUsage, scrape_stream_usage, scrape_usage};
@@ -1324,6 +1325,38 @@ fn resolve_hub(
     })
 }
 
+/// Lower sorts first: the Smart Auto quality table (0-100, mean of the role columns), best first.
+fn quality_rank(id: &str) -> i64 {
+    #[allow(clippy::cast_possible_truncation, reason = "a 0-100 score times 10")]
+    let tenths = (SmartAutoSuitability::quality_pct(id, None) * 10.0).round() as i64;
+    -tenths
+}
+
+/// Stripped ids of the models Smart Auto may pick under the active rules, on any client route.
+fn free_group_eligible_ids(state: &AppState, config: &HubConfig) -> HashSet<String> {
+    let Ok(Some(selector)) =
+        HubSelector::parse("hub/smart-auto-balance", &std::collections::BTreeMap::new())
+    else {
+        return HashSet::new();
+    };
+    let policy = hub_policy(
+        config,
+        &state.smart_auto_rules().current(),
+        &selector,
+        &SmartAutoHeaders::default(),
+    );
+    let snapshot = state.model_descriptors();
+    [CHAT_ENDPOINT, RESPONSES_ENDPOINT, MESSAGES_ENDPOINT]
+        .into_iter()
+        .flat_map(|endpoint| SmartAutoPool::eligible(&snapshot, &policy, endpoint, 0))
+        .map(|descriptor| strip_window_suffix(&descriptor.qualified_id).0.to_owned())
+        .collect()
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "The free group filters, ranks and applies quota in one place"
+)]
 fn resolve_free_group(
     state: &AppState,
     config: &HubConfig,
@@ -1374,6 +1407,7 @@ fn resolve_free_group(
                         descriptor.qualified_id.clone(),
                         (
                             standing.rank(),
+                            quality_rank(&descriptor.qualified_id),
                             crate::services::free_order::rank(
                                 &free_order,
                                 profile.provider.as_deref(),
@@ -1387,7 +1421,24 @@ fn resolve_free_group(
         })
         .filter(|(id, _)| !config.excludes_qualified(id))
         .collect::<Vec<_>>();
-    candidates.sort_by_key(|(_, rank)| *rank);
+    // The Smart Auto eligible pool (rules, deny lists, minima) filters the group too. An empty
+    // result keeps the unfiltered order: a free model that may fail beats no model.
+    let eligible = free_group_eligible_ids(state, config);
+    let filtered = candidates
+        .iter()
+        .filter(|(id, _)| eligible.contains(strip_window_suffix(id).0))
+        .cloned()
+        .collect::<Vec<_>>();
+    if filtered.is_empty() && !candidates.is_empty() {
+        tracing::warn!(
+            group = %requested.qualified(),
+            "no free model passes the Smart Auto filters; using the unfiltered order"
+        );
+        candidates.sort_by_key(|(_, rank)| (rank.0, rank.2, rank.3, rank.4));
+    } else {
+        candidates = filtered;
+        candidates.sort_by_key(|(_, rank)| *rank);
+    }
     let mut candidates = candidates.into_iter().map(|(id, _)| id).collect::<Vec<_>>();
     let mut seen = HashSet::new();
     candidates.retain(|id| seen.insert(strip_window_suffix(id).0.to_owned()));
@@ -6968,6 +7019,76 @@ mod tests {
         assert!(fallbacks.is_empty());
     }
 
+    fn keyed_free_state(
+        ids: &[&str],
+        rules: Option<&str>,
+    ) -> (HubConfig, AppState, tempfile::TempDir) {
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "keyed".into()),
+            (
+                "LLM_HUB_KEYED_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_KEYED_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_KEYED_API_KEY".into(), "k".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config.clone(),
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(ids.iter().map(|id| ModelDescriptor::for_test(id)).collect());
+        if let Some(rules) = rules {
+            state.smart_auto_rules().replace(rules.as_bytes()).unwrap();
+        }
+        (config, state, dir)
+    }
+
+    fn free_auto_chain(config: &HubConfig, state: &AppState) -> Vec<String> {
+        let Ok(HubResolution::Resolved { primary, fallbacks }) =
+            resolve_free_group(state, config, &ModelId::parse("free/auto").unwrap(), vec![])
+        else {
+            panic!("free/auto did not resolve");
+        };
+        std::iter::once(primary.qualified())
+            .chain(fallbacks)
+            .collect()
+    }
+
+    #[test]
+    fn free_auto_drops_a_model_smart_auto_denies() {
+        let (config, state, _dir) = keyed_free_state(
+            &["keyed/good-model", "keyed/subq-savant-1.4-free"],
+            Some(r#"{"exclude":["keyed/subq-*"]}"#),
+        );
+
+        assert_eq!(free_auto_chain(&config, &state), ["keyed/good-model"]);
+    }
+
+    #[test]
+    fn free_auto_ranks_by_smart_auto_quality_before_provider_order() {
+        let strong = "keyed/claude-opus-4-5";
+        let weak = "keyed/aaa-unknown-model";
+        assert!(
+            SmartAutoSuitability::quality_pct(strong, None)
+                > SmartAutoSuitability::quality_pct(weak, None)
+        );
+        let (config, state, _dir) = keyed_free_state(&[weak, strong], None);
+
+        assert_eq!(free_auto_chain(&config, &state), [strong, weak]);
+    }
+
+    #[test]
+    fn free_auto_keeps_the_unfiltered_order_when_the_filter_empties_it() {
+        let (config, state, _dir) =
+            keyed_free_state(&["keyed/only-model"], Some(r#"{"exclude":["keyed/*"]}"#));
+
+        assert_eq!(free_auto_chain(&config, &state), ["keyed/only-model"]);
+    }
+
     fn gemini_and_groq_state() -> (HubConfig, AppState, tempfile::TempDir) {
         let vars = HashMap::from([
             ("LLM_HUB_PROFILES".to_string(), "groq,gemini".to_string()),
@@ -7009,7 +7130,7 @@ mod tests {
     }
 
     #[test]
-    fn free_auto_prefers_gemini_and_falls_back_to_the_next_provider() {
+    fn free_auto_ranks_the_higher_quality_model_first_across_providers() {
         let (config, state, _dir) = gemini_and_groq_state();
 
         let Ok(HubResolution::Resolved { primary, fallbacks }) = resolve_free_group(
@@ -7021,8 +7142,11 @@ mod tests {
             panic!("free/auto did not resolve");
         };
 
-        assert_eq!(primary.qualified(), "gemini/models/gemini-2.5-flash");
-        assert_eq!(fallbacks, vec!["groq/llama-3.3-70b".to_string()]);
+        assert_eq!(primary.qualified(), "groq/llama-3.3-70b");
+        assert_eq!(
+            fallbacks,
+            vec!["gemini/models/gemini-2.5-flash".to_string()]
+        );
     }
 
     #[test]
