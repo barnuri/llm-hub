@@ -226,14 +226,14 @@ impl AppState {
         let cutoffs = Arc::new(Cutoffs::new());
         cutoffs.parse_startup(config.cutoffs.as_deref())?;
         let notifier = Notifier::new(&config.notify, store.as_ref().map(Arc::clone));
-        let smart_auto_rules = SmartAutoRulesStore::open(
-            &store_dir(config.store_path.as_deref()),
-            config.smart_auto_rules_env.as_deref(),
-        )?;
+        // The rules file lives in the runtime's rules folder, never in the working directory of an
+        // embedded hub, so a test hub does not read the rules of the checkout it runs in.
         let free_order_dir = config.store_path.as_deref().map_or_else(
             || runtime.rules_dir().to_path_buf(),
             |path| store_dir(Some(path)),
         );
+        let smart_auto_rules =
+            SmartAutoRulesStore::open(&free_order_dir, config.smart_auto_rules_env.as_deref())?;
         let free_order = crate::services::free_order::FreeOrderStore::open(&free_order_dir)?;
         let quota = if config.store_path.is_some() || free_order_dir != std::path::Path::new(".") {
             crate::services::quota::QuotaStore::open(&free_order_dir)?
@@ -1061,6 +1061,32 @@ mod tests {
             Arc::new(FakeGhCli::new(GhOutcome::NotInstalled)),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn an_embedded_hub_reads_its_rules_from_its_own_folder() {
+        use crate::services::fake_gh_cli::FakeGhCli;
+        use crate::services::gh_cli::GhOutcome;
+        use crate::services::memory_credential_store::MemoryCredentialStore;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("smart-auto-rules.json"),
+            r#"{"exclude":["*from-the-runtime-folder*"]}"#,
+        )
+        .unwrap();
+        let vars = HashMap::new();
+        let state = AppState::with_runtime(
+            HubConfig::from_map(&vars).unwrap(),
+            None,
+            Arc::new(MemoryCredentialStore::default()),
+            Arc::new(FakeGhCli::new(GhOutcome::NotInstalled)),
+            HubRuntime::in_dir(dir.path(), vars),
+        )
+        .unwrap();
+
+        let rules = state.smart_auto_rules().current();
+        assert_eq!(rules.rules.exclude, ["*from-the-runtime-folder*"]);
     }
 
     #[test]

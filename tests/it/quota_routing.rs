@@ -59,6 +59,28 @@ async fn serve_one(client: &reqwest::Client, base: &str) -> (u16, String) {
     )
 }
 
+/// The hub fills its model list in the background after start. A request before that answers 503.
+async fn wait_for_models(client: &reqwest::Client, base: &str) {
+    for _ in 0..500 {
+        let models: serde_json::Value = client
+            .get(format!("{base}/v1/models"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if models["data"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|model| model["owned_by"] != "hub"))
+        {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("the hub listed no model within 5 s");
+}
+
 async fn status(client: &reqwest::Client, base: &str) -> serde_json::Value {
     client
         .get(format!("{base}/api/free/status"))
@@ -97,6 +119,7 @@ async fn test_limits_walk_models_of_one_provider_then_the_next_provider() {
     ]))
     .await;
     let client = reqwest::Client::new();
+    wait_for_models(&client, &base).await;
     // Names with and without the `models/` prefix both cap the model, on every key.
     test_limit(&client, &base, "gemini", "gemini-flash-a").await;
     test_limit(&client, &base, "gemini", "models/gemini-flash-b").await;
@@ -136,6 +159,7 @@ async fn one_request_adds_header_windows_to_the_status() {
     ]))
     .await;
     let client = reqwest::Client::new();
+    wait_for_models(&client, &base).await;
     assert!(
         status(&client, &base).await["quota"]
             .as_array()
