@@ -187,7 +187,7 @@ mod tests {
         let catalog = render(&payload, &caps, "http://hub:1/v1");
         let model = &catalog["llm-hub"]["models"]["example/large"];
 
-        assert_eq!(model["name"], "example/large");
+        assert_eq!(model["name"], "example/large · $0/$2");
         assert_eq!(
             model["limit"],
             json!({"context": 1_000_000, "input": 200_000, "output": 64_000})

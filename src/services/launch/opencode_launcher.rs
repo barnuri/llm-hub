@@ -366,7 +366,7 @@ mod tests {
             json!({
                 "hub/smart-auto-balance": {"name": "Smart Auto (Balance) (recommended)"},
                 "copilot/claude-opus-5-5": {
-
+                    "name": "copilot/claude-opus-5-5 · $4/$20",
                     "cost": {"input": 4.0, "output": 20.0},
                     "attachment": true,
                 },
