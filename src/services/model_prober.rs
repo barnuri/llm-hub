@@ -69,7 +69,7 @@ fn is_probeable(profile: &ProfileConfig) -> bool {
 pub fn candidates(state: &AppState, profile: &ProfileConfig) -> Vec<Candidate> {
     let prefix = format!("{}/", profile.name);
     let config = state.config();
-    state
+    let mut found: Vec<Candidate> = state
         .model_descriptors()
         .iter()
         .filter(|descriptor| descriptor.profile == profile.name)
@@ -82,7 +82,21 @@ pub fn candidates(state: &AppState, profile: &ProfileConfig) -> Vec<Candidate> {
                 model: model.to_owned(),
             })
         })
-        .collect()
+        .collect();
+    // A provider such as Z.ai lists only paid models, so the free ones the profile names are
+    // probed anyway: the answer (or the missing-package reason) is what the Setup card shows.
+    for model in profile.static_models.iter().filter(|m| !m.contains('*')) {
+        let qualified_id = format!("{prefix}{model}");
+        if !found.iter().any(|c| c.qualified_id == qualified_id)
+            && !config.excludes_qualified(&qualified_id)
+        {
+            found.push(Candidate {
+                qualified_id,
+                model: model.clone(),
+            });
+        }
+    }
+    found
 }
 
 /// The most requests one pass sends to `provider`: a provider with a small daily limit gets fewer.
@@ -601,6 +615,19 @@ mod tests {
             probe_profile(&state, "groq", false, Duration::ZERO).await,
             2
         );
+    }
+
+    #[tokio::test]
+    async fn named_free_models_are_probed_when_the_provider_lists_only_paid_ones() {
+        let server = MockServer::start().await;
+        let state = model_ready(&server, "groq", &["glm-5"]).await;
+        let mut profile = state.config().profile("groq").unwrap().clone();
+        profile.static_models = vec!["glm-4.7-flash".into()];
+        let ids: Vec<String> = candidates(&state, &profile)
+            .into_iter()
+            .map(|c| c.model)
+            .collect();
+        assert_eq!(ids, vec!["glm-4.7-flash".to_owned()]);
     }
 
     #[tokio::test]
