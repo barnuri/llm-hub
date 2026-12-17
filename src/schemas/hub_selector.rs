@@ -16,11 +16,17 @@ pub struct HubSelector {
     pub tier: SmartAutoTier,
     /// The constraints the name carries, with `tier` always set.
     pub policy: SmartAutoPolicy,
+    /// `hub/free-agent` and `hub/free-agent-private`: only free-provider models that fit a coding worker.
+    pub free_agent: bool,
+    /// `hub/free-agent-private`: only no-train profiles.
+    pub no_train: bool,
 }
 
 impl HubSelector {
     /// The reserved profile namespace of hub-level virtual models.
     pub const NAMESPACE: &'static str = "hub";
+    const FREE_AGENT: &'static str = "free-agent";
+    const FREE_AGENT_PRIVATE: &'static str = "free-agent-private";
     const NAMESPACE_SEPARATOR: char = '/';
     const PRESET_SEPARATOR: char = '-';
     // (preset, min context, min input). `long-input` comes first, so it never resolves as `long`.
@@ -45,7 +51,13 @@ impl HubSelector {
         else {
             return Ok(None);
         };
+        let (free_agent, no_train) = match name {
+            Self::FREE_AGENT => (true, false),
+            Self::FREE_AGENT_PRIVATE => (true, true),
+            _ => (false, false),
+        };
         let preset = Self::builtin_policy(name)
+            .or_else(|| free_agent.then(SmartAutoPolicy::default))
             .or_else(|| operator_presets.get(name).cloned())
             .ok_or_else(|| Self::unknown_name(name))?;
         let tier = preset.tier.unwrap_or_default();
@@ -58,6 +70,8 @@ impl HubSelector {
             name: name.to_string(),
             tier,
             policy,
+            free_agent,
+            no_train,
         }))
     }
 
