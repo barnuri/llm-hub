@@ -61,6 +61,14 @@ impl RetryPolicy {
         self
     }
 
+    /// A `hub/*` or `free/*` chain always moves on after a 429: a client `Retry-On` override
+    /// cannot send a rate limit to the client while another eligible model exists.
+    #[must_use]
+    pub fn with_rate_limit(mut self) -> RetryPolicy {
+        self.statuses.insert(429);
+        self
+    }
+
     pub fn should_retry_status(&self, status: u16) -> bool {
         if self.statuses.contains(&status) {
             return true;
@@ -187,6 +195,15 @@ mod tests {
         let policy = RetryPolicy::default().with_model_gone();
         assert!(policy.should_retry_status(404));
         assert!(!policy.should_retry_status(400));
+    }
+
+    #[test]
+    fn a_hub_chain_retries_429_even_when_retry_on_omits_it() {
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_RETRY_ON, HeaderValue::from_static("503"));
+        let policy = RetryPolicy::from_headers(&headers);
+        assert!(!policy.should_retry_status(429));
+        assert!(policy.with_rate_limit().should_retry_status(429));
     }
 
     #[test]

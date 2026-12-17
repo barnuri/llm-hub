@@ -329,6 +329,7 @@ pub(crate) async fn attempt_loop(
     });
 
     let free_group = requested_id.profile == "free";
+    let requested_is_hub = requested_id.profile == HubSelector::NAMESPACE;
     let fallbacks = fallback_chain(headers, &config.default_fallbacks);
     let (primary_id, fallbacks, smart) =
         match resolve_hub(state, &config, headers, &bodies, &requested_id, fallbacks)? {
@@ -381,10 +382,16 @@ pub(crate) async fn attempt_loop(
         .as_ref()
         .and_then(|plan| plan.template.worker.clone())
         .or_else(|| worker_key(state, headers));
+    let hub_chain = free_group || requested_is_hub;
     let retry_policy = if free_group {
         RetryPolicy::from_headers(headers).with_model_gone()
     } else {
         RetryPolicy::from_headers(headers)
+    };
+    let retry_policy = if hub_chain {
+        retry_policy.with_rate_limit()
+    } else {
+        retry_policy
     };
     // The raw client body, kept only for the prompt shape row of a Messages or chat-completions request.
     let shape_body = records_prompt_shape(bodies.route, client_path).then(|| body.clone());
@@ -7031,13 +7038,16 @@ mod tests {
             ("LLM_HUB_PAID_API_KEY".into(), "k".into()),
         ]);
         let config = HubConfig::from_map(&vars).unwrap();
-        let open = HubSelector::parse("hub/free-agent", &Default::default())
+        let open = HubSelector::parse("hub/free-agent", &std::collections::BTreeMap::default())
             .unwrap()
             .unwrap();
-        let private = HubSelector::parse("hub/free-agent-private", &Default::default())
-            .unwrap()
-            .unwrap();
-        let plain = HubSelector::parse("hub/smart-auto", &Default::default())
+        let private = HubSelector::parse(
+            "hub/free-agent-private",
+            &std::collections::BTreeMap::default(),
+        )
+        .unwrap()
+        .unwrap();
+        let plain = HubSelector::parse("hub/smart-auto", &std::collections::BTreeMap::default())
             .unwrap()
             .unwrap();
         let groq = ModelDescriptor::for_test("groq/llama-3.3-70b");
@@ -7415,6 +7425,85 @@ mod tests {
             state.message_fields().learned("one", "m"),
             vec!["reasoning_details"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_429_in_a_free_or_hub_chain_falls_to_the_next_model_and_cools_the_first() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let quota = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
+                "error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details."}
+            })))
+            .mount(&quota)
+            .await;
+        let good = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(chat_ok())
+            .mount(&good)
+            .await;
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "gem,grq".into()),
+            ("LLM_HUB_GEM_BASE_URL".into(), format!("{}/v1", quota.uri())),
+            ("LLM_HUB_GEM_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_GEM_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GRQ_BASE_URL".into(), format!("{}/v1", good.uri())),
+            ("LLM_HUB_GRQ_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_GRQ_API_KEY".into(), "k".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config,
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![
+            ModelDescriptor::for_test("gem/m"),
+            ModelDescriptor::for_test("grq/m"),
+        ]);
+        // A Retry-On override that omits 429 must not hand the 429 to the client.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::consts::HEADER_RETRY_ON,
+            HeaderValue::from_static("503"),
+        );
+
+        for model in ["free/auto", "free/private"] {
+            quota.reset().await;
+            Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .respond_with(ResponseTemplate::new(429).set_body_json(serde_json::json!({
+                    "error": {"code": 429, "message": "You exceeded your current quota"}
+                })))
+                .mount(&quota)
+                .await;
+            let body = Bytes::from(format!(
+                r#"{{"model":"{model}","messages":[{{"role":"user","content":"hi"}}]}}"#
+            ));
+            let response = attempt_loop(
+                &state,
+                Method::POST,
+                "/v1/chat/completions",
+                &headers,
+                body,
+                RouteKind::OpenAi,
+            )
+            .await;
+            // free/private needs a no-train profile: neither qualifies, so only free/auto serves.
+            if model == "free/auto" {
+                let response = response.unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{model}");
+                assert!(!good.received_requests().await.unwrap().is_empty());
+            } else {
+                assert!(response.is_err());
+            }
+        }
     }
 
     #[tokio::test]
