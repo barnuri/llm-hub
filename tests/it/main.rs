@@ -24,5 +24,6 @@ mod models_aggregation;
 mod proxy_fallback;
 mod quota_routing;
 mod review_routing;
+mod session_path;
 mod smart_auto_e2e;
 mod transforms;

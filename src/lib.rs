@@ -850,6 +850,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::resolve_error_group))
         .routes(routes!(sessions::list))
         .routes(routes!(sessions::detail))
+        .routes(routes!(sessions::detail_by_id))
         .routes(routes!(compactions::list))
         .routes(routes!(admin::insights))
         .routes(routes!(admin::insights_pick))
@@ -900,7 +901,7 @@ fn build_router_with(state: AppState, ext_routes: Option<Router>) -> Router {
         .routes(routes!(routes::admin::build_info))
         .split_for_parts();
     let phases_state = state.clone();
-    Router::new()
+    let app = Router::new()
         .merge(health)
         .merge(protected)
         .fallback(routes::ui::serve)
@@ -908,7 +909,13 @@ fn build_router_with(state: AppState, ext_routes: Option<Router>) -> Router {
         .layer(middleware::from_fn_with_state(
             phases_state,
             services::extension_http::run_phases,
-        ))
+        ));
+    // The session route sits outside the layers: its target runs them on the rewritten `/v1` path.
+    let target = app.clone();
+    app.route(
+        routes::session_path::ROUTE,
+        any(move |req: axum::extract::Request| routes::session_path::forward(target.clone(), req)),
+    )
 }
 
 fn open_store(config: &HubConfig) -> Result<Option<Store>, String> {

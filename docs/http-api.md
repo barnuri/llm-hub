@@ -23,6 +23,7 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/v1/messages` | Anthropic Messages. See [Anthropic Messages](anthropic-messages.md). | key |
 | POST | `/v1/messages/count_tokens` | Token count. Native Copilot Claude models only. | key |
 | any | `/v1/*` (other paths) | Forwarded to the profile the body's `model` names, for example `/v1/audio/transcriptions`. | key |
+| any | `/s/{session}/v1/*` | Serves exactly like `/v1/*`, including `/v1/models`. `{session}` acts as the `x-llm-hub-session-id` header when the request has none. 400 when `{session}` is not 1–128 ASCII letters, digits, `.`, `_` or `-`. See [Sessions in the path](#sessions-in-the-path). | key |
 | GET | `/api/profiles` | Profiles, with `managed` and `running` flags. | key |
 | POST | `/api/profiles` | Create or update a profile in `.env`. | key |
 | DELETE | `/api/profiles/{name}` | Delete a profile from `.env`. | key |
@@ -60,6 +61,9 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/api/notifications/desktop/test` | Send a test popup. | key |
 | POST | `/api/notifications/desktop/confirm` | Record that the test popup showed. | key |
 | POST | `/api/notifications/desktop/fix/{step_id}` | Run a runnable fix step, such as opening the OS notification settings. | key |
+| GET | `/api/sessions` | Coding-agent sessions with cost. Query: `range` (`today`, `1d`, `7d` default, `30d`, `all`). Needs the sqlite store. | key |
+| GET | `/api/sessions/{worker}` | One session by its worker key: `summary` (with `cost_usd`), prompt series, compactions, cache causes. Query: `range`. 404 when the range has no rows. | key |
+| GET | `/api/sessions/by-id/{session}` | The same detail, by the raw session id the client sent. The hub derives the worker key from it. Query: `range`. 404 when the range has no rows. | key |
 | GET | `/api/insights` | Model rankings. See [Insights](usage-and-insights.md#insights). | key |
 | GET | `/api/insights/pick` | Best model. See [Insights](usage-and-insights.md#insights). | key |
 | GET | `/api/insights/report` | Insights as one document for agents. | key |
@@ -130,6 +134,14 @@ response text fields are rejected.
 The hub stores `traceparent` and `X-LLM-Hub-Task` with the request row. It does not forward either
 header to the upstream. Request rows also record the serving provider's data policy and stable
 provider name.
+
+## Sessions in the path
+
+A client that cannot send custom headers, such as Freehand, can put its session in the base URL:
+`http://127.0.0.1:8888/s/<session>/v1`. The hub serves `/s/<session>/v1/<path>` as
+`/v1/<path>` and uses `<session>` as `x-llm-hub-session-id` when the request has no such header.
+`x-claude-code-session-id` still wins over both. The hub never forwards the session upstream.
+Read the session's cost with `GET /api/sessions/by-id/<session>`: `summary.cost_usd`.
 
 ## Provider setup responses
 

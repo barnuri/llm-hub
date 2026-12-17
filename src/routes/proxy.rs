@@ -2647,8 +2647,12 @@ fn claude_code_session_id(headers: &HeaderMap) -> Option<String> {
         .get(HEADER_CLAUDE_CODE_SESSION_ID)
         .or_else(|| headers.get(crate::consts::HEADER_SESSION_ID))?
         .as_bytes();
+    valid_session_id(value).then(|| String::from_utf8_lossy(value).into_owned())
+}
+
+/// Whether `value` is a session id the hub keeps: `[A-Za-z0-9._-]{1,128}`.
+pub(crate) fn valid_session_id(value: &[u8]) -> bool {
     valid_identifier(value, CLAUDE_CODE_SESSION_ID_MAX_LEN)
-        .then(|| String::from_utf8_lossy(value).into_owned())
 }
 
 fn valid_identifier(value: &[u8], max_len: usize) -> bool {

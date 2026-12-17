@@ -37,6 +37,36 @@ proxy_doc!(proxy_put, put, "Pass-through PUT to the upstream");
 proxy_doc!(proxy_patch, patch, "Pass-through PATCH to the upstream");
 proxy_doc!(proxy_delete, delete, "Pass-through DELETE to the upstream");
 
+const SESSION_PATH_DESCRIPTION: &str = "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. \
+`{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. \
+The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.";
+
+/// Documents one HTTP method of the path-scoped session route. Handler: `routes::session_path::forward`.
+macro_rules! session_path_doc {
+    ($name:ident, $method:ident, $summary:literal) => {
+        #[utoipa::path($method, path = "/s/{session}/v1/{rest}", tag = "proxy", summary = $summary,
+            description = SESSION_PATH_DESCRIPTION,
+            params(
+                ("session" = String, Path, description = "Session id, `[A-Za-z0-9._-]{1,128}`."),
+                ("rest" = String, Path, description = "Rest of the `/v1/` path, for example `chat/completions`. May contain slashes.")
+            ),
+            responses(
+                (status = 200, description = "What the same `/v1/{rest}` request returns.", content((Object = "application/json"), (String = "text/event-stream"))),
+                (status = 400, description = "Invalid session id, or what `/v1/{rest}` answers with 400.", body = ErrorBody),
+                (status = 401, description = "Missing or invalid hub key.", body = ErrorBody),
+                (status = 502, description = "Every attempt failed.", body = ErrorBody)
+            ))]
+        #[allow(dead_code, reason = "Exists only to carry the OpenAPI attribute")]
+        pub fn $name() {}
+    };
+}
+
+session_path_doc!(session_get, get, "Session-scoped /v1 GET");
+session_path_doc!(session_post, post, "Session-scoped /v1 POST");
+session_path_doc!(session_put, put, "Session-scoped /v1 PUT");
+session_path_doc!(session_patch, patch, "Session-scoped /v1 PATCH");
+session_path_doc!(session_delete, delete, "Session-scoped /v1 DELETE");
+
 struct HubSecurity;
 
 impl Modify for HubSecurity {
@@ -78,7 +108,7 @@ Auth: when `LLM_HUB_MASTER_KEY` is set or a hub API key exists, every `/v1/*`, `
 Headless: with `LLM_HUB_HEADLESS=true` the hub reads configuration from its process environment only. Config writes under `/api/*` return 403.",
         license(name = "MIT", identifier = "MIT"),
     ),
-    paths(crate::routes::admin::healthz, crate::routes::proxy::get_model_by_id, proxy_get, proxy_post, proxy_put, proxy_patch, proxy_delete),
+    paths(crate::routes::admin::healthz, crate::routes::proxy::get_model_by_id, proxy_get, proxy_post, proxy_put, proxy_patch, proxy_delete, session_get, session_post, session_put, session_patch, session_delete),
     components(schemas(
         ErrorBody,
         ErrorDetail,

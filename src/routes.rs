@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod opencode;
 pub mod profile_usage;
 pub mod proxy;
+pub mod session_path;
 pub mod sessions;
 pub mod smart_auto;
 pub mod ui;

@@ -220,6 +220,8 @@ Sources read on 2026-12-15: the [docs site](https://microsoft.github.io/FreeHand
   harness. Free hub models are weaker: pick a frontier model (for example `llm-hub freehand copilot/claude-opus-5-5`),
   not `hub/smart-auto-*` on a free chain.
 - `llm-hub bench` does not include Freehand in its default harness set.
+- Freehand sends no session id. To attribute a run, set its `api_base` to `<hub>/s/<session>/v1`, then read
+  `GET /api/sessions/by-id/<session>`. See [Sessions in the path](http-api.md#sessions-in-the-path).
 
 ## A shell wrapper
 

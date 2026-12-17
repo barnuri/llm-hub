@@ -7,6 +7,7 @@ use crate::dependencies::state::AppState;
 use crate::routes::admin::since_for_range;
 use crate::schemas::app_error::AppError;
 use crate::schemas::error_body::ErrorBody;
+use crate::schemas::scope_kind::ScopeKind;
 use crate::schemas::session_detail::SessionDetail;
 use crate::schemas::session_list::SessionList;
 use crate::services::pricing::PricingBook;
@@ -44,6 +45,24 @@ pub async fn detail(
     State(state): State<AppState>,
     Path(worker): Path<String>,
     Query(query): Query<SessionsQuery>,
+) -> Result<Json<SessionDetail>, AppError> {
+    worker_detail(state, worker, query).await
+}
+
+#[utoipa::path(get, path = "/api/sessions/by-id/{session}", tag = "sessions", summary = "Session detail by raw session id", description = "The same detail as `GET /api/sessions/{worker}`, for the worker key the hub derives from the raw session id that the client sent (`x-llm-hub-session-id`, `x-claude-code-session-id`, or the `/s/{session}/v1/` path). `summary.cost_usd` is the session's cost.", params(("session" = String, Path, description = "Raw session id"), SessionsQuery), responses((status = 200, description = "One session", body = Object), (status = 404, description = "Not found.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn detail_by_id(
+    State(state): State<AppState>,
+    Path(session): Path<String>,
+    Query(query): Query<SessionsQuery>,
+) -> Result<Json<SessionDetail>, AppError> {
+    let worker = state.selection_log().scope_key(ScopeKind::Worker, &session);
+    worker_detail(state, worker, query).await
+}
+
+async fn worker_detail(
+    state: AppState,
+    worker: String,
+    query: SessionsQuery,
 ) -> Result<Json<SessionDetail>, AppError> {
     let range = query
         .range
@@ -159,5 +178,44 @@ mod tests {
         )
         .await;
         assert!(matches!(detailed, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn by_id_reads_the_worker_the_session_id_hashes_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_store(temp_sqlite_store(&dir));
+        let worker = state
+            .selection_log()
+            .scope_key(ScopeKind::Worker, "raw-session-1");
+        let Some(Store::Sqlite(connection)) = state.store() else {
+            panic!("expected sqlite store");
+        };
+        connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out, client, worker)
+                 VALUES (?1, 'profile/model', 'profile', 200, 1, 100, 10, 'freehand', ?2)",
+                rusqlite::params![i64::try_from(now_ms()).unwrap(), worker],
+            )
+            .unwrap();
+
+        let found = detail_by_id(
+            State(state.clone()),
+            Path("raw-session-1".into()),
+            Query(SessionsQuery::default()),
+        )
+        .await
+        .unwrap();
+        let missing = detail_by_id(
+            State(state),
+            Path("raw-session-2".into()),
+            Query(SessionsQuery::default()),
+        )
+        .await;
+
+        assert_eq!(found.0.summary.worker, worker);
+        assert_eq!(found.0.summary.requests, 1);
+        assert!(matches!(missing, Err(AppError::NotFound(_))));
     }
 }
