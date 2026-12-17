@@ -9,16 +9,17 @@ use axum::response::{IntoResponse, Response};
 use tower::ServiceExt;
 
 use crate::consts::HEADER_SESSION_ID;
-use crate::routes::proxy::valid_session_id;
 use crate::schemas::app_error::AppError;
+use crate::services::session_source::{self, HEADER_CLAUDE_CODE_SESSION_ID};
 
 /// The route that carries a session in the path. `rest` is everything after `/v1/`.
 pub const ROUTE: &str = "/s/{session}/v1/{*rest}";
 
 const PREFIX: &str = "/s/";
 
-/// Rewrites `/s/{session}/v1/...` to `/v1/...`, sets the session header when the caller did
-/// not, and serves the request with `target`. Answers 400 when `{session}` is not a valid id.
+/// Rewrites `/s/{session}/v1/...` to `/v1/...`, sets the session header when the caller sent
+/// neither session header, and serves the request with `target`. Answers 400 when `{session}`
+/// is not a valid id.
 pub async fn forward(target: Router, req: Request) -> Response {
     match rewrite(req) {
         Ok(req) => match target.oneshot(req).await {
@@ -35,9 +36,10 @@ fn rewrite(mut req: Request) -> Result<Request, AppError> {
     let mut parts = req.uri().clone().into_parts();
     parts.path_and_query = Some(v1_path);
     *req.uri_mut() = Uri::from_parts(parts).map_err(|_| invalid_session())?;
-    req.headers_mut()
-        .entry(HEADER_SESSION_ID)
-        .or_insert(session);
+    let headers = req.headers_mut();
+    if !headers.contains_key(HEADER_CLAUDE_CODE_SESSION_ID) {
+        headers.entry(HEADER_SESSION_ID).or_insert(session);
+    }
     Ok(req)
 }
 
@@ -48,7 +50,7 @@ fn split(uri: &Uri) -> Result<(&str, PathAndQuery), AppError> {
         .strip_prefix(PREFIX)
         .ok_or_else(invalid_session)?;
     let (session, tail) = rest.split_once('/').ok_or_else(invalid_session)?;
-    if !valid_session_id(session.as_bytes()) || !tail.starts_with("v1/") {
+    if !session_source::valid(session.as_bytes()) || !tail.starts_with("v1/") {
         return Err(invalid_session());
     }
     let v1_path = match uri.query() {
@@ -118,6 +120,20 @@ mod tests {
     async fn explicit_header_wins_over_the_path() {
         let (_, body) = call("/s/run-1/v1/responses", Some("from-header")).await;
         assert_eq!(body, "/v1/responses from-header");
+    }
+
+    #[tokio::test]
+    async fn claude_code_header_keeps_the_path_session_out() {
+        let req = Request::builder()
+            .uri("/s/run-1/v1/messages")
+            .header(HEADER_CLAUDE_CODE_SESSION_ID, "cc-1")
+            .body(Body::empty())
+            .unwrap();
+        let response = forward(echo_target(), req).await;
+        let body = axum::body::to_bytes(response.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        assert_eq!(body, "/v1/messages -");
     }
 
     #[tokio::test]

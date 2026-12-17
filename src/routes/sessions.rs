@@ -12,6 +12,7 @@ use crate::schemas::session_detail::SessionDetail;
 use crate::schemas::session_list::SessionList;
 use crate::services::pricing::PricingBook;
 use crate::services::session_insights;
+use crate::services::session_source;
 use crate::services::store::{Store, now_ms};
 
 const DEFAULT_SESSIONS_RANGE: &str = "7d";
@@ -49,12 +50,15 @@ pub async fn detail(
     worker_detail(state, worker, query).await
 }
 
-#[utoipa::path(get, path = "/api/sessions/by-id/{session}", tag = "sessions", summary = "Session detail by raw session id", description = "The same detail as `GET /api/sessions/{worker}`, for the worker key the hub derives from the raw session id that the client sent (`x-llm-hub-session-id`, `x-claude-code-session-id`, or the `/s/{session}/v1/` path). `summary.cost_usd` is the session's cost.", params(("session" = String, Path, description = "Raw session id"), SessionsQuery), responses((status = 200, description = "One session", body = Object), (status = 404, description = "Not found.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+#[utoipa::path(get, path = "/api/sessions/by-id/{session}", tag = "sessions", summary = "Session detail by raw session id", description = "The same detail as `GET /api/sessions/{worker}`, for the worker key the hub derives from the raw session id that the client sent (any source in the HTTP API doc's session sources, such as `x-llm-hub-session-id`, `x-session-id`, the `/s/{session}/v1/` path or body `prompt_cache_key`). An id outside `[A-Za-z0-9._-]{1,128}` is hashed the same way the proxy hashes it. `summary.cost_usd` is the session's cost.", params(("session" = String, Path, description = "Raw session id"), SessionsQuery), responses((status = 200, description = "One session", body = Object), (status = 404, description = "Not found.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn detail_by_id(
     State(state): State<AppState>,
     Path(session): Path<String>,
     Query(query): Query<SessionsQuery>,
 ) -> Result<Json<SessionDetail>, AppError> {
+    let Some(session) = session_source::normalize(session.as_bytes()) else {
+        return Err(AppError::NotFound("no such session".into()));
+    };
     let worker = state.selection_log().scope_key(ScopeKind::Worker, &session);
     worker_detail(state, worker, query).await
 }
@@ -217,5 +221,42 @@ mod tests {
         assert_eq!(found.0.summary.worker, worker);
         assert_eq!(found.0.summary.requests, 1);
         assert!(matches!(missing, Err(AppError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn by_id_hashes_an_odd_id_like_the_proxy_and_404s_an_over_long_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state_with_store(temp_sqlite_store(&dir));
+        let hashed = session_source::normalize(b"qwen-code:ses 1").unwrap();
+        let worker = state.selection_log().scope_key(ScopeKind::Worker, &hashed);
+        let Some(Store::Sqlite(connection)) = state.store() else {
+            panic!("expected sqlite store");
+        };
+        connection
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO requests (ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out, client, worker)
+                 VALUES (?1, 'profile/model', 'profile', 200, 1, 100, 10, 'qwen', ?2)",
+                rusqlite::params![i64::try_from(now_ms()).unwrap(), worker],
+            )
+            .unwrap();
+
+        let found = detail_by_id(
+            State(state.clone()),
+            Path("qwen-code:ses 1".into()),
+            Query(SessionsQuery::default()),
+        )
+        .await
+        .unwrap();
+        let too_long = detail_by_id(
+            State(state),
+            Path("x".repeat(5000)),
+            Query(SessionsQuery::default()),
+        )
+        .await;
+
+        assert_eq!(found.0.summary.worker, worker);
+        assert!(matches!(too_long, Err(AppError::NotFound(_))));
     }
 }

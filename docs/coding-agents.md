@@ -114,11 +114,13 @@ For `opencode run`, the launcher can reuse a shared service that already has a p
 this hub. It passes `run -m <provider>/<model>`. Profile filters, non-tier Smart Auto flags,
 or an explicit server keep the private-server path. TUI launches do not use `-m`.
 
-Opencode sends no session id of its own. The server plugin
+Opencode 2.5 sends its session id in `x-session-id`, `x-session-affinity` and
+`x-opencode-session` on every request, and the hub reads them (see
+[Session sources](http-api.md#session-sources)), so Smart Auto keeps per-session state and the
+status line reads `/api/smart-auto/current?session=<id>`. The optional server plugin
 `~/.config/opencode/plugins/llm-hub-session.ts` adds `x-llm-hub-session-id: <opencode session
-id>` to every `llm-hub` request. The hub reads it as it reads `x-claude-code-session-id`, so
-Smart Auto keeps per-session state, and the status line reads
-`/api/smart-auto/current?session=<id>`. The hub never forwards the header upstream.
+id>` to every `llm-hub` request, which the hub reads first. The hub never forwards that header
+upstream.
 
 ## llm-hub copilot-cli
 
@@ -221,7 +223,7 @@ Sources read on 2026-12-15: the [docs site](https://microsoft.github.io/FreeHand
   not `hub/smart-auto-*` on a free chain.
 - `llm-hub bench` does not include Freehand in its default harness set.
 - Freehand sends no session id. To attribute a run, set its `api_base` to `<hub>/s/<session>/v1`, then read
-  `GET /api/sessions/by-id/<session>`. See [Sessions in the path](http-api.md#sessions-in-the-path).
+  `GET /api/sessions/by-id/<session>`. See [Session sources](http-api.md#session-sources).
 
 ## A shell wrapper
 

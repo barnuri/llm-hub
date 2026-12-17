@@ -23,7 +23,7 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/v1/messages` | Anthropic Messages. See [Anthropic Messages](anthropic-messages.md). | key |
 | POST | `/v1/messages/count_tokens` | Token count. Native Copilot Claude models only. | key |
 | any | `/v1/*` (other paths) | Forwarded to the profile the body's `model` names, for example `/v1/audio/transcriptions`. | key |
-| any | `/s/{session}/v1/*` | Serves exactly like `/v1/*`, including `/v1/models`. `{session}` acts as the `x-llm-hub-session-id` header when the request has none. 400 when `{session}` is not 1–128 ASCII letters, digits, `.`, `_` or `-`. See [Sessions in the path](#sessions-in-the-path). | key |
+| any | `/s/{session}/v1/*` | Serves exactly like `/v1/*`, including `/v1/models`. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither session header. 400 when `{session}` is not 1–128 ASCII letters, digits, `.`, `_` or `-`. See [Session sources](#session-sources). | key |
 | GET | `/api/profiles` | Profiles, with `managed` and `running` flags. | key |
 | POST | `/api/profiles` | Create or update a profile in `.env`. | key |
 | DELETE | `/api/profiles/{name}` | Delete a profile from `.env`. | key |
@@ -135,13 +135,41 @@ The hub stores `traceparent` and `X-LLM-Hub-Task` with the request row. It does 
 header to the upstream. Request rows also record the serving provider's data policy and stable
 provider name.
 
-## Sessions in the path
+## Session sources
+
+The hub names a request's session from the first source that has one. Request rows, session
+insights and Smart Auto use it. Most harnesses need no setup, because they already send one of
+these:
+
+| Order | Source | Sent by |
+|---|---|---|
+| 1 | `x-llm-hub-session-id` header | The opencode `llm-hub-session` plugin, your own client |
+| 2 | `x-claude-code-session-id` header | Claude Code |
+| 3 | The `/s/<session>/v1/` path, see below | A client whose base URL you set per run |
+| 4 | `x-session-id`, `x-session-affinity`, `x-opencode-session` headers | opencode, Kilo, Crush |
+| 5 | `session-id`, `session_id` headers | Codex CLI, pi on the Responses API |
+| 6 | `x-grok-session-id`, `x-grok-conv-id` headers | Grok Build |
+| 7 | Body `session_id`, `prompt_cache_key`, `metadata.session_id` | Codex CLI, pi, Goose and Qwen Code on the Responses API |
+| 8 | Body `metadata.user_id`, the session part | Claude Code (a JSON string with `session_id`, or `user_..._session_<id>`) |
+| 9 | Body `user` | OpenAI clients that set it |
+
+A value of 1-128 ASCII letters, digits, `.`, `_` or `-` is kept as sent. Any other value of up to
+4096 bytes becomes `h-` and 32 hex characters of its SHA-256, so it still names one session.
+Body fields are read from the JSON body the hub parses anyway. A body above the replay cap streams
+through unparsed, so only headers name its session. The hub never forwards
+`x-llm-hub-session-id` upstream. The other headers and body fields pass through unchanged.
+
+### Sessions in the path
 
 A client that cannot send custom headers, such as Freehand, can put its session in the base URL:
 `http://127.0.0.1:8888/s/<session>/v1`. The hub serves `/s/<session>/v1/<path>` as
-`/v1/<path>` and uses `<session>` as `x-llm-hub-session-id` when the request has no such header.
-`x-claude-code-session-id` still wins over both. The hub never forwards the session upstream.
-Read the session's cost with `GET /api/sessions/by-id/<session>`: `summary.cost_usd`.
+`/v1/<path>` and uses `<session>` as `x-llm-hub-session-id` when the request has neither
+`x-llm-hub-session-id` nor `x-claude-code-session-id`. A static config file shares one path for
+every run, so all its runs land in one session: set the path per run (a launcher or an
+orchestrator), not in a saved setup.
+
+Read a session's cost with `GET /api/sessions/by-id/<session>`: `summary.cost_usd`. The route
+applies the same hash to an id outside the kept form.
 
 ## Provider setup responses
 
