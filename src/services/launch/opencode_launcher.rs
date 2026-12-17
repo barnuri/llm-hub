@@ -366,7 +366,7 @@ mod tests {
             json!({
                 "hub/smart-auto-balance": {"name": "Smart Auto (Balance) (recommended)"},
                 "copilot/claude-opus-5-5": {
-
+                    "name": "copilot/claude-opus-5-5 · $4/$20",
                     "cost": {"input": 4.0, "output": 20.0},
                     "attachment": true,
                 },
@@ -406,7 +406,13 @@ mod tests {
 
         let models = config_of(&spec_for(&[], &catalog))["provider"]["llm-hub"]["models"].clone();
 
-        assert_eq!(models, json!({"llama_swap/qwen": {}, "llmgw/pegasus": {}}));
+        assert_eq!(
+            models,
+            json!({
+                "llama_swap/qwen": {"name": "llama_swap/qwen · $0/$0"},
+                "llmgw/pegasus": {"name": "llmgw/pegasus · $0/$7.5"},
+            })
+        );
     }
 
     #[test]

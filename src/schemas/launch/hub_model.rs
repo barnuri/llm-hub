@@ -103,8 +103,9 @@ impl HubModel {
     }
 
     /// The picker label: the hub's display name for a Smart Auto (`hub/smart-auto-*`) selector, and the full model id for
-    /// every other model, with " (recommended)" on the hub's recommended entry. Model ids are
-    /// unique, so a 1M variant never shares a label with its base model.
+    /// every other model. The label ends with " (recommended)" on the hub's recommended entry, then
+    /// with the rates (" · $4/$20") when the hub lists a price. Model ids are unique, so a 1M
+    /// variant never shares a label with its base model.
     #[must_use]
     pub fn picker_label(&self) -> String {
         let name = self
@@ -112,11 +113,15 @@ impl HubModel {
             .as_deref()
             .filter(|_| self.id.starts_with("hub/smart-auto-"))
             .unwrap_or(&self.id);
+        let mut label = name.to_string();
         if self.recommended {
-            format!("{name} (recommended)")
-        } else {
-            name.to_string()
+            label.push_str(" (recommended)");
         }
+        if let Some(price) = &self.price {
+            label.push_str(" · ");
+            label.push_str(&price.picker_rates());
+        }
+        label
     }
 
     /// Whether the model takes image and PDF attachments.
@@ -207,7 +212,7 @@ mod tests {
             "Smart Auto (Balance) (recommended)"
         );
         assert!(!models[0].takes_attachments());
-        assert_eq!(models[1].picker_label(), "copilot/claude-opus-5-5");
+        assert_eq!(models[1].picker_label(), "copilot/claude-opus-5-5 · $4/$20");
         assert!(models[1].takes_attachments());
         assert_eq!(models[1].price(), Some(&HubModelPrice::new(4.0, 20.0)));
     }

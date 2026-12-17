@@ -35,6 +35,12 @@ impl HubModelPrice {
         })
     }
 
+    /// The rates as the picker shows them: `$4/$20` for USD per one million input and output tokens.
+    #[must_use]
+    pub fn picker_rates(&self) -> String {
+        format!("${}/${}", self.input, self.output)
+    }
+
     /// True when the input rate is zero, which opencode's model picker counts as a free model.
     #[must_use]
     pub fn has_free_input(&self) -> bool {
@@ -58,6 +64,12 @@ impl HubModelPrice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_rates_print_input_and_output_without_trailing_zeros() {
+        assert_eq!(HubModelPrice::new(4.0, 20.0).picker_rates(), "$4/$20");
+        assert_eq!(HubModelPrice::new(0.1, 0.5).picker_rates(), "$0.1/$0.5");
+    }
 
     #[test]
     fn full_price_maps_every_rate_to_the_opencode_cost() {
