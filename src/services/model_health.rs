@@ -281,6 +281,14 @@ impl ModelHealth {
         view
     }
 
+    /// True while `profile` is cooled as a whole, for example out of credits.
+    #[must_use]
+    pub fn profile_cooled(&self, profile: &str, now: Instant) -> bool {
+        self.lock_profiles()
+            .get(profile)
+            .is_some_and(|cooldown| cooldown.until > now)
+    }
+
     /// The profiles cooled now, the longest wait first.
     #[must_use]
     pub fn profile_report(&self, now: Instant) -> Vec<ProfileCooldownRow> {
