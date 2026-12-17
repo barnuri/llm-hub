@@ -7081,6 +7081,43 @@ mod tests {
     }
 
     #[test]
+    fn free_private_and_auto_skip_every_unusable_state_and_serve_only_probed_models() {
+        use crate::services::model_probe::ProbeState;
+        for bad in [
+            ProbeState::NotEntitled,
+            ProbeState::Auth,
+            ProbeState::Balance,
+        ] {
+            let (config, state, _dir) = gemini_and_groq_state();
+            record(&state, "groq/llama-3.3-70b", bad);
+            let none = resolve_free_group(
+                &state,
+                &config,
+                &ModelId::parse("free/private").unwrap(),
+                vec![],
+            );
+            assert!(matches!(
+                none,
+                Err(AppError::Rejected(StatusCode::SERVICE_UNAVAILABLE, _))
+            ));
+            let (primary, fallbacks) = resolve_auto(&config, &state);
+            assert_eq!(primary, "gemini/models/gemini-2.5-flash");
+            assert!(fallbacks.is_empty());
+        }
+        let (config, state, _dir) = gemini_and_groq_state();
+        record(&state, "groq/llama-3.3-70b", ProbeState::Works);
+        let Ok(HubResolution::Resolved { primary, .. }) = resolve_free_group(
+            &state,
+            &config,
+            &ModelId::parse("free/private").unwrap(),
+            vec![],
+        ) else {
+            panic!("free/private did not resolve");
+        };
+        assert_eq!(primary.qualified(), "groq/llama-3.3-70b");
+    }
+
+    #[test]
     fn free_auto_puts_a_verified_model_before_an_unprobed_one_of_a_better_provider() {
         use crate::services::model_probe::ProbeState;
         let (config, state, _dir) = gemini_and_groq_state();
