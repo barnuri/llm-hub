@@ -121,6 +121,10 @@ jobs:
     needs: tag
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # One release step at a time, so two runs cannot both read the old Latest and race to replace it.
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
@@ -139,13 +143,17 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.tag.outputs.version }}
-        # A late run for an older commit must not take the Latest label that the updater follows.
+        # The updater follows the Latest label. A release takes it when its version is higher than the
+        # current Latest: versions follow merge order (commit count), so a late run for an older commit
+        # never takes it, and a burst of merges no longer leaves Latest on an old release until the run
+        # for the newest master commit ends (or forever, when that run fails).
         run: |
           gh release create "$TAG" assets/* \
             --repo "${{ github.repository }}" --target "${{ github.sha }}" \
             --title "$TAG" --generate-notes --latest=false
-          head=$(gh api "repos/${{ github.repository }}/commits/master" --jq .sha)
-          if [ "$head" = "${{ github.sha }}" ]; then
+          current=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || echo v0.0.0)
+          newest=$(printf '%s\n%s\n' "${current#v}" "${TAG#v}" | sort -V | tail -1)
+          if [ "$newest" = "${TAG#v}" ] && [ "$current" != "$TAG" ]; then
             gh release edit "$TAG" --repo "${{ github.repository }}" --latest
           fi
 
