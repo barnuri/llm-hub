@@ -1149,6 +1149,7 @@ fn resolve_hub(
     if let Some(profiles) = &profiles {
         pool.retain(|descriptor| profiles.allows(&descriptor.qualified_id));
     }
+    pool.retain(|descriptor| free_agent_admits(config, &selector, descriptor));
     // Models that just failed, or whose quota is used up, sit out. When that would leave nothing,
     // the pool stays whole: a model that may fail beats a certain 400.
     let live = SmartAutoLive::collect(
@@ -1435,6 +1436,32 @@ fn resolve_free_group(
 /// The policy of a `hub/*` turn: rules, then the selector, then the caller's headers. A tier
 /// header overrides the tier the selector names; every other header only tightens. The models
 /// of a `KIND=local` profile stay out unless an allow glob names them, so a turn never starts one.
+/// For `hub/free-agent` and `hub/free-agent-private`: a free provider's model that fits a coding
+/// worker (tool calling not refused, 32k context, not on the deny list); private also needs a
+/// no-train profile. Every other selector admits all.
+pub(crate) fn free_agent_admits(
+    config: &HubConfig,
+    selector: &HubSelector,
+    descriptor: &ModelDescriptor,
+) -> bool {
+    if !selector.free_agent {
+        return true;
+    }
+    let Some((profile_name, model)) = descriptor.qualified_id.split_once('/') else {
+        return false;
+    };
+    let Some(profile) = config.profile(profile_name) else {
+        return false;
+    };
+    profile.enabled
+        && profile.provider.is_some()
+        && !profile.keys().is_empty()
+        && (!selector.no_train
+            || profile.data_policy == crate::services::data_policy::DataPolicy::NoTrain)
+        && profile.offers_free_group_model(model)
+        && crate::services::free_eligibility::fits_worker(descriptor)
+}
+
 pub(crate) fn hub_policy(
     config: &HubConfig,
     rules: &LoadedRules,
@@ -6922,6 +6949,61 @@ mod tests {
             "choices": [{"message": {"role": "assistant", "content": "ok"}}],
             "usage": {"prompt_tokens": 1, "completion_tokens": 1}
         }))
+    }
+
+    #[test]
+    fn free_agent_selectors_admit_only_free_task_capable_models() {
+        use crate::schemas::model_descriptor::ModelDescriptor;
+        let vars = HashMap::from([
+            (
+                "LLM_HUB_PROFILES".to_string(),
+                "groq,gemini,paid".to_string(),
+            ),
+            (
+                "LLM_HUB_GROQ_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_GROQ_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_GROQ_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GROQ_DATA_POLICY".into(), "no-train".into()),
+            (
+                "LLM_HUB_GEMINI_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_GEMINI_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_GEMINI_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GEMINI_DATA_POLICY".into(), "may-train".into()),
+            (
+                "LLM_HUB_PAID_BASE_URL".into(),
+                "http://127.0.0.1:9/v1".into(),
+            ),
+            ("LLM_HUB_PAID_API_KEY".into(), "k".into()),
+        ]);
+        let config = HubConfig::from_map(&vars).unwrap();
+        let open = HubSelector::parse("hub/free-agent", &Default::default())
+            .unwrap()
+            .unwrap();
+        let private = HubSelector::parse("hub/free-agent-private", &Default::default())
+            .unwrap()
+            .unwrap();
+        let plain = HubSelector::parse("hub/smart-auto", &Default::default())
+            .unwrap()
+            .unwrap();
+        let groq = ModelDescriptor::for_test("groq/llama-3.3-70b");
+        let gemini = ModelDescriptor::for_test("gemini/gemini-2.5-flash");
+        let paid = ModelDescriptor::for_test("paid/big");
+        let no_tools = ModelDescriptor {
+            tool_support: Some(false),
+            ..ModelDescriptor::for_test("groq/x")
+        };
+
+        assert!(free_agent_admits(&config, &open, &groq));
+        assert!(free_agent_admits(&config, &open, &gemini));
+        assert!(!free_agent_admits(&config, &open, &paid));
+        assert!(!free_agent_admits(&config, &open, &no_tools));
+        assert!(free_agent_admits(&config, &private, &groq));
+        assert!(!free_agent_admits(&config, &private, &gemini));
+        assert!(free_agent_admits(&config, &plain, &paid));
     }
 
     #[test]
