@@ -3867,7 +3867,7 @@
           "sessions"
         ],
         "summary": "Session detail by raw session id",
-        "description": "The same detail as `GET /api/sessions/{worker}`, for the worker key the hub derives from the raw session id that the client sent (`x-llm-hub-session-id`, `x-claude-code-session-id`, or the `/s/{session}/v1/` path). `summary.cost_usd` is the session's cost.",
+        "description": "The same detail as `GET /api/sessions/{worker}`, for the worker key the hub derives from the raw session id that the client sent (any source in the HTTP API doc's session sources, such as `x-llm-hub-session-id`, `x-session-id`, the `/s/{session}/v1/` path or body `prompt_cache_key`). An id outside `[A-Za-z0-9._-]{1,128}` is hashed the same way the proxy hashes it. `summary.cost_usd` is the session's cost.",
         "operationId": "detail_by_id",
         "parameters": [
           {
@@ -4940,7 +4940,7 @@
           "proxy"
         ],
         "summary": "Session-scoped /v1 GET",
-        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
+        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
         "operationId": "session_get",
         "parameters": [
           {
@@ -5015,7 +5015,7 @@
           "proxy"
         ],
         "summary": "Session-scoped /v1 PUT",
-        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
+        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
         "operationId": "session_put",
         "parameters": [
           {
@@ -5090,7 +5090,7 @@
           "proxy"
         ],
         "summary": "Session-scoped /v1 POST",
-        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
+        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
         "operationId": "session_post",
         "parameters": [
           {
@@ -5165,7 +5165,7 @@
           "proxy"
         ],
         "summary": "Session-scoped /v1 DELETE",
-        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
+        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
         "operationId": "session_delete",
         "parameters": [
           {
@@ -5240,7 +5240,7 @@
           "proxy"
         ],
         "summary": "Session-scoped /v1 PATCH",
-        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
+        "description": "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. `{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.",
         "operationId": "session_patch",
         "parameters": [
           {

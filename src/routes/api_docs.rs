@@ -38,7 +38,7 @@ proxy_doc!(proxy_patch, patch, "Pass-through PATCH to the upstream");
 proxy_doc!(proxy_delete, delete, "Pass-through DELETE to the upstream");
 
 const SESSION_PATH_DESCRIPTION: &str = "Serves exactly like `/v1/{path}` (including `/v1/models` and `/v1/messages`), for clients that cannot send custom headers. \
-`{session}` acts as the `x-llm-hub-session-id` header when the request has none, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. \
+`{session}` acts as the `x-llm-hub-session-id` header when the request has neither that header nor `x-claude-code-session-id`, so the request rows carry that session. Read its cost with `GET /api/sessions/by-id/{session}`. \
 The hub answers 400 when `{session}` is not 1-128 characters of `[A-Za-z0-9._-]`. Auth is the same as for `/v1/*`.";
 
 /// Documents one HTTP method of the path-scoped session route. Handler: `routes::session_path::forward`.

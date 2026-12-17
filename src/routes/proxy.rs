@@ -97,6 +97,7 @@ use crate::services::responses_item_ids::ResponsesItemIds;
 use crate::services::review_graph::ReviewGraph;
 use crate::services::review_orchestrator::ReviewOrchestrator;
 use crate::services::send_error;
+use crate::services::session_source;
 use crate::services::smart_auto_effort::SmartAutoEffort;
 use crate::services::smart_auto_live::SmartAutoLive;
 use crate::services::smart_auto_pool::SmartAutoPool;
@@ -120,11 +121,8 @@ const HEADER_ANTHROPIC_BETA: &str = "anthropic-beta";
 const MAX_REJECTION_BYTES: u64 = 64 * 1024;
 const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
 const HEADER_COPILOT_SESSION_TOKEN: &str = "copilot-session-token";
-/// Claude Code names its conversation in this request header.
-const HEADER_CLAUDE_CODE_SESSION_ID: &str = "x-claude-code-session-id";
 const HEADER_TRACEPARENT: &str = "traceparent";
 const HEADER_TASK_ID: &str = "x-llm-hub-task";
-const CLAUDE_CODE_SESSION_ID_MAX_LEN: usize = 128;
 const TASK_ID_MAX_LEN: usize = 128;
 const IDENTITY_ENCODING: &str = "identity";
 /// Copilot's Claude model ids, as sent upstream.
@@ -208,11 +206,13 @@ pub async fn proxy(State(state): State<AppState>, req: Request) -> Result<Respon
             let changed =
                 headers_only_request_phase(&state, &parts.method, &path_and_query, &parts.headers)
                     .await?;
+            let headers = changed.as_ref().unwrap_or(&parts.headers);
+            let session_headers = session_source::with_fallback(headers, None);
             passthrough_oversized(
                 &state,
                 parts.method,
                 &path_and_query,
-                changed.as_ref().unwrap_or(&parts.headers),
+                session_headers.as_ref().unwrap_or(headers),
                 buffered,
                 rest,
             )
@@ -270,11 +270,13 @@ pub async fn get_model_by_id(
     let target = format!("/v1/models/{}", id.model);
     let changed =
         headers_only_request_phase(&state, &Method::GET, parts.uri.path(), &parts.headers).await?;
+    let headers = changed.as_ref().unwrap_or(&parts.headers);
+    let session_headers = session_source::with_fallback(headers, None);
     attempt_single(
         &state,
         Method::GET,
         &target,
-        changed.as_ref().unwrap_or(&parts.headers),
+        session_headers.as_ref().unwrap_or(headers),
         Bytes::new(),
         &id,
         None,
@@ -317,8 +319,13 @@ pub(crate) async fn attempt_loop(
     .await?;
     let headers = changed_headers.as_ref().unwrap_or(headers);
     let config = state.config();
-    let (bodies, requested_id) =
+    let (mut bodies, requested_id) =
         AttemptBodies::prepare(&config, path_and_query, headers, &body, route)?;
+    let session_headers = session_source::with_fallback(headers, bodies.client_body());
+    let headers = session_headers.as_ref().map_or(headers, |changed| {
+        bodies.set_session_header(changed);
+        changed
+    });
 
     let free_group = requested_id.profile == "free";
     let fallbacks = fallback_chain(headers, &config.default_fallbacks);
@@ -383,12 +390,8 @@ pub(crate) async fn attempt_loop(
     let attempt_timeout = per_attempt_timeout_ms(headers).map(Duration::from_millis);
     let deadline_limit = chain_deadline(headers, config.deadline);
     let deadline = deadline_limit.map(|limit| received + limit);
-    let client_body = bodies
-        .native
-        .as_ref()
-        .map(|(body, _)| body)
-        .or(bodies.json_body.as_ref());
-    let client_streams = client_body
+    let client_streams = bodies
+        .client_body()
         .and_then(|body| body.get("stream"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
@@ -2208,6 +2211,27 @@ impl ReplyRewrite {
 }
 
 impl<'a> AttemptBodies<'a> {
+    /// The client's own body: the untranslated Anthropic body on that route, else the JSON body.
+    fn client_body(&self) -> Option<&Value> {
+        self.native
+            .as_ref()
+            .map(|(body, _)| body)
+            .or(self.json_body.as_ref())
+    }
+
+    /// Copies the hub session header of `headers` into the attempt headers.
+    fn set_session_header(&mut self, headers: &HeaderMap) {
+        let Some(session) = headers.get(crate::consts::HEADER_SESSION_ID) else {
+            return;
+        };
+        self.headers
+            .to_mut()
+            .insert(crate::consts::HEADER_SESSION_ID, session.clone());
+        if let Some((_, native_headers)) = &mut self.native {
+            native_headers.insert(crate::consts::HEADER_SESSION_ID, session.clone());
+        }
+    }
+
     /// Parses, translates and transforms the request once, before the chain
     /// runs, and returns it with the primary model.
     fn prepare(
@@ -2640,19 +2664,10 @@ async fn resolve_auto(
     })
 }
 
-/// The caller's session id, from Claude Code's header or else the hub's own, kept only when it
-/// is `[A-Za-z0-9._-]{1,128}`, so the log and the decisions API never echo arbitrary header bytes.
+/// The session the caller named: the hub's header (also set from the `/s/{session}/v1/` path or a
+/// generic source by [`session_source::with_fallback`]), else Claude Code's. See `session_source`.
 fn claude_code_session_id(headers: &HeaderMap) -> Option<String> {
-    let value = headers
-        .get(HEADER_CLAUDE_CODE_SESSION_ID)
-        .or_else(|| headers.get(crate::consts::HEADER_SESSION_ID))?
-        .as_bytes();
-    valid_session_id(value).then(|| String::from_utf8_lossy(value).into_owned())
-}
-
-/// Whether `value` is a session id the hub keeps: `[A-Za-z0-9._-]{1,128}`.
-pub(crate) fn valid_session_id(value: &[u8]) -> bool {
-    valid_identifier(value, CLAUDE_CODE_SESSION_ID_MAX_LEN)
+    session_source::explicit(headers)
 }
 
 fn valid_identifier(value: &[u8], max_len: usize) -> bool {
@@ -9170,7 +9185,7 @@ mod tests {
         fn with_session(session: &str) -> HeaderMap {
             let mut headers = client_headers();
             headers.insert(
-                HEADER_CLAUDE_CODE_SESSION_ID,
+                session_source::HEADER_CLAUDE_CODE_SESSION_ID,
                 HeaderValue::from_str(session).unwrap(),
             );
             headers
@@ -9530,11 +9545,12 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn invalid_session_id_is_recorded_as_null() {
+        async fn over_long_session_id_is_recorded_hashed() {
             let copilot = copilot().await;
             mount_auto(&copilot, NATIVE_UPSTREAM_ID).await;
             mount_native_reply(&copilot).await;
-            let too_long = "a".repeat(CLAUDE_CODE_SESSION_ID_MAX_LEN + 1);
+            let too_long = "a".repeat(session_source::SESSION_ID_MAX_LEN + 1);
+            let hashed = session_source::normalize(too_long.as_bytes()).unwrap();
 
             send_for_headers(
                 &copilot,
@@ -9546,7 +9562,7 @@ mod tests {
 
             let decisions = copilot.state.copilot_auto().decisions().recent(None, 10);
             assert_eq!(decisions.len(), 1);
-            assert_eq!(decisions[0].decision.session, None);
+            assert_eq!(decisions[0].decision.session.as_deref(), Some(&*hashed));
             assert!(
                 copilot
                     .state
@@ -10140,13 +10156,16 @@ mod tests {
         }
 
         #[test]
-        fn session_id_outside_the_allowed_charset_is_dropped() {
+        fn session_id_outside_the_allowed_charset_is_hashed() {
             let session = |value: &str| claude_code_session_id(&with_session(value));
 
             assert_eq!(session("abc.DEF_1-2").as_deref(), Some("abc.DEF_1-2"));
             assert_eq!(session(""), None);
-            assert_eq!(session("has space"), None);
-            assert_eq!(session("semi;colon"), None);
+            for odd in ["has space", "semi;colon"] {
+                let hashed = session(odd).unwrap();
+                assert!(hashed.starts_with("h-"), "{odd}");
+                assert!(session_source::valid(hashed.as_bytes()), "{odd}");
+            }
             assert_eq!(claude_code_session_id(&client_headers()), None);
         }
 
@@ -10198,7 +10217,7 @@ mod tests {
         }
 
         #[test]
-        fn hub_session_header_names_the_session_when_claude_code_header_is_absent() {
+        fn hub_session_header_wins_over_the_claude_code_header() {
             let mut headers = client_headers();
             headers.insert(
                 crate::consts::HEADER_SESSION_ID,
@@ -10208,10 +10227,10 @@ mod tests {
             assert_eq!(claude_code_session_id(&headers).as_deref(), Some("ses_oc1"));
 
             headers.insert(
-                HEADER_CLAUDE_CODE_SESSION_ID,
+                session_source::HEADER_CLAUDE_CODE_SESSION_ID,
                 HeaderValue::from_static("cc-1"),
             );
-            assert_eq!(claude_code_session_id(&headers).as_deref(), Some("cc-1"));
+            assert_eq!(claude_code_session_id(&headers).as_deref(), Some("ses_oc1"));
         }
 
         #[tokio::test]

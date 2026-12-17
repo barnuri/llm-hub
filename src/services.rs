@@ -100,6 +100,7 @@ pub mod selection_log;
 pub mod send_error;
 pub mod service_manager;
 pub mod session_insights;
+pub mod session_source;
 pub mod setup;
 pub mod smart_auto_affinity;
 pub mod smart_auto_benchmarks;

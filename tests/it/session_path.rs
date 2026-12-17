@@ -177,3 +177,84 @@ async fn session_routes_answer_400_401_and_404() {
         .unwrap();
     assert_eq!(unknown.status(), 404);
 }
+
+/// A request with an optional `(name, value)` header: label, header, path, body.
+type SourceCase = (
+    &'static str,
+    Option<(&'static str, &'static str)>,
+    &'static str,
+    Value,
+);
+
+/// Each generic source a harness sends names the session of its request row.
+#[tokio::test]
+async fn generic_session_sources_name_the_request_rows() {
+    let upstream = mock_upstream().await;
+    let (_hub, base) = start_hub(&upstream).await;
+    let client = reqwest::Client::new();
+    let chat = |extra: Value| {
+        let mut body =
+            json!({"model": "local/good", "messages": [{"role": "user", "content": "hi"}]});
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let cases: [SourceCase; 5] = [
+        (
+            "x-session-id",
+            Some(("x-session-id", "ses-hdr-1")),
+            "/v1/chat/completions",
+            chat(json!({})),
+        ),
+        (
+            "session-id",
+            Some(("session-id", "codex-1")),
+            "/v1/chat/completions",
+            chat(json!({})),
+        ),
+        (
+            "prompt_cache_key",
+            None,
+            "/v1/chat/completions",
+            chat(json!({"prompt_cache_key": "pck-1"})),
+        ),
+        (
+            "user",
+            None,
+            "/v1/chat/completions",
+            chat(json!({"user": "user-1"})),
+        ),
+        (
+            "metadata.user_id",
+            None,
+            "/v1/messages",
+            json!({
+                "model": "local/good",
+                "max_tokens": 16,
+                "messages": [{"role": "user", "content": "hi"}],
+                "metadata": {"user_id": "{\"device_id\":\"d\",\"session_id\":\"cc-uuid-1\"}"}
+            }),
+        ),
+    ];
+    for (label, header, path, body) in &cases {
+        let mut request = client
+            .post(format!("{base}{path}"))
+            .bearer_auth(KEY)
+            .json(body);
+        if let Some((name, value)) = header {
+            request = request.header(*name, *value);
+        }
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 200, "{label}");
+    }
+    for session in ["ses-hdr-1", "codex-1", "pck-1", "user-1", "cc-uuid-1"] {
+        let detail = session_when_recorded(
+            &client,
+            &format!("{base}/api/sessions/by-id/{session}?range=1d"),
+            1,
+        )
+        .await;
+        assert_eq!(detail["summary"]["requests"], 1, "{session}");
+    }
+}
