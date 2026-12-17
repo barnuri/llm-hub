@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::configs::OpencodeContextCaps;
 use crate::dependencies::state::AppState;
-use crate::routes::models::{ProfilesQuery, enabled_models};
+use crate::routes::models::{ProfilesQuery, available_models};
 use crate::schemas::error_body::ErrorBody;
 use crate::schemas::launch::profile_filter::ProfileFilter;
 use crate::services::opencode_catalog;
@@ -45,7 +45,7 @@ async fn render(
     headers: &HeaderMap,
     caps: &OpencodeContextCaps,
 ) -> Json<Value> {
-    let mut payload = enabled_models(state).await;
+    let mut payload = available_models(state).await;
     ProfileFilter::from_request(query.profiles.as_deref(), headers).retain_models(&mut payload);
     let base_url = base_url(headers, state.config().port);
     Json(opencode_catalog::render(&payload, caps, &base_url))

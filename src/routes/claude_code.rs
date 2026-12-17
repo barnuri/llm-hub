@@ -4,7 +4,7 @@ use axum::http::HeaderMap;
 use serde_json::{Value, json};
 
 use crate::dependencies::state::AppState;
-use crate::routes::models::{ProfilesQuery, enabled_models};
+use crate::routes::models::{ProfilesQuery, available_models};
 use crate::schemas::error_body::ErrorBody;
 use crate::schemas::launch::profile_filter::ProfileFilter;
 use crate::services::model_picker::sort_models;
@@ -17,7 +17,7 @@ pub async fn settings(
     Query(query): Query<ProfilesQuery>,
     headers: HeaderMap,
 ) -> Json<Value> {
-    let mut payload = enabled_models(&state).await;
+    let mut payload = available_models(&state).await;
     ProfileFilter::from_request(query.profiles.as_deref(), &headers).retain_models(&mut payload);
     sort_models(&mut payload, &state);
     let models: Vec<&Value> = payload

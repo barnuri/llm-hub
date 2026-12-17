@@ -67,7 +67,11 @@ pub async fn list_models(
     Query(query): Query<ProfilesQuery>,
     headers: HeaderMap,
 ) -> Json<Value> {
-    let mut payload = listed_models(&state, query.include_excluded.unwrap_or(false)).await;
+    let keep_excluded = query.include_excluded.unwrap_or(false);
+    let mut payload = listed_models(&state, keep_excluded).await;
+    if !keep_excluded {
+        drop_out_of_quota(&mut payload, &state);
+    }
     ProfileFilter::from_request(query.profiles.as_deref(), &headers).retain_models(&mut payload);
     crate::services::model_picker::sort_models(&mut payload, &state);
     if headers.contains_key(ANTHROPIC_VERSION_HEADER) {
@@ -80,6 +84,48 @@ pub async fn list_models(
 /// The background loop keeps it fresh, so only an empty cache fans out.
 pub async fn enabled_models(state: &AppState) -> Value {
     listed_models(state, false).await
+}
+
+/// `enabled_models` without the models a harness cannot use now because their quota is used up.
+pub async fn available_models(state: &AppState) -> Value {
+    let mut payload = enabled_models(state).await;
+    drop_out_of_quota(&mut payload, state);
+    payload
+}
+
+/// Drops the models of a profile the hub cooled (out of credits) and the models whose quota window
+/// is used up for longer than a smoothing wait. A harness that lists them picks them and fails.
+fn drop_out_of_quota(payload: &mut Value, state: &AppState) {
+    let Some(models) = payload.get_mut("data").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let config = state.config();
+    let (health, quota) = (state.model_health(), state.quota());
+    let (instant, now_ms) = (std::time::Instant::now(), crate::services::store::now_ms());
+    models.retain(|model| {
+        let Some(owner) = model.get("owned_by").and_then(Value::as_str) else {
+            return true;
+        };
+        if owner == HubSelector::NAMESPACE {
+            return true;
+        }
+        if health.profile_cooled(owner, instant) {
+            return false;
+        }
+        let id = model.get("id").and_then(Value::as_str).unwrap_or_default();
+        let bare = id
+            .strip_prefix(owner)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .unwrap_or(id);
+        let keys = config.profile(owner).map_or(1, |p| p.keys().len().max(1));
+        !matches!(
+            quota.verdict(owner, bare, keys, 1, now_ms),
+            crate::services::quota::Verdict::Skip {
+                until_ms: Some(_),
+                ..
+            }
+        )
+    });
 }
 
 /// `enabled_models`, optionally keeping the models a profile excludes with `llm_hub_excluded: true`.
@@ -1428,6 +1474,59 @@ mod tests {
         .await;
 
         assert_eq!(ids(&payload), ["proxy/old"]);
+    }
+
+    fn cached_proxy_state() -> AppState {
+        let state = state_from(&[
+            ("LLM_HUB_PROFILES", "proxy"),
+            ("LLM_HUB_PROXY_BASE_URL", "http://127.0.0.1:1"),
+        ]);
+        state.set_model_cache(json!({"object": "list", "data": [
+            {"id": "proxy/a", "owned_by": "proxy"},
+            {"id": "proxy/b", "owned_by": "proxy"},
+        ]}));
+        state
+    }
+
+    async fn listed(state: &AppState, include_excluded: bool) -> Value {
+        let query = ProfilesQuery {
+            profiles: None,
+            include_excluded: Some(include_excluded),
+        };
+        let Json(payload) = list_models(State(state.clone()), Query(query), HeaderMap::new()).await;
+        payload
+    }
+
+    #[tokio::test]
+    async fn a_cooled_profile_is_not_listed_but_the_full_list_keeps_it() {
+        let state = cached_proxy_state();
+        state.model_health().cool_profile(
+            "proxy",
+            std::time::Duration::from_mins(10),
+            "out of credits".into(),
+            std::time::Instant::now(),
+        );
+
+        assert!(ids(&listed(&state, false).await).is_empty());
+        assert_eq!(ids(&listed(&state, true).await), ["proxy/a", "proxy/b"]);
+        assert!(ids(&available_models(&state).await).is_empty());
+        assert_eq!(ids(&enabled_models(&state).await), ["proxy/a", "proxy/b"]);
+    }
+
+    #[tokio::test]
+    async fn a_model_with_its_quota_window_used_up_is_not_listed() {
+        let state = cached_proxy_state();
+        let now = crate::services::store::now_ms();
+        state.quota().set_test_limit("proxy", "a", Some(1));
+        assert!(state.quota().count_test_request("proxy", "a", now));
+
+        assert_eq!(ids(&listed(&state, false).await), ["proxy/b"]);
+    }
+
+    #[tokio::test]
+    async fn a_healthy_profile_keeps_every_model() {
+        let state = cached_proxy_state();
+        assert_eq!(ids(&listed(&state, false).await), ["proxy/a", "proxy/b"]);
     }
 
     #[tokio::test]
