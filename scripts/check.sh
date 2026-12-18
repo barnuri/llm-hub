@@ -45,5 +45,9 @@ if [ -n "$below" ]; then
     exit 1
   fi
 fi
-bun scripts/test-speed.ts
+if ! bun --version >/dev/null 2>&1; then
+  echo "bun is not installed: skipping test-speed step" >&2
+else
+  bun scripts/test-speed.ts
+fi
 echo "All checks passed."
