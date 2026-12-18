@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { displayLocaleFor } from "./format.ts";
+import { displayLocaleFor } from "./format.mjs";
 
 test("Israeli browsers format dates as DD/MM/YYYY in 24-hour time", () => {
   assert.equal(displayLocaleFor("he-IL"), "en-GB");

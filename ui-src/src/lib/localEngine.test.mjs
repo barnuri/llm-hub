@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { engineBadgeLabel, nextEngineSwitch } from "./localEngine.ts";
+import { engineBadgeLabel, nextEngineSwitch } from "./localEngine.mjs";
 
 test("engine badge names llama and mistral.rs", () => {
   assert.equal(engineBadgeLabel("llama"), "llama");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { globMatches } from "./glob.ts";
+import { globMatches } from "./glob.mjs";
 
 test("profile globs match bare model ids, not qualified ids", () => {
   assert.equal(globMatches("gpt-*", "gpt-4o"), true);
