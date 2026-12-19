@@ -2561,6 +2561,98 @@
         }
       }
     },
+    "/api/models/availability": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Model availability per profile",
+        "operationId": "get_availability",
+        "responses": {
+          "200": {
+            "description": "Per profile: models OpenCode lists, hidden models with reasons, quota and cooldown.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/models/availability/recheck": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Recheck model availability",
+        "operationId": "recheck",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecheckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The availability after the refresh.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvailabilityBody"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "reset without one explicit profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown profile.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/notifications": {
       "get": {
         "tags": [
@@ -5838,6 +5930,21 @@
           }
         }
       },
+      "AvailabilityBody": {
+        "type": "object",
+        "description": "The shared response of both routes.",
+        "required": [
+          "profiles"
+        ],
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProfileAvailability"
+            }
+          }
+        }
+      },
       "CompactionCount": {
         "type": "object",
         "required": [
@@ -5989,6 +6096,28 @@
           "planned",
           "overflow"
         ]
+      },
+      "CooldownInfo": {
+        "type": "object",
+        "description": "A profile-wide cooldown.",
+        "required": [
+          "reason",
+          "untilMs",
+          "budget"
+        ],
+        "properties": {
+          "budget": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "untilMs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "CopilotPricesInput": {
         "type": "object",
@@ -6359,6 +6488,22 @@
               "null"
             ],
             "description": "A free provider name such as `zai`. Omit it to probe every keyed provider."
+          }
+        }
+      },
+      "HiddenModel": {
+        "type": "object",
+        "description": "A model the hub hides, with the reason.",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
           }
         }
       },
@@ -6830,6 +6975,59 @@
           "prefill"
         ]
       },
+      "ProfileAvailability": {
+        "type": "object",
+        "description": "Availability of one profile.",
+        "required": [
+          "profile",
+          "label",
+          "available",
+          "hidden",
+          "quotas"
+        ],
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cooldown": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CooldownInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hidden": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HiddenModel"
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "quotas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuotaLine"
+            }
+          }
+        }
+      },
       "ProfileInput": {
         "type": "object",
         "description": "Admin API request body for creating or updating a profile.",
@@ -6957,6 +7155,38 @@
           }
         }
       },
+      "QuotaLine": {
+        "type": "object",
+        "description": "One quota line.",
+        "required": [
+          "unit"
+        ],
+        "properties": {
+          "limit": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "remaining": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "resetAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "type": "string"
+          }
+        }
+      },
       "QuotaTestLimit": {
         "type": "object",
         "description": "Request body of `PUT /api/free/quota/test-limit`.",
@@ -6979,6 +7209,23 @@
           },
           "provider": {
             "type": "string"
+          }
+        }
+      },
+      "RecheckBody": {
+        "type": "object",
+        "description": "Body of the recheck.",
+        "properties": {
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "One profile, or `null` for all."
+          },
+          "reset": {
+            "type": "boolean",
+            "description": "Clear the profile's budget cooldown when a fresh quota read proves a positive budget."
           }
         }
       },

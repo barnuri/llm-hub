@@ -9794,6 +9794,16 @@ mod tests {
 
         #[tokio::test]
         async fn a_cancelled_stream_logs_the_client_path_and_the_upstream_path() {
+            // Without a global subscriber, a parallel test's first event caches the callsite as
+            // disabled, and this test's scoped subscriber then misses it. One global sink prevents it.
+            static GLOBAL_SINK: std::sync::Once = std::sync::Once::new();
+            GLOBAL_SINK.call_once(|| {
+                let _ = tracing::subscriber::set_global_default(
+                    tracing_subscriber::fmt()
+                        .with_writer(std::io::sink)
+                        .finish(),
+                );
+            });
             let logs = LogBuffer::default();
             let subscriber = tracing_subscriber::fmt()
                 .with_writer(logs.clone())

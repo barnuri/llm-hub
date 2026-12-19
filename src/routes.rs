@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod anthropic;
 pub mod api_docs;
+pub mod availability;
 pub mod cache;
 pub mod claude_code;
 pub mod compactions;

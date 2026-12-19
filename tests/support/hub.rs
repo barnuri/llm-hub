@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wiremock::{Match, MockServer, Request, ResponseTemplate};
@@ -49,6 +49,13 @@ impl Drop for HubProcess {
 /// process exits for any reason. Keep the `Child` (it owns the pipe) for as long as the hub must run.
 pub fn hub_command(dir: &std::path::Path, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_llm-hub"));
+    // A developer's own hub settings must not leak into a test hub. Strip them first, so the
+    // variables set below are never removed again (that bound the hub to the default port).
+    for (key, _) in std::env::vars() {
+        if key.starts_with("LLM_HUB_") {
+            command.env_remove(key);
+        }
+    }
     command
         .arg("serve")
         .current_dir(dir)
@@ -64,12 +71,6 @@ pub fn hub_command(dir: &std::path::Path, port: u16) -> Command {
         .env("LLM_HUB_READY_POLL_INTERVAL_MS", "20")
         .env("LLM_HUB_COPILOT_PRICES_REFRESH_SECS", "0")
         .stdin(Stdio::piped());
-    // A developer's own hub settings must not leak into a test hub.
-    for (key, _) in std::env::vars() {
-        if key.starts_with("LLM_HUB_") {
-            command.env_remove(key);
-        }
-    }
     command
 }
 
@@ -201,14 +202,25 @@ pub async fn start_hub_in(
         let mut hub = HubProcess(command.spawn().expect("hub starts"));
         let listening = Arc::new(AtomicBool::new(false));
         let needle = format!("listening on http://127.0.0.1:{port}");
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
         if let Some(stdout) = hub.0.stdout.take() {
-            drain_log(stdout, needle.clone(), Arc::clone(&listening));
+            drain_log(
+                stdout,
+                needle.clone(),
+                Arc::clone(&listening),
+                Arc::clone(&captured),
+            );
         }
         if let Some(stderr) = hub.0.stderr.take() {
-            drain_log(stderr, needle, Arc::clone(&listening));
+            drain_log(
+                stderr,
+                needle,
+                Arc::clone(&listening),
+                Arc::clone(&captured),
+            );
         }
         let base = format!("http://127.0.0.1:{port}");
-        if wait_ready(&base, &mut hub.0, &listening).await {
+        if wait_ready(&base, &mut hub.0, &listening, &captured).await {
             return (hub, base);
         }
     }
@@ -216,9 +228,17 @@ pub async fn start_hub_in(
 }
 
 /// Reads a hub log stream until it closes and sets `listening` when a line names this hub's bind.
-fn drain_log(stream: impl Read + Send + 'static, needle: String, listening: Arc<AtomicBool>) {
+fn drain_log(
+    stream: impl Read + Send + 'static,
+    needle: String,
+    listening: Arc<AtomicBool>,
+    captured: Arc<Mutex<Vec<String>>>,
+) {
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if let Ok(mut lines) = captured.lock() {
+                lines.push(line.clone());
+            }
             if line.contains(&needle) {
                 listening.store(true, Ordering::SeqCst);
             }
@@ -240,7 +260,12 @@ pub fn free_port() -> u16 {
 
 /// True once the hub logs its bind and `/healthz` answers `ok` while `child` still runs. False when `child` exits first.
 /// A `/healthz` answer alone can come from another test's hub on the same port, so the log line decides.
-async fn wait_ready(base: &str, child: &mut Child, listening: &AtomicBool) -> bool {
+async fn wait_ready(
+    base: &str,
+    child: &mut Child,
+    listening: &AtomicBool,
+    captured: &Mutex<Vec<String>>,
+) -> bool {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
@@ -260,7 +285,33 @@ async fn wait_ready(base: &str, child: &mut Child, listening: &AtomicBool) -> bo
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("hub did not become ready within {READY_TIMEOUT:?}");
+    let status = child.try_wait();
+    let tail = captured.lock().map_or_else(
+        |_| String::new(),
+        |lines| {
+            let from = lines.len().saturating_sub(40);
+            lines[from..].join("\n")
+        },
+    );
+    // Keys and bearer tokens never reach the panic text.
+    let tail: String = tail
+        .lines()
+        .map(|line| {
+            if ["key", "token", "secret", "bearer", "authorization"]
+                .iter()
+                .any(|word| line.to_lowercase().contains(word))
+            {
+                "<redacted line>"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    panic!(
+        "hub did not become ready within {READY_TIMEOUT:?}; exit status {status:?}; listening seen {}; child output tail:\n{tail}",
+        listening.load(Ordering::SeqCst)
+    );
 }
 
 /// Matches a request whose body does not contain `needle`, so solver and judge mocks never overlap.

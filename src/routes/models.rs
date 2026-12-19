@@ -129,7 +129,7 @@ fn drop_out_of_quota(payload: &mut Value, state: &AppState) {
 }
 
 /// `enabled_models`, optionally keeping the models a profile excludes with `llm_hub_excluded: true`.
-async fn listed_models(state: &AppState, keep_excluded: bool) -> Value {
+pub(crate) async fn listed_models(state: &AppState, keep_excluded: bool) -> Value {
     let mut payload = match state.model_cache() {
         Some(cached) => cached.payload.clone(),
         None => refresh_models(state).await,
@@ -161,6 +161,75 @@ fn add_anthropic_list_fields(payload: &mut Value) {
     obj.insert("last_id".into(), last_id);
 }
 
+/// Refreshes only `profile`'s listing and splices it into the cached payload, so one profile's
+/// recheck neither calls the other upstreams nor changes their entries.
+pub async fn refresh_profile_models(state: &AppState, profile: &ProfileConfig) {
+    let result = if state.managed().is_stopped(profile).await {
+        None
+    } else {
+        Some(fetch_profile_models(state, profile).await)
+    };
+    let listing = listing_or_fallback(state, profile, result);
+    let Some(cached) = state.model_cache() else {
+        refresh_models(state).await;
+        return;
+    };
+    let mut payload = cached.payload.clone();
+    let mut fresh = listing.models;
+    crate::services::effort_levels::EffortLevels::fill_missing(&mut fresh);
+    if crate::services::pricing::annotate_listing(&mut fresh, &state.pricing_book()) {
+        state.copilot_prices().request_refresh();
+    }
+    if profile.copilot.is_some() {
+        let only: HashSet<&str> = HashSet::from([profile.name.as_str()]);
+        annotate_copilot_descriptions(&mut fresh, &only, &state.copilot_descriptions().snapshot());
+    }
+    if let Some(data) = payload.get_mut("data").and_then(Value::as_array_mut) {
+        let owner =
+            |m: &Value| m.get("owned_by").and_then(Value::as_str) == Some(profile.name.as_str());
+        let at = data.iter().position(owner).unwrap_or(data.len());
+        data.retain(|m| !owner(m));
+        let at = at.min(data.len());
+        data.splice(at..at, fresh);
+    }
+    let mut descriptors: Vec<ModelDescriptor> = state
+        .model_descriptors()
+        .iter()
+        .filter(|d| d.profile != profile.name)
+        .cloned()
+        .collect();
+    descriptors.extend(listing.descriptors);
+    state.set_model_descriptors(descriptors);
+    state.set_model_cache(payload);
+}
+
+/// Records the upstream health for one profile's fetch and returns its listing, or the fallback.
+fn listing_or_fallback(
+    state: &AppState,
+    profile: &ProfileConfig,
+    result: Option<Result<ProfileListing, String>>,
+) -> ProfileListing {
+    match result {
+        None => {
+            state.set_upstream_idle(&profile.name);
+            fallback_models(state, profile)
+        }
+        Some(Ok(listing)) => {
+            state.set_upstream_health(&profile.name, true, "models refresh succeeded");
+            listing
+        }
+        Some(Err(reason)) if lists_no_models(profile, &reason) => {
+            state.set_upstream_health(&profile.name, true, "provider has no model listing");
+            fallback_models(state, profile)
+        }
+        Some(Err(reason)) => {
+            state.set_upstream_health(&profile.name, false, &reason);
+            tracing::warn!(profile = %profile.name, "models fetch failed: {reason}");
+            fallback_models(state, profile)
+        }
+    }
+}
+
 /// Fans out to every enabled upstream, rewrites ids to `<profile>/<id>`,
 /// merges. A dead upstream contributes nothing (or its static list) and a
 /// warning — never a 502.
@@ -179,25 +248,7 @@ pub async fn refresh_models(state: &AppState) -> Value {
     let mut merged = Vec::new();
     let mut descriptors = Vec::new();
     for (profile, result) in enabled.iter().zip(per_profile) {
-        let listing = match result {
-            None => {
-                state.set_upstream_idle(&profile.name);
-                fallback_models(state, profile)
-            }
-            Some(Ok(listing)) => {
-                state.set_upstream_health(&profile.name, true, "models refresh succeeded");
-                listing
-            }
-            Some(Err(reason)) if lists_no_models(profile, &reason) => {
-                state.set_upstream_health(&profile.name, true, "provider has no model listing");
-                fallback_models(state, profile)
-            }
-            Some(Err(reason)) => {
-                state.set_upstream_health(&profile.name, false, &reason);
-                tracing::warn!(profile = %profile.name, "models fetch failed: {reason}");
-                fallback_models(state, profile)
-            }
-        };
+        let listing = listing_or_fallback(state, profile, result);
         merged.extend(listing.models);
         descriptors.extend(listing.descriptors);
     }

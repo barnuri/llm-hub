@@ -289,6 +289,28 @@ impl ModelHealth {
             .is_some_and(|cooldown| cooldown.until > now)
     }
 
+    /// The live cooldown of `profile` as `(until, reason)`, for a later [`Self::clear_profile_if`].
+    #[must_use]
+    pub fn profile_cooldown(&self, profile: &str, now: Instant) -> Option<(Instant, String)> {
+        self.lock_profiles()
+            .get(profile)
+            .filter(|cooldown| cooldown.until > now)
+            .map(|cooldown| (cooldown.until, cooldown.reason.clone()))
+    }
+
+    /// Clears `profile`'s cooldown only when it is still the one read as `(until, reason)`.
+    /// A newer block replaced it in between, so it stays. Returns true when it cleared.
+    pub fn clear_profile_if(&self, profile: &str, until: Instant, reason: &str) -> bool {
+        let mut profiles = self.lock_profiles();
+        let same = profiles
+            .get(profile)
+            .is_some_and(|c| c.until == until && c.reason == reason);
+        if same {
+            profiles.remove(profile);
+        }
+        same
+    }
+
     /// The profiles cooled now, the longest wait first.
     #[must_use]
     pub fn profile_report(&self, now: Instant) -> Vec<ProfileCooldownRow> {
