@@ -459,6 +459,7 @@ impl Store {
         .map_err(|e| format!("sqlite schema init failed: {e}"))?;
         migrate_requests_columns(&conn)?;
         migrate_request_shapes_columns(&conn)?;
+        create_billing_view(&conn)?;
         Ok(Store::Sqlite(Mutex::new(conn)))
     }
 
@@ -3031,6 +3032,27 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
+// Read intervals as (start, end]. A later quota poll can close an open interval.
+fn create_billing_view(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_quota_series ON quota_snapshots(profile, quota, ts_ms);
+         CREATE VIEW IF NOT EXISTS request_billing AS
+         WITH billed AS (
+             SELECT r.id AS request_id, r.ts_ms, r.profile, r.model, r.client,
+                    json_extract(s.response_evidence, '$.billing_quota') AS quota,
+                    json_extract(s.response_evidence, '$.price_card') AS price_card
+             FROM requests r JOIN request_shapes s ON s.request_id = r.id
+         )
+         SELECT b.*,
+                (SELECT MAX(q.ts_ms) FROM quota_snapshots q
+                 WHERE q.profile = b.profile AND q.quota = b.quota AND q.ts_ms < b.ts_ms) AS start_ms,
+                (SELECT MIN(q.ts_ms) FROM quota_snapshots q
+                 WHERE q.profile = b.profile AND q.quota = b.quota AND q.ts_ms >= b.ts_ms) AS end_ms
+         FROM billed b WHERE b.quota IS NOT NULL;",
+    )
+    .map_err(|e| format!("sqlite billing view: {e}"))
+}
+
 fn migrate_request_shapes_columns(conn: &Connection) -> Result<(), String> {
     let existing = table_columns(conn, "request_shapes")?;
     let add = |name: &str, ddl: &str| Store::add_missing_column(conn, &existing, name, ddl);
@@ -3907,6 +3929,50 @@ mod tests {
         let path = dir.path().join("ids.json");
         let store = Store::open("json", Some(path.to_str().unwrap())).unwrap();
         assert_eq!(store.record(&sample_outcome()).unwrap(), None);
+    }
+
+    #[test]
+    fn billing_view_matches_only_the_same_series_and_closes_on_the_next_poll() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("billing.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let id = store.record(&sample_outcome()).unwrap().unwrap();
+        let old = store.record(&sample_outcome()).unwrap().unwrap();
+        let shape = PromptShape::default();
+        store.record_shape(old, &shape).unwrap();
+        let evidence = r#"{"billing_quota":"credits","price_card":{"rate":1}}"#;
+        store
+            .record_shape_with_evidence(id, &shape, Some(evidence))
+            .unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "UPDATE requests SET ts_ms=10, profile='p';
+             INSERT INTO quota_snapshots(ts_ms, profile, quota, used, entitlement) VALUES
+             (5,'p','credits',0,10), (9,'other','credits',1,10), (11,'p','other',2,10);",
+        )
+        .unwrap();
+        let interval = || {
+            conn.query_row(
+                "SELECT COUNT(*), start_ms, end_ms, price_card FROM request_billing",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(interval(), (1, 5, None, r#"{"rate":1}"#.into()));
+        conn.execute_batch(
+            "INSERT INTO quota_snapshots(ts_ms, profile, quota, used, entitlement)
+             VALUES (10,'p','credits',3,10);",
+        )
+        .unwrap();
+        assert_eq!(interval().2, Some(10));
     }
 
     #[test]
