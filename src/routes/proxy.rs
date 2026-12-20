@@ -4938,7 +4938,7 @@ fn build_response(
         finish_selection(&state_for_stats, selection, &outcome, stop);
         state_for_stats.record_outcome(&outcome, request_state.as_ref());
         state_for_stats.publish_live(&outcome);
-        record_request(&state_for_stats, &outcome, prompt_body).await;
+        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
     });
 
     let mut builder = Response::builder().status(status);
@@ -5489,7 +5489,7 @@ async fn build_anthropic_response(
             commit.prefix_tokens = outcome.cache_read_tokens + outcome.cache_write_tokens;
             commit.apply(&state_for_stats);
         }
-        record_request(&state_for_stats, &outcome, prompt_body).await;
+        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
     });
 
     let mut builder = Response::builder().status(status);
@@ -5619,14 +5619,18 @@ where
 
 /// Writes the request row, then the prompt shape of a Messages or chat-completions request beside it.
 /// The json store returns no row id, so it writes no shape.
-async fn record_request(state: &AppState, outcome: &RequestOutcome, prompt_body: Option<Bytes>) {
+async fn record_request(
+    state: &AppState,
+    outcome: &RequestOutcome,
+    prompt: Option<(Bytes, LogPaths<'_>)>,
+) {
     let Some(store) = state.store() else {
         return;
     };
     match store.record(outcome) {
         Ok(Some(request_id)) => {
-            if let Some(body) = prompt_body {
-                record_prompt_shape(state.clone(), request_id, body).await;
+            if let Some((body, paths)) = prompt {
+                record_prompt_shape(state.clone(), request_id, body, outcome, paths).await;
             }
         }
         Ok(None) => {}
@@ -5635,12 +5639,26 @@ async fn record_request(state: &AppState, outcome: &RequestOutcome, prompt_body:
 }
 
 /// Reads the shape in `spawn_blocking`, off the runtime threads, then writes it for `request_id`.
-async fn record_prompt_shape(state: AppState, request_id: i64, body: Bytes) {
+async fn record_prompt_shape(
+    state: AppState,
+    request_id: i64,
+    body: Bytes,
+    outcome: &RequestOutcome,
+    paths: LogPaths<'_>,
+) {
+    let model = outcome.model_key.clone();
+    let peer = outcome.source.as_deref() == Some("peer");
+    let client = ApiShape::from_upstream_path(paths.client);
+    let upstream = ApiShape::from_upstream_path(paths.upstream);
     let written = tokio::task::spawn_blocking(move || {
-        let (Some(shape), Some(store)) = (PromptShape::from_body(&body), state.store()) else {
+        let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
             return Ok(());
         };
-        store.record_shape(request_id, &shape)
+        let (Some(shape), Some(store)) = (PromptShape::from_value(&parsed), state.store()) else {
+            return Ok(());
+        };
+        let evidence = response_evidence(&state, &model, peer, client, upstream, &parsed);
+        store.record_shape_with_evidence(request_id, &shape, Some(&evidence.to_string()))
     })
     .await;
     match written {
@@ -5648,6 +5666,36 @@ async fn record_prompt_shape(state: AppState, request_id: i64, body: Bytes) {
         Ok(Err(e)) => tracing::warn!("store record shape failed: {e}"),
         Err(e) => tracing::warn!("prompt shape task failed: {e}"),
     }
+}
+
+fn response_evidence(
+    state: &AppState,
+    model: &str,
+    peer: bool,
+    client: Option<ApiShape>,
+    upstream: Option<ApiShape>,
+    body: &Value,
+) -> Value {
+    let endpoint = |shape| match shape {
+        ApiShape::Messages => MESSAGES_ENDPOINT,
+        ApiShape::ChatCompletions => CHAT_ENDPOINT,
+        ApiShape::Responses => RESPONSES_ENDPOINT,
+    };
+    let id = ModelId::parse(model);
+    let needs_responses = id.as_ref().and_then(|id| {
+        (client == Some(ApiShape::ChatCompletions)).then(|| azure_tools_need_responses(id, body))
+    });
+    let copilot = !peer && id.as_ref().is_some_and(|id| is_copilot_profile(state, id));
+    let price = copilot.then(|| {
+        crate::services::pricing::price_card_json(state.pricing_book().price_card_for(model))
+    });
+    serde_json::json!({
+        "client_endpoint": client.map(endpoint),
+        "upstream_endpoint": upstream.map(endpoint),
+        "azure_tools_need_responses": needs_responses,
+        "billing_quota": copilot.then_some("premium_interactions"),
+        "price_card": price,
+    })
 }
 
 #[allow(
@@ -7830,6 +7878,25 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn response_evidence_keeps_only_endpoint_categories_and_compatibility() {
+        let upstream = wiremock::MockServer::start().await;
+        let state = azure_state(&upstream);
+        let body = serde_json::json!({"tools":[{"type":"function"}],"reasoning_effort":"high"});
+        let evidence = response_evidence(
+            &state,
+            "llmgw/azure/gpt-6.1-sol-2026-09-29",
+            false,
+            Some(ApiShape::ChatCompletions),
+            ApiShape::from_upstream_path("/responses?private=value"),
+            &body,
+        );
+        assert_eq!(evidence["upstream_endpoint"], "/responses");
+        assert_eq!(evidence["azure_tools_need_responses"], true);
+        assert!(evidence["price_card"].is_null());
+        assert!(!evidence.to_string().contains("private"));
+    }
+
     fn azure_state(upstream: &wiremock::MockServer) -> AppState {
         use std::collections::HashMap;
         AppState::with_seams(
@@ -8859,6 +8926,14 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(row, (1, 1, 4, 1));
+            let sql = "SELECT response_evidence FROM request_shapes";
+            let raw: String = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+            let evidence: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(evidence["billing_quota"], "premium_interactions");
+            assert!(evidence["price_card"]["input_usd_per_1m"].is_number());
+            assert_eq!(evidence["upstream_endpoint"], UPSTREAM_CHAT_PATH);
+            assert_eq!(evidence["azure_tools_need_responses"], false);
+            assert!(!raw.contains("abcd"));
         }
 
         #[tokio::test]

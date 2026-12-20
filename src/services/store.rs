@@ -569,7 +569,17 @@ impl Store {
 
     /// Writes the prompt shape of the request row `request_id`. Only the sqlite store keeps shapes;
     /// the json store skips them.
+    #[cfg(test)]
     pub fn record_shape(&self, request_id: i64, shape: &PromptShape) -> Result<(), String> {
+        self.record_shape_with_evidence(request_id, shape, None)
+    }
+
+    pub(crate) fn record_shape_with_evidence(
+        &self,
+        request_id: i64,
+        shape: &PromptShape,
+        evidence: Option<&str>,
+    ) -> Result<(), String> {
         let Store::Sqlite(conn) = self else {
             return Ok(());
         };
@@ -580,8 +590,8 @@ impl Store {
                     request_id, system_chars, messages, turn_start, tool_count, tool_bytes,
                     mcp_tool_count, mcp_tool_bytes, deferred_listing_chars, skills_listing_chars,
                     claude_md_chars, image_count, project, stream_key, tool_result_bytes,
-                    skill_body_chars, stream_label
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                    skill_body_chars, stream_label, response_evidence
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                 rusqlite::params![
                     request_id,
                     db_i64(shape.system_chars),
@@ -599,7 +609,8 @@ impl Store {
                     shape.stream_key.as_deref(),
                     Self::json_text(&shape.tool_result_bytes),
                     Self::json_text(&shape.skill_body_chars),
-                    shape.stream_label.as_deref()
+                    shape.stream_label.as_deref(),
+                    evidence,
                 ],
             )
             .map_err(|e| e.to_string())?;
@@ -3038,6 +3049,10 @@ fn migrate_request_shapes_columns(conn: &Connection) -> Result<(), String> {
     add(
         "stream_label",
         "ALTER TABLE request_shapes ADD COLUMN stream_label TEXT",
+    )?;
+    add(
+        "response_evidence",
+        "ALTER TABLE request_shapes ADD COLUMN response_evidence TEXT",
     )?;
     Ok(())
 }

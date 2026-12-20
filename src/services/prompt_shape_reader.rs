@@ -41,6 +41,10 @@ impl PromptShape {
     #[must_use]
     pub fn from_body(raw: &[u8]) -> Option<PromptShape> {
         let body: Value = serde_json::from_slice(raw).ok()?;
+        Self::from_value(&body)
+    }
+
+    pub(crate) fn from_value(body: &Value) -> Option<PromptShape> {
         let fields = body.as_object()?;
         let messages = fields
             .get("messages")

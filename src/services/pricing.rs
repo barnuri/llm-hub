@@ -367,6 +367,16 @@ fn rates_json(rates: TokenRates) -> Value {
     })
 }
 
+pub(crate) fn price_card_json(card: PriceCard) -> Value {
+    let mut price = rates_json(card.base);
+    if let Some(tier) = card.long_context {
+        let mut long_context = rates_json(tier.rates);
+        long_context["threshold_tokens"] = json!(tier.threshold_tokens);
+        price["long_context"] = long_context;
+    }
+    price
+}
+
 /// Appends the base price (`· $in/$out` or `· free`) to each `display_name` and adds `llm_hub_price`,
 /// with `long_context` when the price has a tier. Returns true when a Copilot model has no price.
 pub fn annotate_listing(models: &mut [Value], book: &PricingBook) -> bool {
@@ -401,13 +411,7 @@ pub fn annotate_listing(models: &mut [Value], book: &PricingBook) -> bool {
             let labelled = format!("{name} · {tag}");
             obj.insert("display_name".into(), json!(labelled));
         }
-        let mut price = rates_json(rates);
-        if let Some(tier) = card.long_context {
-            let mut long_context = rates_json(tier.rates);
-            long_context["threshold_tokens"] = json!(tier.threshold_tokens);
-            price["long_context"] = long_context;
-        }
-        obj.insert(PRICE_FIELD.into(), price);
+        obj.insert(PRICE_FIELD.into(), price_card_json(card));
     }
     unpriced_copilot
 }
