@@ -497,12 +497,12 @@ fn grade_csv_task(root: &Path) -> BenchStatus {
 
 /// Env vars of the parent build or coverage run that must not reach the nested cargo.
 const INHERITED_BUILD_ENV: [&str; 6] = [
-    "CARGO_TARGET_DIR",
     "RUSTC_WRAPPER",
     "RUSTC_WORKSPACE_WRAPPER",
     "LLVM_PROFILE_FILE",
     "CARGO_BUILD_TARGET_DIR",
     "RUSTFLAGS",
+    "CARGO_ENCODED_RUSTFLAGS",
 ];
 
 /// Grades the task and, on a fail, returns a short reason without any file content or secrets.
@@ -514,12 +514,14 @@ fn grade_csv_task_detailed(root: &Path) -> (BenchStatus, Option<String>) {
         .env("CARGO_HOME", root.join("cargo-home"))
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env("CARGO_NET_OFFLINE", "true");
-    for (name, _) in std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v))) {
-        if name.starts_with("CARGO_LLVM_COV") || INHERITED_BUILD_ENV[2..].contains(&name.as_str()) {
+    for name in INHERITED_BUILD_ENV {
+        command.env_remove(name);
+    }
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("CARGO_LLVM_COV") {
             command.env_remove(name);
         }
     }
-    command.env_remove("RUSTC_WRAPPER");
     let output = match command.output() {
         Ok(output) => output,
         Err(err) => {
