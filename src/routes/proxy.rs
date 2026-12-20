@@ -2477,6 +2477,7 @@ impl<'a> AttemptBodies<'a> {
                     self.boundary.as_deref(),
                     &sent_id,
                     self.cache_hint(state, &sent_id).as_ref(),
+                    self.drops_prompt_cache_key(state, &sent_id),
                 ),
                 // A rewrite reads the body, so it must arrive uncompressed.
                 force_identity_encoding: self.force_identity_encoding
@@ -2488,6 +2489,14 @@ impl<'a> AttemptBodies<'a> {
             },
         };
         Ok(attempt)
+    }
+
+    /// Groq rejects `prompt_cache_key` on chat completions with HTTP 400, so a Groq chat attempt
+    /// never carries it, whether the caller or the hub set it. Other providers and endpoints keep it.
+    fn drops_prompt_cache_key(&self, state: &AppState, sent_id: &ModelId) -> bool {
+        self.boundary.is_none()
+            && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
+            && is_groq_profile(state, sent_id)
     }
 
     /// The `prompt_cache_key` hint: the caller's session id, for Copilot or any upstream that is not this machine.
@@ -3310,6 +3319,7 @@ fn body_for_attempt(
     multipart_boundary: Option<&str>,
     model_id: &ModelId,
     hint: Option<&CacheHint>,
+    drop_prompt_cache_key: bool,
 ) -> Bytes {
     if let Some(boundary) = multipart_boundary {
         return multipart_model::with_model_field(original, boundary, &model_id.model)
@@ -3318,7 +3328,7 @@ fn body_for_attempt(
     let Some(json) = json_body else {
         return original.clone();
     };
-    json_for_attempt(json, original, model_id, &[], hint)
+    build_attempt_json(json, original, model_id, &[], hint, drop_prompt_cache_key)
 }
 
 /// `json` sent to `model_id`, without the `rejected` fields.
@@ -3329,12 +3339,26 @@ fn json_for_attempt(
     rejected: &[BodyField],
     hint: Option<&CacheHint>,
 ) -> Bytes {
+    build_attempt_json(json, original, model_id, rejected, hint, false)
+}
+
+fn build_attempt_json(
+    json: &Value,
+    original: &Bytes,
+    model_id: &ModelId,
+    rejected: &[BodyField],
+    hint: Option<&CacheHint>,
+    drop_prompt_cache_key: bool,
+) -> Bytes {
     let mut attempt = json.clone();
     if let Some(hint) = hint {
         hint.apply(&mut attempt);
     }
     if let Some(obj) = attempt.as_object_mut() {
         obj.insert("model".into(), Value::String(model_id.model.clone()));
+        if drop_prompt_cache_key {
+            obj.remove("prompt_cache_key");
+        }
     }
     for field in rejected {
         field.strip(&mut attempt);
@@ -5535,6 +5559,20 @@ fn rejected_limit_model(
         .then_some(upstream_id)
 }
 
+/// A Groq profile: provider `groq`, a profile named `groq`, or the `api.groq.com` host.
+fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
+    state.config().profile(&model_id.profile).is_some_and(|p| {
+        p.provider
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("groq"))
+            || p.name.eq_ignore_ascii_case("groq")
+            || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
+                url.host_str()
+                    .is_some_and(|host| host.eq_ignore_ascii_case("api.groq.com"))
+            })
+    })
+}
+
 fn is_copilot_profile(state: &AppState, model_id: &ModelId) -> bool {
     state
         .config()
@@ -7704,6 +7742,124 @@ mod tests {
         let record = live.recv().await.unwrap();
         assert_eq!(record.data_policy.as_deref(), Some("no-train"));
         assert_eq!(record.served_provider.as_deref(), Some("zen"));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::too_many_lines, reason = "one table-driven wire test")]
+    async fn groq_chat_never_sends_prompt_cache_key_and_other_providers_keep_it() {
+        use std::collections::HashMap;
+
+        use serde_json::json;
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "mock"})))
+            .mount(&upstream)
+            .await;
+        let url = format!("{}/v1", upstream.uri());
+        let state = AppState::with_seams(
+            crate::configs::HubConfig::from_map(&HashMap::from([
+                (
+                    "LLM_HUB_PROFILES".into(),
+                    "groq,fast,other,lookalike".into(),
+                ),
+                ("LLM_HUB_GROQ_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_FAST_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_FAST_PROVIDER".into(), "groq".into()),
+                ("LLM_HUB_OTHER_BASE_URL".into(), url.clone()),
+                (
+                    "LLM_HUB_LOOKALIKE_BASE_URL".into(),
+                    format!("{url}?via=api.groq.com"),
+                ),
+            ]))
+            .unwrap(),
+            None,
+            std::sync::Arc::new(
+                crate::services::memory_credential_store::MemoryCredentialStore::default(),
+            ),
+            std::sync::Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+        )
+        .unwrap();
+        let tools = json!([{"type": "function", "function": {"name": "t", "parameters": {}}}]);
+        let mut with_session = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        with_session.insert("x-llm-hub-session-id", HeaderValue::from_static("ses-1"));
+        let no_session = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        // (model, headers, caller key, expected key on the wire)
+        let cases = [
+            ("groq/openai/gpt-oss-120b", &with_session, None, None),
+            (
+                "groq/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                None,
+            ),
+            (
+                "groq/openai/gpt-oss-120b",
+                &with_session,
+                Some("explicit"),
+                None,
+            ),
+            ("fast/openai/gpt-oss-120b", &with_session, None, None),
+            (
+                "fast/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                None,
+            ),
+            ("other/azure/gpt-5", &with_session, None, Some("hub-")),
+            (
+                "lookalike/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                Some("explicit"),
+            ),
+            (
+                "other/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                Some("explicit"),
+            ),
+        ];
+        for (id, headers, key, expected) in cases {
+            let mut body = json!({
+                "model": id,
+                "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}],
+                "tools": tools,
+            });
+            if let Some(key) = key {
+                body["prompt_cache_key"] = json!(key);
+            }
+            let response = attempt_loop(
+                &state,
+                Method::POST,
+                "/v1/chat/completions",
+                headers,
+                Bytes::from(body.to_string()),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{id}");
+            let requests = upstream.received_requests().await.unwrap();
+            let sent = requests.last().unwrap().body_json::<Value>().unwrap();
+            let wire = sent["prompt_cache_key"].as_str();
+            match expected {
+                Some("hub-") => assert!(wire.is_some_and(|k| k.starts_with("hub-")), "{id}"),
+                _ => assert_eq!(wire, expected, "{id} {key:?}"),
+            }
+            assert_eq!(sent["tools"], tools, "{id}");
+            assert_eq!(sent["messages"], body["messages"], "{id}");
+        }
     }
 
     #[tokio::test]
