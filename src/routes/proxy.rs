@@ -2538,11 +2538,11 @@ impl<'a> AttemptBodies<'a> {
     }
 
     /// True for a chat-completions request that must go to `/responses`: a Copilot model that
-    /// serves only `/responses`, or an Astra request with function tools and reasoning.
+    /// serves only `/responses`, or an affected Azure model with function tools and reasoning.
     fn bridges_chat_completions(&self, state: &AppState, sent_id: &ModelId, chat: &Value) -> bool {
         self.native.is_none()
             && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
-            && (serves_only_responses(state, sent_id) || astra_tools_need_responses(sent_id, chat))
+            && (serves_only_responses(state, sent_id) || azure_tools_need_responses(sent_id, chat))
     }
 
     /// The chat-completions request as a Responses request, for a Responses-only
@@ -4066,13 +4066,12 @@ fn stabilize_item_ids(response: reqwest::Response) -> reqwest::Response {
     rewrite_body(response, ResponsesItemIds::new())
 }
 
-/// True for an `llmgw` request to the base or the 2026-12-11 dated Azure 6.3 Astra id (a
-/// `[1m]` suffix is already parsed off) with only function tools and any reasoning but an
-/// explicit `none`. Chat completions refuses that mix, so the hub sends it to `/responses`.
-fn astra_tools_need_responses(sent_id: &ModelId, chat: &Value) -> bool {
-    let astra = matches!(
+/// These Azure deployments reject function tools on chat completions unless the
+/// caller explicitly disables reasoning. The hub strips `[1m]` before this check.
+fn azure_tools_need_responses(sent_id: &ModelId, chat: &Value) -> bool {
+    let affected = matches!(
         sent_id.model.as_str(),
-        "azure/gpt-6.3-astra" | "azure/gpt-6.3-astra-2026-12-11"
+        "azure/gpt-6.3-astra" | "azure/gpt-6.3-astra-2026-12-11" | "azure/gpt-6.1-sol-2026-09-29"
     );
     let function_tools = chat
         .get("tools")
@@ -4087,7 +4086,7 @@ fn astra_tools_need_responses(sent_id: &ModelId, chat: &Value) -> bool {
         .get("reasoning_effort")
         .and_then(Value::as_str)
         .is_some_and(|e| e.eq_ignore_ascii_case("none"));
-    sent_id.profile == "llmgw" && astra && function_tools && !none
+    sent_id.profile == "llmgw" && affected && function_tools && !none
 }
 
 /// True when the Copilot catalog lists `sent_id` on `/responses` and on neither
@@ -7831,7 +7830,7 @@ mod tests {
         );
     }
 
-    fn astra_state(upstream: &wiremock::MockServer) -> AppState {
+    fn azure_state(upstream: &wiremock::MockServer) -> AppState {
         use std::collections::HashMap;
         AppState::with_seams(
             crate::configs::HubConfig::from_map(&HashMap::from([
@@ -7853,9 +7852,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Sends an Astra chat request with a tool-call history and returns the last upstream
-    /// request and the reply body.
-    async fn astra_send(
+    async fn azure_send(
         state: &AppState,
         upstream: &wiremock::MockServer,
         id: &str,
@@ -7909,7 +7906,7 @@ mod tests {
         clippy::too_many_lines,
         reason = "one table of routing cases against one mock upstream"
     )]
-    async fn astra_function_tools_with_reasoning_use_upstream_responses() {
+    async fn azure_function_tools_with_reasoning_use_upstream_responses() {
         use serde_json::json;
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -7931,8 +7928,10 @@ mod tests {
                 .mount(&upstream)
                 .await;
         }
-        let state = astra_state(&upstream);
+        let state = azure_state(&upstream);
         let chat = "/v1/chat/completions";
+        let sol = "llmgw/azure/gpt-6.1-sol-2026-09-29";
+        let sol_model = Some("azure/gpt-6.1-sol-2026-09-29");
         let lookup = json!([{"type": "function", "function": {"name": "lookup"}}]);
         // (model, path, extra fields, sent upstream model when bridged to /v1/responses)
         let cases = [
@@ -7984,6 +7983,11 @@ mod tests {
                 json!({}),
                 None,
             ),
+            (sol, chat, json!({}), sol_model),
+            (sol, chat, json!({"reasoning_effort": "high"}), sol_model),
+            (sol, chat, json!({"reasoning_effort": "none"}), None),
+            (sol, chat, json!({"tools": []}), None),
+            ("llmgw/azure/gpt-6.1-sol", chat, json!({}), None),
             ("llmgw/azure/gpt-6.2-sol", chat, json!({}), None),
             ("llmgw/azure/gpt-6.3-astrafoo", chat, json!({}), None),
             (
@@ -8000,7 +8004,7 @@ mod tests {
             ),
         ];
         for (id, req_path, extra, bridged) in cases {
-            let (sent, text) = astra_send(&state, &upstream, id, req_path, extra.clone()).await;
+            let (sent, text) = azure_send(&state, &upstream, id, req_path, extra.clone()).await;
             let Some(model) = bridged else {
                 assert_eq!(sent.url.path(), req_path, "{id} {extra}");
                 continue;
@@ -8058,9 +8062,9 @@ mod tests {
             )
             .mount(&upstream)
             .await;
-        let state = astra_state(&upstream);
+        let state = azure_state(&upstream);
 
-        let (sent, text) = astra_send(
+        let (sent, text) = azure_send(
             &state,
             &upstream,
             "llmgw/azure/gpt-6.3-astra",
