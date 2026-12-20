@@ -2471,16 +2471,13 @@ impl<'a> AttemptBodies<'a> {
             None => Attempt {
                 path,
                 headers: &self.headers,
-                body: self.without_groq_cache_key(
-                    state,
+                body: body_for_attempt(
+                    self.json_body.as_ref(),
+                    self.original,
+                    self.boundary.as_deref(),
                     &sent_id,
-                    body_for_attempt(
-                        self.json_body.as_ref(),
-                        self.original,
-                        self.boundary.as_deref(),
-                        &sent_id,
-                        self.cache_hint(state, &sent_id).as_ref(),
-                    ),
+                    self.cache_hint(state, &sent_id).as_ref(),
+                    self.drops_prompt_cache_key(state, &sent_id),
                 ),
                 // A rewrite reads the body, so it must arrive uncompressed.
                 force_identity_encoding: self.force_identity_encoding
@@ -2496,27 +2493,10 @@ impl<'a> AttemptBodies<'a> {
 
     /// Groq rejects `prompt_cache_key` on chat completions with HTTP 400, so a Groq chat attempt
     /// never carries it, whether the caller or the hub set it. Other providers and endpoints keep it.
-    fn without_groq_cache_key(&self, state: &AppState, sent_id: &ModelId, body: Bytes) -> Bytes {
-        if self.multipart_or_non_chat(sent_id, state) {
-            return body;
-        }
-        let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
-            return body;
-        };
-        let removed = value
-            .as_object_mut()
-            .is_some_and(|object| object.remove("prompt_cache_key").is_some());
-        if removed {
-            Bytes::from(serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec()))
-        } else {
-            body
-        }
-    }
-
-    fn multipart_or_non_chat(&self, sent_id: &ModelId, state: &AppState) -> bool {
-        self.boundary.is_some()
-            || !bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
-            || !is_groq_profile(state, sent_id)
+    fn drops_prompt_cache_key(&self, state: &AppState, sent_id: &ModelId) -> bool {
+        self.boundary.is_none()
+            && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
+            && is_groq_profile(state, sent_id)
     }
 
     /// The `prompt_cache_key` hint: the caller's session id, for Copilot or any upstream that is not this machine.
@@ -3339,6 +3319,7 @@ fn body_for_attempt(
     multipart_boundary: Option<&str>,
     model_id: &ModelId,
     hint: Option<&CacheHint>,
+    drop_prompt_cache_key: bool,
 ) -> Bytes {
     if let Some(boundary) = multipart_boundary {
         return multipart_model::with_model_field(original, boundary, &model_id.model)
@@ -3347,7 +3328,7 @@ fn body_for_attempt(
     let Some(json) = json_body else {
         return original.clone();
     };
-    json_for_attempt(json, original, model_id, &[], hint)
+    build_attempt_json(json, original, model_id, &[], hint, drop_prompt_cache_key)
 }
 
 /// `json` sent to `model_id`, without the `rejected` fields.
@@ -3358,12 +3339,26 @@ fn json_for_attempt(
     rejected: &[BodyField],
     hint: Option<&CacheHint>,
 ) -> Bytes {
+    build_attempt_json(json, original, model_id, rejected, hint, false)
+}
+
+fn build_attempt_json(
+    json: &Value,
+    original: &Bytes,
+    model_id: &ModelId,
+    rejected: &[BodyField],
+    hint: Option<&CacheHint>,
+    drop_prompt_cache_key: bool,
+) -> Bytes {
     let mut attempt = json.clone();
     if let Some(hint) = hint {
         hint.apply(&mut attempt);
     }
     if let Some(obj) = attempt.as_object_mut() {
         obj.insert("model".into(), Value::String(model_id.model.clone()));
+        if drop_prompt_cache_key {
+            obj.remove("prompt_cache_key");
+        }
     }
     for field in rejected {
         field.strip(&mut attempt);
@@ -5572,7 +5567,10 @@ fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
             .as_deref()
             .is_some_and(|v| v.eq_ignore_ascii_case("groq"))
             || p.name.eq_ignore_ascii_case("groq")
-            || p.base_url.contains("api.groq.com")
+            || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
+                url.host_str()
+                    .is_some_and(|host| host.eq_ignore_ascii_case("api.groq.com"))
+            })
     })
 }
 
@@ -7748,6 +7746,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::too_many_lines, reason = "one table-driven wire test")]
     async fn groq_chat_never_sends_prompt_cache_key_and_other_providers_keep_it() {
         use std::collections::HashMap;
 
@@ -7763,11 +7762,18 @@ mod tests {
         let url = format!("{}/v1", upstream.uri());
         let state = AppState::with_seams(
             crate::configs::HubConfig::from_map(&HashMap::from([
-                ("LLM_HUB_PROFILES".into(), "groq,fast,other".into()),
+                (
+                    "LLM_HUB_PROFILES".into(),
+                    "groq,fast,other,lookalike".into(),
+                ),
                 ("LLM_HUB_GROQ_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_FAST_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_FAST_PROVIDER".into(), "groq".into()),
-                ("LLM_HUB_OTHER_BASE_URL".into(), url),
+                ("LLM_HUB_OTHER_BASE_URL".into(), url.clone()),
+                (
+                    "LLM_HUB_LOOKALIKE_BASE_URL".into(),
+                    format!("{url}?via=api.groq.com"),
+                ),
             ]))
             .unwrap(),
             None,
@@ -7812,6 +7818,12 @@ mod tests {
                 None,
             ),
             ("other/azure/gpt-5", &with_session, None, Some("hub-")),
+            (
+                "lookalike/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                Some("explicit"),
+            ),
             (
                 "other/openai/gpt-oss-120b",
                 &no_session,
