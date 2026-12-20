@@ -15,6 +15,7 @@ import { KeepWarmPage } from "./screens/KeepWarmPage";
 import type { ErrorsReport, HubMeta, HubModel, NotificationsResponse } from "./lib/types";
 import { ExtensionsScreen } from "./screens/ExtensionsScreen";
 import { KeysScreen } from "./screens/KeysScreen";
+import { AvailabilityScreen } from "./screens/AvailabilityScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
 import { ProfilesScreen } from "./screens/ProfilesScreen";
 import { SetupScreen } from "./screens/SetupScreen";
@@ -51,13 +52,19 @@ const INSIGHTS_PAGES: readonly Page[] = [
   { id: "sessions", label: "Sessions" },
 ];
 
+const MODELS_PAGES: readonly Page[] = [
+  { id: "models", label: "Models" },
+  { id: "rankings", label: "Rankings" },
+  { id: "availability", label: "Availability" },
+];
+
 const NAV_TABS: readonly NavTab[] = [
   { label: "Overview", pages: [{ id: "overview", label: "Overview" }] },
   { label: "Insights", pages: INSIGHTS_PAGES },
   { label: "Errors", pages: [{ id: "errors", label: "Errors" }] },
   { label: "Notifications", pages: [{ id: "notifications", label: "Notifications" }] },
   { label: "Stats", pages: [{ id: "stats", label: "Stats" }] },
-  { label: "Models", pages: [{ id: "models", label: "Models" }, { id: "rankings", label: "Rankings" }] },
+  { label: "Models", pages: MODELS_PAGES },
   { label: "Copilot Auto", pages: [{ id: "auto", label: "Copilot Auto" }] },
   { label: "Smart Auto", pages: [{ id: "smart-auto", label: "Smart Auto" }] },
   { label: "Profiles", pages: [{ id: "profiles", label: "Profiles" }] },
@@ -83,9 +90,10 @@ export function App() {
   const page = PAGES.find((candidate) => candidate.id === normalizedTab) ?? DEFAULT_PAGE;
   const tab = page.id;
   const isSettings = SETTINGS_PAGES.some((candidate) => candidate.id === tab);
+  const isModels = MODELS_PAGES.some((candidate) => candidate.id === tab);
   const isInsights = INSIGHTS_PAGES.some((candidate) => candidate.id === tab);
-  const groupPages = isSettings ? SETTINGS_PAGES : isInsights ? INSIGHTS_PAGES : null;
-  const groupLabel = isSettings ? "Settings" : isInsights ? "Insights" : page.label;
+  const groupPages = isSettings ? SETTINGS_PAGES : isInsights ? INSIGHTS_PAGES : isModels ? MODELS_PAGES : null;
+  const groupLabel = isSettings ? "Settings" : isInsights ? "Insights" : isModels ? "Models" : page.label;
   const [errorsToday, setErrorsToday] = useState<number | null>(null);
   const [notificationsPending, setNotificationsPending] = useState<number | null>(null);
   const [meta, setMeta] = useState<HubMeta | null>(null);
@@ -365,6 +373,7 @@ export function App() {
               <UsageScreen period={overviewPeriod(route.query.get("range"))} />
             ) : null}
             {tab === "errors" ? <ErrorsScreen /> : null}
+            {tab === "availability" ? <AvailabilityScreen /> : null}
             {tab === "rankings" ? <RankingsScreen /> : null}
             {tab === "notifications" ? (
               <NotificationsScreen onCopy={copy} onToast={toast} onPending={setNotificationsPending} />
