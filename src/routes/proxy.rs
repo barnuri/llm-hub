@@ -2435,7 +2435,7 @@ impl<'a> AttemptBodies<'a> {
         if let Some(chat) = self
             .json_body
             .as_ref()
-            .filter(|_| self.bridges_chat_completions(state, &sent_id))
+            .filter(|chat| self.bridges_chat_completions(state, &sent_id, chat))
         {
             return self.chat_responses_attempt(chat, state, &sent_id, model_id);
         }
@@ -2537,11 +2537,12 @@ impl<'a> AttemptBodies<'a> {
             .flatten()
     }
 
-    /// True for a chat-completions request to a Copilot model that serves only `/responses`.
-    fn bridges_chat_completions(&self, state: &AppState, sent_id: &ModelId) -> bool {
+    /// True for a chat-completions request that must go to `/responses`: a Copilot model that
+    /// serves only `/responses`, or an Astra request with function tools and reasoning.
+    fn bridges_chat_completions(&self, state: &AppState, sent_id: &ModelId, chat: &Value) -> bool {
         self.native.is_none()
             && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
-            && serves_only_responses(state, sent_id)
+            && (serves_only_responses(state, sent_id) || astra_tools_need_responses(sent_id, chat))
     }
 
     /// The chat-completions request as a Responses request, for a Responses-only
@@ -4063,6 +4064,30 @@ fn stabilize_item_ids(response: reqwest::Response) -> reqwest::Response {
         return response;
     }
     rewrite_body(response, ResponsesItemIds::new())
+}
+
+/// True for an `llmgw` request to the base or the 2026-12-11 dated Azure 6.3 Astra id (a
+/// `[1m]` suffix is already parsed off) with only function tools and any reasoning but an
+/// explicit `none`. Chat completions refuses that mix, so the hub sends it to `/responses`.
+fn astra_tools_need_responses(sent_id: &ModelId, chat: &Value) -> bool {
+    let astra = matches!(
+        sent_id.model.as_str(),
+        "azure/gpt-6.3-astra" | "azure/gpt-6.3-astra-2026-12-11"
+    );
+    let function_tools = chat
+        .get("tools")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| {
+            !tools.is_empty()
+                && tools
+                    .iter()
+                    .all(|t| t.get("type").and_then(Value::as_str) == Some("function"))
+        });
+    let none = chat
+        .get("reasoning_effort")
+        .and_then(Value::as_str)
+        .is_some_and(|e| e.eq_ignore_ascii_case("none"));
+    sent_id.profile == "llmgw" && astra && function_tools && !none
 }
 
 /// True when the Copilot catalog lists `sent_id` on `/responses` and on neither
@@ -7804,6 +7829,274 @@ mod tests {
             upstream.received_requests().await.unwrap().len(),
             cases.len()
         );
+    }
+
+    fn astra_state(upstream: &wiremock::MockServer) -> AppState {
+        use std::collections::HashMap;
+        AppState::with_seams(
+            crate::configs::HubConfig::from_map(&HashMap::from([
+                ("LLM_HUB_PROFILES".into(), "llmgw".into()),
+                (
+                    "LLM_HUB_LLMGW_BASE_URL".into(),
+                    format!("{}/v1", upstream.uri()),
+                ),
+            ]))
+            .unwrap(),
+            None,
+            std::sync::Arc::new(
+                crate::services::memory_credential_store::MemoryCredentialStore::default(),
+            ),
+            std::sync::Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+        )
+        .unwrap()
+    }
+
+    /// Sends an Astra chat request with a tool-call history and returns the last upstream
+    /// request and the reply body.
+    async fn astra_send(
+        state: &AppState,
+        upstream: &wiremock::MockServer,
+        id: &str,
+        path: &str,
+        extra: Value,
+    ) -> (wiremock::Request, String) {
+        use serde_json::json;
+        let tools = json!([{"type": "function", "function": {"name": "lookup",
+            "parameters": {"type": "object", "properties": {}}}}]);
+        let mut body = json!({
+            "model": id,
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": null, "tool_calls": [{"id": "call_0",
+                    "type": "function", "function": {"name": "lookup", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "call_0", "content": "ok"},
+            ],
+            "tools": tools,
+        });
+        if path == "/v1/responses" {
+            body = json!({"model": id, "input": "hi", "tools": [{"type": "function",
+                "name": "lookup", "parameters": {}}]});
+        }
+        for (k, v) in extra.as_object().unwrap() {
+            body[k] = v.clone();
+        }
+        let headers = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        let response = attempt_loop(
+            state,
+            Method::POST,
+            path,
+            &headers,
+            Bytes::from(body.to_string()),
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{id}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let sent = upstream.received_requests().await.unwrap().pop().unwrap();
+        (sent, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table of routing cases against one mock upstream"
+    )]
+    async fn astra_function_tools_with_reasoning_use_upstream_responses() {
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        for (p, reply) in [
+            ("/v1/chat/completions", json!({"id": "c", "choices": []})),
+            (
+                "/v1/responses",
+                json!({"id": "resp_1", "status": "completed",
+                    "output": [{"type": "function_call", "id": "fc_1", "call_id": "call_1",
+                                "name": "lookup", "arguments": "{\"q\":1}"}],
+                    "usage": {"input_tokens": 3, "output_tokens": 1}}),
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(path(p))
+                .respond_with(ResponseTemplate::new(200).set_body_json(reply))
+                .mount(&upstream)
+                .await;
+        }
+        let state = astra_state(&upstream);
+        let chat = "/v1/chat/completions";
+        let lookup = json!([{"type": "function", "function": {"name": "lookup"}}]);
+        // (model, path, extra fields, sent upstream model when bridged to /v1/responses)
+        let cases = [
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                chat,
+                json!({}),
+                Some("azure/gpt-6.3-astra"),
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra-2026-12-11",
+                chat,
+                json!({"reasoning_effort": "high"}),
+                Some("azure/gpt-6.3-astra-2026-12-11"),
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra[1m]",
+                chat,
+                json!({"reasoning_effort": "low"}),
+                Some("azure/gpt-6.3-astra"),
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                chat,
+                json!({"reasoning_effort": "none"}),
+                None,
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                chat,
+                json!({"tools": []}),
+                None,
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                chat,
+                json!({"tools": [{"type": "web_search"}]}),
+                None,
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                chat,
+                json!({"tools": [lookup[0].clone(), {"type": "web_search"}]}),
+                None,
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra",
+                "/v1/responses",
+                json!({}),
+                None,
+            ),
+            ("llmgw/azure/gpt-6.2-sol", chat, json!({}), None),
+            ("llmgw/azure/gpt-6.3-astrafoo", chat, json!({}), None),
+            (
+                "llmgw/azure/gpt-6.3-astra-2026-12-12",
+                chat,
+                json!({}),
+                None,
+            ),
+            (
+                "llmgw/azure/gpt-6.3-astra-2026-12-11-x",
+                chat,
+                json!({}),
+                None,
+            ),
+        ];
+        for (id, req_path, extra, bridged) in cases {
+            let (sent, text) = astra_send(&state, &upstream, id, req_path, extra.clone()).await;
+            let Some(model) = bridged else {
+                assert_eq!(sent.url.path(), req_path, "{id} {extra}");
+                continue;
+            };
+            assert_eq!(sent.url.path(), "/v1/responses", "{id}");
+            let sent_body = sent.body_json::<Value>().unwrap();
+            assert_eq!(sent_body["model"], model, "{id}");
+            assert_eq!(sent_body["tools"][0]["name"], "lookup");
+            assert!(sent_body.get("messages").is_none());
+            assert_eq!(sent_body["input"][1]["type"], "function_call");
+            assert_eq!(sent_body["input"][2]["type"], "function_call_output");
+            assert_eq!(sent_body["input"][2]["call_id"], "call_0");
+            match extra.get("reasoning_effort") {
+                Some(effort) => assert_eq!(sent_body["reasoning"]["effort"], *effort),
+                None => assert!(sent_body.get("reasoning").is_none()),
+            }
+            let reply: Value = serde_json::from_str(&text).unwrap();
+            let call = &reply["choices"][0]["message"]["tool_calls"][0];
+            assert_eq!(call["id"], "call_1", "{text}");
+            assert_eq!(call["function"]["name"], "lookup");
+            assert_eq!(call["function"]["arguments"], "{\"q\":1}");
+            assert_eq!(reply["choices"][0]["finish_reason"], "tool_calls");
+        }
+    }
+
+    #[tokio::test]
+    async fn astra_streamed_tool_call_arrives_as_chat_deltas() {
+        use std::fmt::Write as _;
+
+        use serde_json::json;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        let events = [
+            json!({"type": "response.created", "response": {"id": "resp_s", "created_at": 100}}),
+            json!({"type": "response.output_item.added", "output_index": 0,
+                   "item": {"type": "function_call", "call_id": "call_1", "name": "lookup"}}),
+            json!({"type": "response.function_call_arguments.delta", "output_index": 0, "delta": "{\"q\":"}),
+            json!({"type": "response.function_call_arguments.delta", "output_index": 0, "delta": "1}"}),
+            json!({"type": "response.output_item.done", "output_index": 0,
+                   "item": {"type": "function_call", "call_id": "call_1", "name": "lookup",
+                            "arguments": "{\"q\":1}"}}),
+            json!({"type": "response.completed", "response": {"id": "resp_s",
+                   "status": "completed", "usage": {"input_tokens": 3, "output_tokens": 1}}}),
+        ];
+        let mut sse = String::new();
+        for e in &events {
+            let _ = write!(sse, "event: {}\ndata: {e}\n\n", e["type"].as_str().unwrap());
+        }
+        Mock::given(method("POST"))
+            .and(path("/v1/responses"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_raw(sse.as_bytes(), "text/event-stream"),
+            )
+            .mount(&upstream)
+            .await;
+        let state = astra_state(&upstream);
+
+        let (sent, text) = astra_send(
+            &state,
+            &upstream,
+            "llmgw/azure/gpt-6.3-astra",
+            "/v1/chat/completions",
+            json!({"stream": true, "reasoning_effort": "medium"}),
+        )
+        .await;
+
+        assert_eq!(sent.url.path(), "/v1/responses");
+        let sent_body = sent.body_json::<Value>().unwrap();
+        assert_eq!(sent_body["model"], "azure/gpt-6.3-astra");
+        assert_eq!(sent_body["stream"], true);
+        assert_eq!(sent_body["tools"][0]["name"], "lookup");
+        assert_eq!(sent_body["reasoning"]["effort"], "medium");
+        assert_eq!(sent_body["input"][1]["call_id"], "call_0");
+        assert_eq!(sent_body["input"][2]["type"], "function_call_output");
+        assert_eq!(sent_body["input"][2]["output"], "ok");
+        let chunks: Vec<Value> = text
+            .lines()
+            .filter_map(|l| l.strip_prefix("data: "))
+            .filter(|d| *d != "[DONE]")
+            .map(|d| serde_json::from_str(d).unwrap())
+            .collect();
+        let calls: Vec<&Value> = chunks
+            .iter()
+            .filter_map(|c| c.pointer("/choices/0/delta/tool_calls/0"))
+            .collect();
+        assert_eq!(calls[0]["id"], "call_1", "{text}");
+        assert_eq!(calls[0]["function"]["name"], "lookup");
+        let args: String = calls
+            .iter()
+            .filter_map(|c| c.pointer("/function/arguments").and_then(Value::as_str))
+            .collect();
+        assert_eq!(args, "{\"q\":1}", "{text}");
+        assert!(text.contains("\"finish_reason\":\"tool_calls\""), "{text}");
+        assert!(text.trim_end().ends_with("data: [DONE]"), "{text}");
     }
 
     mod copilot_routing {
