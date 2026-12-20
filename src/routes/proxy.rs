@@ -2471,12 +2471,16 @@ impl<'a> AttemptBodies<'a> {
             None => Attempt {
                 path,
                 headers: &self.headers,
-                body: body_for_attempt(
-                    self.json_body.as_ref(),
-                    self.original,
-                    self.boundary.as_deref(),
+                body: self.without_groq_cache_key(
+                    state,
                     &sent_id,
-                    self.cache_hint(state, &sent_id).as_ref(),
+                    body_for_attempt(
+                        self.json_body.as_ref(),
+                        self.original,
+                        self.boundary.as_deref(),
+                        &sent_id,
+                        self.cache_hint(state, &sent_id).as_ref(),
+                    ),
                 ),
                 // A rewrite reads the body, so it must arrive uncompressed.
                 force_identity_encoding: self.force_identity_encoding
@@ -2488,6 +2492,31 @@ impl<'a> AttemptBodies<'a> {
             },
         };
         Ok(attempt)
+    }
+
+    /// Groq rejects `prompt_cache_key` on chat completions with HTTP 400, so a Groq chat attempt
+    /// never carries it, whether the caller or the hub set it. Other providers and endpoints keep it.
+    fn without_groq_cache_key(&self, state: &AppState, sent_id: &ModelId, body: Bytes) -> Bytes {
+        if self.multipart_or_non_chat(sent_id, state) {
+            return body;
+        }
+        let Ok(mut value) = serde_json::from_slice::<Value>(&body) else {
+            return body;
+        };
+        let removed = value
+            .as_object_mut()
+            .is_some_and(|object| object.remove("prompt_cache_key").is_some());
+        if removed {
+            Bytes::from(serde_json::to_vec(&value).unwrap_or_else(|_| body.to_vec()))
+        } else {
+            body
+        }
+    }
+
+    fn multipart_or_non_chat(&self, sent_id: &ModelId, state: &AppState) -> bool {
+        self.boundary.is_some()
+            || !bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
+            || !is_groq_profile(state, sent_id)
     }
 
     /// The `prompt_cache_key` hint: the caller's session id, for Copilot or any upstream that is not this machine.
@@ -5536,6 +5565,17 @@ fn rejected_limit_model(
         .then_some(upstream_id)
 }
 
+/// A Groq profile: provider `groq`, a profile named `groq`, or the `api.groq.com` host.
+fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
+    state.config().profile(&model_id.profile).is_some_and(|p| {
+        p.provider
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("groq"))
+            || p.name.eq_ignore_ascii_case("groq")
+            || p.base_url.contains("api.groq.com")
+    })
+}
+
 fn is_copilot_profile(state: &AppState, model_id: &ModelId) -> bool {
     state
         .config()
@@ -7705,6 +7745,110 @@ mod tests {
         let record = live.recv().await.unwrap();
         assert_eq!(record.data_policy.as_deref(), Some("no-train"));
         assert_eq!(record.served_provider.as_deref(), Some("zen"));
+    }
+
+    #[tokio::test]
+    async fn groq_chat_never_sends_prompt_cache_key_and_other_providers_keep_it() {
+        use std::collections::HashMap;
+
+        use serde_json::json;
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": "mock"})))
+            .mount(&upstream)
+            .await;
+        let url = format!("{}/v1", upstream.uri());
+        let state = AppState::with_seams(
+            crate::configs::HubConfig::from_map(&HashMap::from([
+                ("LLM_HUB_PROFILES".into(), "groq,fast,other".into()),
+                ("LLM_HUB_GROQ_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_FAST_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_FAST_PROVIDER".into(), "groq".into()),
+                ("LLM_HUB_OTHER_BASE_URL".into(), url),
+            ]))
+            .unwrap(),
+            None,
+            std::sync::Arc::new(
+                crate::services::memory_credential_store::MemoryCredentialStore::default(),
+            ),
+            std::sync::Arc::new(crate::services::fake_gh_cli::FakeGhCli::new(
+                crate::services::gh_cli::GhOutcome::Token("gho_test".into()),
+            )),
+        )
+        .unwrap();
+        let tools = json!([{"type": "function", "function": {"name": "t", "parameters": {}}}]);
+        let mut with_session = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        with_session.insert("x-llm-hub-session-id", HeaderValue::from_static("ses-1"));
+        let no_session = HeaderMap::from_iter([(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        )]);
+        // (model, headers, caller key, expected key on the wire)
+        let cases = [
+            ("groq/openai/gpt-oss-120b", &with_session, None, None),
+            (
+                "groq/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                None,
+            ),
+            (
+                "groq/openai/gpt-oss-120b",
+                &with_session,
+                Some("explicit"),
+                None,
+            ),
+            ("fast/openai/gpt-oss-120b", &with_session, None, None),
+            (
+                "fast/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                None,
+            ),
+            ("other/azure/gpt-5", &with_session, None, Some("hub-")),
+            (
+                "other/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                Some("explicit"),
+            ),
+        ];
+        for (id, headers, key, expected) in cases {
+            let mut body = json!({
+                "model": id,
+                "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}],
+                "tools": tools,
+            });
+            if let Some(key) = key {
+                body["prompt_cache_key"] = json!(key);
+            }
+            let response = attempt_loop(
+                &state,
+                Method::POST,
+                "/v1/chat/completions",
+                headers,
+                Bytes::from(body.to_string()),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{id}");
+            let requests = upstream.received_requests().await.unwrap();
+            let sent = requests.last().unwrap().body_json::<Value>().unwrap();
+            let wire = sent["prompt_cache_key"].as_str();
+            match expected {
+                Some("hub-") => assert!(wire.is_some_and(|k| k.starts_with("hub-")), "{id}"),
+                _ => assert_eq!(wire, expected, "{id} {key:?}"),
+            }
+            assert_eq!(sent["tools"], tools, "{id}");
+            assert_eq!(sent["messages"], body["messages"], "{id}");
+        }
     }
 
     #[tokio::test]
