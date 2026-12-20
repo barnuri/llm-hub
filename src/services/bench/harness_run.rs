@@ -492,19 +492,52 @@ fn classify_result(
 }
 
 fn grade_csv_task(root: &Path) -> BenchStatus {
-    let Ok(output) = std::process::Command::new("cargo")
+    grade_csv_task_detailed(root).0
+}
+
+/// Env vars of the parent build or coverage run that must not reach the nested cargo.
+const INHERITED_BUILD_ENV: [&str; 6] = [
+    "CARGO_TARGET_DIR",
+    "RUSTC_WRAPPER",
+    "RUSTC_WORKSPACE_WRAPPER",
+    "LLVM_PROFILE_FILE",
+    "CARGO_BUILD_TARGET_DIR",
+    "RUSTFLAGS",
+];
+
+/// Grades the task and, on a fail, returns a short reason without any file content or secrets.
+fn grade_csv_task_detailed(root: &Path) -> (BenchStatus, Option<String>) {
+    let mut command = std::process::Command::new("cargo");
+    command
         .args(["run", "--quiet"])
         .current_dir(root)
         .env("CARGO_HOME", root.join("cargo-home"))
-        .output()
-    else {
-        return BenchStatus::Fail;
+        .env("CARGO_TARGET_DIR", root.join("target"))
+        .env("CARGO_NET_OFFLINE", "true");
+    for (name, _) in std::env::vars_os().filter_map(|(n, v)| Some((n.into_string().ok()?, v))) {
+        if name.starts_with("CARGO_LLVM_COV") || INHERITED_BUILD_ENV[2..].contains(&name.as_str()) {
+            command.env_remove(name);
+        }
+    }
+    command.env_remove("RUSTC_WRAPPER");
+    let output = match command.output() {
+        Ok(output) => output,
+        Err(err) => {
+            return (
+                BenchStatus::Fail,
+                Some(format!("cargo did not start: {:?}", err.kind())),
+            );
+        }
     };
     if output.status.success() && output.stdout == b"24\n" {
-        BenchStatus::Pass
-    } else {
-        BenchStatus::Fail
+        return (BenchStatus::Pass, None);
     }
+    let reason = if output.status.success() {
+        "cargo run succeeded but stdout was not the expected answer".to_string()
+    } else {
+        format!("cargo run exited {:?}", output.status.code())
+    };
+    (BenchStatus::Fail, Some(reason))
 }
 
 fn result_detail(outcome: &HarnessOutcome, protected_changed: &[String]) -> String {
@@ -654,7 +687,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(grade_csv_task(dir.path()), BenchStatus::Pass);
+        let (status, reason) = grade_csv_task_detailed(dir.path());
+        assert_eq!(status, BenchStatus::Pass, "grader reason: {reason:?}");
         assert!(protected_changes(&baseline, dir.path(), HARNESS_TASK.protected).is_empty());
     }
 
