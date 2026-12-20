@@ -56,19 +56,21 @@ async fn mock_upstream() -> MockServer {
     upstream
 }
 
-/// Request rows are written by a background task, so poll until the session has `requests` rows.
+/// Each fixture sends one user turn. Its prompt shape can arrive after the request rows.
 async fn session_when_recorded(client: &reqwest::Client, url: &str, requests: u64) -> Value {
     for _ in 0..500 {
         let response = client.get(url).bearer_auth(KEY).send().await.unwrap();
         if response.status() == reqwest::StatusCode::OK {
             let body: Value = response.json().await.unwrap();
-            if body["summary"]["requests"].as_u64() >= Some(requests) {
+            if body["summary"]["requests"].as_u64() >= Some(requests)
+                && body["summary"]["user_turns"] == 1
+            {
                 return body;
             }
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    panic!("session never recorded at {url}");
+    panic!("session never recorded {requests} requests and one user turn at {url}");
 }
 
 #[tokio::test]
