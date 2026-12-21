@@ -161,7 +161,7 @@ status stays 400 and the message stays Copilot's.
 Prompt caches expire when they are not used. Copilot's cache for Claude models lasts about five
 minutes after its last use. When a Claude Code stream pauses longer than that, the next turn writes
 the whole prompt to the cache again, at the write price. At the listed prices the write price is 12.5 times the read price on Haiku and on the
-older Sonnet and Opus models, and 25 times on Sonnet 5.5 and Opus 5.5.
+older Sonnet and Opus models, and 25 times on Sonnet 5.5, Opus 5.5, Sonnet 5.6 and Opus 5.6.
 
 Keep-warm avoids that rewrite. It is not limited to Copilot: it covers every remote profile whose
 upstream reports cached prompt tokens, on chat completions, messages and responses calls. A local
@@ -238,3 +238,7 @@ The hub learns two shapes of path: a top-level key, and a key on every message
 `GET /api/copilot/usage/history?range=7d|30d` returns the readings of every Copilot profile and quota,
 and the quota burned per UTC day. With the sqlite store, the hub reads each enabled Copilot profile every
 15 minutes, starting at boot. The JSON store keeps no readings and answers 400.
+
+## Claude Opus 5.6 and Sonnet 5.6
+
+`copilot/claude-opus-5-6` and `copilot/claude-sonnet-5-6` (upstream `claude-opus-5.6`, `claude-sonnet-5.6`) are listed from Copilot `/models` like 5.5, with a 1M seeded window and the 5.5 list price. Opus 5.6 requires data retention (Anthropic keeps prompts and outputs for safety classifiers, and does not train on them); an org admin must enable its Copilot policy. The hub's no-train policy is per provider, so it does not change. Benchmark data has no 5.6 rows until a source publishes them.
