@@ -5581,8 +5581,9 @@ fn is_gemini_profile(state: &AppState, model_id: &ModelId) -> bool {
             .as_deref()
             .is_some_and(|v| v.eq_ignore_ascii_case("gemini"))
             || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
-                url.host_str()
-                    .is_some_and(|host| host.eq_ignore_ascii_case("generativelanguage.googleapis.com"))
+                url.host_str().is_some_and(|host| {
+                    host.eq_ignore_ascii_case("generativelanguage.googleapis.com")
+                })
             })
     })
 }
