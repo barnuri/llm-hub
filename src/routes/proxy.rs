@@ -2496,7 +2496,7 @@ impl<'a> AttemptBodies<'a> {
     fn drops_prompt_cache_key(&self, state: &AppState, sent_id: &ModelId) -> bool {
         self.boundary.is_none()
             && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
-            && is_groq_profile(state, sent_id)
+            && (is_groq_profile(state, sent_id) || is_gemini_profile(state, sent_id))
     }
 
     /// The `prompt_cache_key` hint: the caller's session id, for Copilot or any upstream that is not this machine.
@@ -5573,6 +5573,21 @@ fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
     })
 }
 
+/// Google's `OpenAI`-compatible endpoint rejects `prompt_cache_key` with HTTP 400
+/// ("Unknown name \"`prompt_cache_key`\": Cannot find field").
+fn is_gemini_profile(state: &AppState, model_id: &ModelId) -> bool {
+    state.config().profile(&model_id.profile).is_some_and(|p| {
+        p.provider
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("gemini"))
+            || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
+                url.host_str().is_some_and(|host| {
+                    host.eq_ignore_ascii_case("generativelanguage.googleapis.com")
+                })
+            })
+    })
+}
+
 fn is_copilot_profile(state: &AppState, model_id: &ModelId) -> bool {
     state
         .config()
@@ -7811,12 +7826,14 @@ mod tests {
             crate::configs::HubConfig::from_map(&HashMap::from([
                 (
                     "LLM_HUB_PROFILES".into(),
-                    "groq,fast,other,lookalike".into(),
+                    "groq,fast,other,lookalike,gem".into(),
                 ),
                 ("LLM_HUB_GROQ_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_FAST_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_FAST_PROVIDER".into(), "groq".into()),
                 ("LLM_HUB_OTHER_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_GEM_BASE_URL".into(), url.clone()),
+                ("LLM_HUB_GEM_PROVIDER".into(), "gemini".into()),
                 (
                     "LLM_HUB_LOOKALIKE_BASE_URL".into(),
                     format!("{url}?via=api.groq.com"),
@@ -7860,6 +7877,13 @@ mod tests {
             ("fast/openai/gpt-oss-120b", &with_session, None, None),
             (
                 "fast/openai/gpt-oss-120b",
+                &no_session,
+                Some("explicit"),
+                None,
+            ),
+            ("gem/models/gemini-3-flash", &with_session, None, None),
+            (
+                "gem/models/gemini-3-flash",
                 &no_session,
                 Some("explicit"),
                 None,
