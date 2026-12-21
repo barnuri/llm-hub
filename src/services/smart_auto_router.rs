@@ -591,7 +591,10 @@ impl SmartAutoRouter {
         task_id: Option<&str>,
         task_scores: &HashMap<String, i8>,
     ) -> Option<&'a ModelDescriptor> {
-        pool.iter()
+        let keep = Self::drop_superseded(pool, |model| {
+            Self::rank(model, tier, turn, usage, live, task_id, task_scores).0
+        });
+        keep.iter()
             .copied()
             .max_by_key(|model| Self::rank(model, tier, turn, usage, live, task_id, task_scores))
     }
@@ -604,9 +607,47 @@ impl SmartAutoRouter {
         usage: &HashMap<String, u64>,
         live: &LiveSignals,
     ) -> Option<&'a ModelDescriptor> {
-        pool.iter()
+        let none = HashMap::new();
+        let keep = Self::drop_superseded(pool, |model| {
+            Self::rank(model, tier, turn, usage, live, None, &none).0
+        });
+        keep.iter()
             .copied()
-            .max_by_key(|model| Self::rank(model, tier, turn, usage, live, None, &HashMap::new()))
+            .max_by_key(|model| Self::rank(model, tier, turn, usage, live, None, &none))
+    }
+
+    /// Supersede rule: a model is dropped when the pool holds a newer version of the same
+    /// Claude family (same provider path) at an equal score (so an equal price). The older
+    /// version stays only when the newer one is absent (unavailable, rate-limited or failed,
+    /// which lowers its score or removes it from the pool).
+    fn drop_superseded<'a>(
+        pool: &[&'a ModelDescriptor],
+        score: impl Fn(&'a ModelDescriptor) -> u32,
+    ) -> Vec<&'a ModelDescriptor> {
+        let facts: Vec<_> = pool
+            .iter()
+            .map(|model| {
+                (
+                    SmartAutoSuitability::claude_version(&model.qualified_id),
+                    model.qualified_id.split('/').next().unwrap_or_default(),
+                    score(model),
+                )
+            })
+            .collect();
+        pool.iter()
+            .zip(&facts)
+            .filter(|(_, (version, provider, points))| {
+                let Some((family, number)) = version else {
+                    return true;
+                };
+                !facts.iter().any(|(other, other_provider, other_points)| {
+                    other_provider == provider
+                        && other_points == points
+                        && matches!(other, Some((f, n)) if f == family && n > number)
+                })
+            })
+            .map(|(model, _)| *model)
+            .collect()
     }
 
     /// The ranking key: the score, then the fewest usage points (a tie goes to the less-tried
@@ -692,6 +733,8 @@ mod tests {
 
     const MESSAGES: &str = "/v1/messages";
     const OPUS: &str = "copilot/claude-opus-5-5";
+    const OPUS56: &str = "copilot/claude-opus-5-6";
+    const SONNET56: &str = "copilot/claude-sonnet-5-6";
     const SONNET: &str = "copilot/claude-sonnet-5-5";
     const HAIKU: &str = "copilot/claude-haiku-5-5";
     const LOCAL_CODER: &str = "llama_swap/qwen3-coder-30b";
@@ -815,6 +858,57 @@ mod tests {
         let pool: Vec<&ModelDescriptor> = owned.iter().collect();
         let decision = route_fresh(&pool, SmartAutoTier::Efficiency, SCOPED_TEXT);
         assert_eq!(decision.model.qualified_id, LOCAL_CODER);
+    }
+
+    #[test]
+    fn newer_version_wins_in_every_tier_when_both_are_available() {
+        let owned = models(&[OPUS, OPUS56, SONNET, SONNET56, HAIKU]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        for tier in [
+            SmartAutoTier::Balance,
+            SmartAutoTier::Efficiency,
+            SmartAutoTier::Fast,
+            SmartAutoTier::Intelligence,
+        ] {
+            let id = route_fresh(&pool, tier, PLANNING_TEXT)
+                .model
+                .qualified_id
+                .clone();
+            assert!(id == OPUS56 || id == SONNET56, "{tier:?}: {id}");
+        }
+        assert_eq!(
+            route_fresh(&pool, SmartAutoTier::Intelligence, PLANNING_TEXT)
+                .model
+                .qualified_id,
+            OPUS56
+        );
+    }
+
+    #[test]
+    fn older_version_is_used_when_the_newer_one_is_missing() {
+        let owned = models(&[OPUS, SONNET, HAIKU]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        assert_eq!(
+            route_fresh(&pool, SmartAutoTier::Intelligence, PLANNING_TEXT)
+                .model
+                .qualified_id,
+            OPUS
+        );
+    }
+
+    #[test]
+    fn both_versions_have_the_same_score_so_the_same_price() {
+        let score = |id| {
+            SmartAutoSuitability::score(
+                id,
+                WorkRole::Planning,
+                false,
+                SmartAutoTier::Balance,
+                crate::schemas::live_signals::ModelSignal::default(),
+            )
+        };
+        assert_eq!(score(OPUS), score(OPUS56));
+        assert_eq!(score(SONNET), score(SONNET56));
     }
 
     #[test]

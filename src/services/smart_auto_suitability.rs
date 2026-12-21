@@ -140,6 +140,29 @@ impl SmartAutoSuitability {
         Self::breakdown(model_id, role, plan_backed, tier, signal).total
     }
 
+    /// The family and version of a Claude-style id: `copilot/claude-opus-5-6[1m]` and
+    /// `anthropic/claude-opus-5.6` give `("opus", 56)`. `None` for any other id. Used to let a
+    /// newer version of the same family supersede an older one at equal score (price).
+    #[must_use]
+    pub fn claude_version(model_id: &str) -> Option<(&'static str, u32)> {
+        let lower = strip_window_suffix(model_id)
+            .0
+            .to_ascii_lowercase()
+            .replace(['.', '_'], "-");
+        let name = lower.rsplit('/').next()?;
+        let rest = name.split("claude-").nth(1)?;
+        let mut parts = rest.split('-');
+        let family = match parts.next()? {
+            "opus" => "opus",
+            "sonnet" => "sonnet",
+            "haiku" => "haiku",
+            _ => return None,
+        };
+        let major: u32 = parts.next()?.parse().ok()?;
+        let minor: u32 = parts.next().and_then(|m| m.parse().ok()).unwrap_or(0);
+        Some((family, major * 100 + minor))
+    }
+
     /// The parts of [`Self::score`], so a selection can record why a model ranked where it did.
     #[must_use]
     pub fn breakdown(
@@ -394,6 +417,14 @@ mod tests {
             SmartAutoSuitability::seed("copilot/gpt-5.1-codex-mini").cheapness,
             9
         );
+    }
+
+    #[test]
+    fn claude_version_reads_family_and_version() {
+        let v = SmartAutoSuitability::claude_version;
+        assert_eq!(v("copilot/claude-opus-5-6[1m]"), Some(("opus", 506)));
+        assert_eq!(v("anthropic/claude-sonnet-5.5"), Some(("sonnet", 505)));
+        assert_eq!(v("copilot/gpt-6.1-sol"), None);
     }
 
     #[test]

@@ -137,6 +137,10 @@ The role comes from the latest real user text. System reminders are removed. Ins
 - The caller's `role` header or a preset's role beats every rule. It still sets plan-backed from the text.
 - A tool continuation (a tool result with no new user text) keeps the kept role and plan flag.
 
+### Newer version wins
+
+Within one provider and one Claude family (opus, sonnet, haiku), a newer version supersedes an older one at equal score, and so at equal price: `claude-opus-5-6` beats `claude-opus-5-5` in every group (balance, efficiency, fast, intelligence, long-*). The older version is used only when the newer one is not in the pool (unavailable, rate-limited or failed). The same rule breaks price ties when the Copilot auto swap picks a model. Defaults that named 5-5 (the Copilot CLI launcher and setup) now name 5-6.
+
 ### Model directives
 
 A user can name the model in the prompt. The directive wins over the role, the score and the switch rules.
