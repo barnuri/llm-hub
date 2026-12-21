@@ -5573,8 +5573,8 @@ fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
     })
 }
 
-/// Google's OpenAI-compatible endpoint rejects `prompt_cache_key` with HTTP 400
-/// ("Unknown name \"prompt_cache_key\": Cannot find field").
+/// Google's `OpenAI`-compatible endpoint rejects `prompt_cache_key` with HTTP 400
+/// ("Unknown name \"`prompt_cache_key`\": Cannot find field").
 fn is_gemini_profile(state: &AppState, model_id: &ModelId) -> bool {
     state.config().profile(&model_id.profile).is_some_and(|p| {
         p.provider
