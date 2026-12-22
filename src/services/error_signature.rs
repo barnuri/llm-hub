@@ -24,6 +24,9 @@ const OPAQUE_ID_CHARS: usize = 12;
 /// running totals in these messages, so normalizing them still leaves one group per request.
 pub const BUDGET_EXCEEDED_SIGNATURE: &str =
     "budget_exceeded: the upstream budget or credits are spent";
+/// Signature of a thinking block bound to another conversation, whatever the message index.
+pub const INVALID_THINKING_SIGNATURE: &str =
+    "invalid_thinking_signature: a thinking block is bound to a different conversation";
 /// The phrase gateways use for a spent budget, compared in lower case.
 const BUDGET_EXCEEDED_PHRASE: &str = "budget exceeded";
 
@@ -38,6 +41,12 @@ pub fn error_signature(error: Option<&str>, status: u16) -> String {
     }
     if error.is_some_and(is_binary) {
         return format!("HTTP {status} ({UNREADABLE_REASON})");
+    }
+    if error.is_some_and(|text| {
+        text.to_ascii_lowercase()
+            .contains("invalid signature in thinking block")
+    }) {
+        return INVALID_THINKING_SIGNATURE.to_owned();
     }
     let line = error
         .map(strip_ansi)
@@ -326,6 +335,16 @@ mod tests {
 
     fn sig(text: &str) -> String {
         error_signature(Some(text), 500)
+    }
+
+    #[test]
+    fn invalid_thinking_signature_groups_whatever_the_message_index() {
+        let a = sig(
+            "messages.3.content.0: Invalid signature in thinking block. The block is bound to a different conversation.",
+        );
+        let b = sig("messages.9.content.0: Invalid signature in thinking block. Remove the block.");
+        assert_eq!(a, b);
+        assert_eq!(a, INVALID_THINKING_SIGNATURE);
     }
 
     #[test]

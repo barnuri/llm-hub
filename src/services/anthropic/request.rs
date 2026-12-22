@@ -291,6 +291,45 @@ pub(crate) fn drop_placeholder_thinking(body: &mut Value) {
     });
 }
 
+/// Removes every `thinking` and `redacted_thinking` block from the message history. A message
+/// left with no content is dropped. Returns whether anything was removed.
+pub(crate) fn strip_thinking_blocks(body: &mut Value) -> bool {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    let mut removed = false;
+    for message in messages.iter_mut() {
+        if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+            let before = blocks.len();
+            blocks.retain(|b| !matches!(block_type(b), "thinking" | "redacted_thinking"));
+            removed |= blocks.len() != before;
+        }
+    }
+    messages.retain(|message| {
+        message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_none_or(|blocks| !blocks.is_empty())
+    });
+    removed
+}
+
+/// [`strip_thinking_blocks`] on serialized JSON. `None` when the body is not JSON or holds
+/// no thinking block, so a retry would send the same request.
+pub(crate) fn strip_thinking_bytes(body: &[u8]) -> Option<bytes::Bytes> {
+    let mut value: Value = serde_json::from_slice(body).ok()?;
+    if !strip_thinking_blocks(&mut value) {
+        return None;
+    }
+    serde_json::to_vec(&value).ok().map(bytes::Bytes::from)
+}
+
+/// Whether an upstream 400 body says a thinking block's signature is invalid.
+pub(crate) fn is_invalid_thinking_signature(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    text.contains("invalid signature in thinking block")
+}
+
 /// Turns each `document` block whose source is `text` or `content` into a `text` block,
 /// including those inside `tool_result` content. Copilot's native `/v1/messages` accepts
 /// only `base64` and `url` document sources and rejects the whole request otherwise.
@@ -797,6 +836,36 @@ mod tests {
         assert_eq!(out["temperature"], 0.2);
         assert_eq!(out["user"], "u1");
         assert!(out.get("top_k").is_none());
+    }
+
+    #[test]
+    fn strip_thinking_blocks_removes_every_thinking_block_and_empty_messages() {
+        let mut body = json!({"messages": [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": [{"type": "thinking", "thinking": "a", "signature": "real"}]},
+            {"role": "assistant", "content": [
+                {"type": "redacted_thinking", "data": "x"},
+                {"type": "text", "text": "ok"}]}
+        ]});
+        assert!(strip_thinking_blocks(&mut body));
+        assert_eq!(
+            body["messages"],
+            json!([
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [{"type": "text", "text": "ok"}]}
+            ])
+        );
+        assert!(!strip_thinking_blocks(&mut body));
+        assert!(strip_thinking_bytes(br#"{"messages":[]}"#).is_none());
+    }
+
+    #[test]
+    fn invalid_thinking_signature_is_recognized() {
+        let err = br#"{"error":{"message":"messages.3.content.0: Invalid signature in thinking block. The block is bound to a different conversation."}}"#;
+        assert!(is_invalid_thinking_signature(err));
+        assert!(!is_invalid_thinking_signature(
+            b"Extra inputs are not permitted"
+        ));
     }
 
     #[test]

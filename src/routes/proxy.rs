@@ -3662,11 +3662,14 @@ async fn retry_without_rejected_fields(
     }
     let body = Bytes::from(read);
     let rejected = BodyField::rejected_in(&body);
-    if rejected.is_empty() {
+    let bad_signature = anthropic::request::is_invalid_thinking_signature(&body);
+    if rejected.is_empty() && !bad_signature {
         return Ok((rebuilt_response(status, version, headers, body), None));
     }
     let (state, model_id) = (sender.state, sender.model_id);
-    state.learn_unsupported_body_fields(&model_id.profile, &rejected);
+    if !bad_signature {
+        state.learn_unsupported_body_fields(&model_id.profile, &rejected);
+    }
     let rebuilt = bodies.for_model(state, model_id)?.body;
     // The rebuilt body has not seen the attempt phase, so its changes are applied again.
     let (_, retried) = extension_phases::attempt_phase(
@@ -3678,6 +3681,13 @@ async fn retry_without_rejected_fields(
     )
     .await
     .map_err(|e| e.message())?;
+    // A signature from another conversation or model cannot be fixed, so the history loses
+    // its thinking blocks and goes out once more.
+    let retried = if bad_signature {
+        anthropic::request::strip_thinking_bytes(&retried).unwrap_or(retried)
+    } else {
+        retried
+    };
     let response = sender.send(retried.clone()).await?;
     Ok((response, Some(retried)))
 }
@@ -8628,6 +8638,55 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             Vec::new()
+        }
+
+        #[tokio::test]
+        async fn native_invalid_thinking_signature_retries_once_without_thinking_blocks() {
+            let copilot = copilot().await;
+            let bad = r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid signature in thinking block. The block is bound to a different conversation."}}"#;
+            Mock::given(method("POST"))
+                .and(path(MESSAGES_ENDPOINT))
+                .and(wiremock::matchers::body_string_contains(
+                    "\"signature\":\"foreign\"",
+                ))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(MESSAGES_ENDPOINT))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_raw(CACHED_NATIVE_REPLY.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let mut body = anthropic_body(NATIVE_ID, false);
+            body["messages"] = json!([
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "t", "signature": "foreign"},
+                    {"type": "text", "text": "yo"}]},
+                {"role": "user", "content": "again"}
+            ]);
+
+            let (status, _) = send(
+                &copilot,
+                &with_caller_version(client_headers()),
+                &body,
+                RouteKind::Anthropic,
+            )
+            .await;
+
+            assert_eq!(status, 200);
+            let sent = requests_to(&copilot, MESSAGES_ENDPOINT).await;
+            assert_eq!(sent.len(), 2);
+            assert!(sent[0].body.windows(7).any(|w| w == b"foreign"));
+            let retried = sent_json(&sent[1]);
+            let blocks = retried["messages"][1]["content"].as_array().unwrap();
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks[0]["type"], "text");
         }
 
         #[tokio::test]
