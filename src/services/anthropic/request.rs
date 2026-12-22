@@ -326,7 +326,10 @@ pub(crate) fn strip_thinking_bytes(body: &[u8]) -> Option<bytes::Bytes> {
 
 /// Whether an upstream 400 body says a thinking block's signature is invalid.
 pub(crate) fn is_invalid_thinking_signature(body: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    // Upstream quotes the names: "Invalid `signature` in `thinking` block".
+    let text = String::from_utf8_lossy(body)
+        .to_ascii_lowercase()
+        .replace('`', "");
     text.contains("invalid signature in thinking block")
 }
 
@@ -863,6 +866,8 @@ mod tests {
     fn invalid_thinking_signature_is_recognized() {
         let err = br#"{"error":{"message":"messages.3.content.0: Invalid signature in thinking block. The block is bound to a different conversation."}}"#;
         assert!(is_invalid_thinking_signature(err));
+        let quoted = br#"{"error":{"message":"messages.225.content.0: Invalid `signature` in `thinking` block."}}"#;
+        assert!(is_invalid_thinking_signature(quoted));
         assert!(!is_invalid_thinking_signature(
             b"Extra inputs are not permitted"
         ));
