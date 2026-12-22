@@ -27,15 +27,8 @@ impl BodyField {
     /// Every field a Copilot rejection body names as an extra input. Paths of
     /// any other shape are ignored.
     pub fn rejected_in(error_body: &[u8]) -> Vec<BodyField> {
-        let Ok(body) = serde_json::from_slice::<Value>(error_body) else {
-            return Vec::new();
-        };
-        let message = body
-            .pointer("/error/message")
-            .or_else(|| body.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        message
+        rejection_message(error_body)
+            .unwrap_or_default()
             .lines()
             .filter_map(|line| line.trim().strip_suffix(Self::EXTRA_INPUT_SUFFIX))
             .filter_map(|path| Self::from_path(path, |index| index.parse::<usize>().is_ok()))
@@ -99,11 +92,57 @@ impl BodyField {
     }
 }
 
-/// Profile name -> the fields its Copilot upstream rejected, read on the request path.
-#[derive(Debug, Default)]
-pub struct UnsupportedBodyFields {
-    table: DashMap<String, Arc<Vec<BodyField>>>,
+/// The `error.message`, or top-level `message`, of an upstream rejection body.
+pub(crate) fn rejection_message(error_body: &[u8]) -> Option<String> {
+    let body = serde_json::from_slice::<Value>(error_body).ok()?;
+    body.pointer("/error/message")
+        .or_else(|| body.get("message"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
+
+/// Profile name -> the values its upstream rejected, read on the request path.
+#[derive(Debug)]
+pub struct Learned<T> {
+    table: DashMap<String, Arc<Vec<T>>>,
+}
+
+impl<T> Default for Learned<T> {
+    fn default() -> Self {
+        Learned {
+            table: DashMap::new(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> Learned<T> {
+    /// Empty when `profile` never rejected a value.
+    pub fn for_profile(&self, profile: &str) -> Arc<Vec<T>> {
+        self.table
+            .get(profile)
+            .map(|values| Arc::clone(&values))
+            .unwrap_or_default()
+    }
+
+    /// Records `values` for `profile` and returns the ones it did not know yet.
+    pub fn learn(&self, profile: &str, values: &[T]) -> Vec<T> {
+        let mut entry = self.table.entry(profile.to_string()).or_default();
+        let new: Vec<T> = values
+            .iter()
+            .filter(|value| !entry.contains(value))
+            .cloned()
+            .collect();
+        if !new.is_empty() {
+            let mut merged = (**entry).clone();
+            merged.extend(new.iter().cloned());
+            *entry = Arc::new(merged);
+        }
+        new
+    }
+}
+
+/// Profile name -> the fields its Copilot upstream rejected.
+pub type UnsupportedBodyFields = Learned<BodyField>;
 
 impl UnsupportedBodyFields {
     /// Loads every saved field. Call at startup only: it reads the store.
@@ -124,31 +163,7 @@ impl UnsupportedBodyFields {
                 .collect();
             table.insert(profile, Arc::new(fields));
         }
-        UnsupportedBodyFields { table }
-    }
-
-    /// Empty when `profile` never rejected a field.
-    pub fn for_profile(&self, profile: &str) -> Arc<Vec<BodyField>> {
-        self.table
-            .get(profile)
-            .map(|fields| Arc::clone(&fields))
-            .unwrap_or_default()
-    }
-
-    /// Records `fields` for `profile` and returns the ones it did not know yet.
-    pub fn learn(&self, profile: &str, fields: &[BodyField]) -> Vec<BodyField> {
-        let mut entry = self.table.entry(profile.to_string()).or_default();
-        let new: Vec<BodyField> = fields
-            .iter()
-            .filter(|field| !entry.contains(field))
-            .cloned()
-            .collect();
-        if !new.is_empty() {
-            let mut merged = (**entry).clone();
-            merged.extend(new.iter().cloned());
-            *entry = Arc::new(merged);
-        }
-        new
+        Learned { table }
     }
 }
 
@@ -188,6 +203,17 @@ mod tests {
         assert!(BodyField::rejected_in(&nested).is_empty());
         assert!(BodyField::rejected_in(&tools).is_empty());
         assert!(BodyField::rejected_in(b"not json").is_empty());
+    }
+
+    #[test]
+    fn rejection_message_reads_the_nested_or_the_top_level_message() {
+        assert_eq!(rejection_message(&rejection("bad")).as_deref(), Some("bad"));
+        assert_eq!(
+            rejection_message(br#"{"message":"flat"}"#).as_deref(),
+            Some("flat")
+        );
+        assert_eq!(rejection_message(br#"{"error":{}}"#), None);
+        assert_eq!(rejection_message(b"not json"), None);
     }
 
     #[test]

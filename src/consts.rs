@@ -90,6 +90,8 @@ pub const DEFAULT_QUOTA_COOLDOWN_SECS: u64 = 86_400;
 /// stream — it is inert in both the `OpenAI` and Anthropic dialects.
 pub const SSE_KEEPALIVE_FRAME: &str = ": llm-hub keepalive\n\n";
 
+/// Forwarded on native `/v1/messages` attempts only.
+pub const HEADER_ANTHROPIC_BETA: &str = "anthropic-beta";
 pub const HEADER_FALLBACKS: &str = "x-llm-hub-fallbacks";
 pub const HEADER_FALLBACKS_ALIAS: &str = "x-fallbacks";
 pub const HEADER_TIMEOUT_MS: &str = "x-llm-hub-timeout-ms";

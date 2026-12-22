@@ -20,7 +20,8 @@ const CACHE_KEY: &str = "prompt_cache_key";
 /// Which hint a request's upstream reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CacheHint {
-    /// Anthropic Messages body: `cache_control` on the last tool, system block and last messages.
+    /// Anthropic Messages body: `cache_control` on the last tool that is not deferred, the system
+    /// block and the last messages.
     Anthropic,
     /// Chat completions to a Copilot Claude model: `copilot_cache_control` on messages.
     CopilotChat,
@@ -183,7 +184,7 @@ fn mark_anthropic(body: &mut Value) {
     if let Some(tool) = object
         .get_mut("tools")
         .and_then(Value::as_array_mut)
-        .and_then(|tools| tools.last_mut())
+        .and_then(|tools| tools.iter_mut().rev().find(|tool| !is_deferred(tool)))
         && mark_block(tool, ANTHROPIC_MARK)
     {
         budget -= 1;
@@ -202,6 +203,11 @@ fn mark_anthropic(body: &mut Value) {
             mark_content(content, ANTHROPIC_MARK);
         }
     }
+}
+
+/// A tool with `defer_loading` is left out of the cached prefix, and the API rejects a breakpoint on it.
+fn is_deferred(tool: &Value) -> bool {
+    tool.get("defer_loading") == Some(&Value::Bool(true))
 }
 
 fn mark_copilot_chat(body: &mut Value) {
@@ -315,6 +321,29 @@ mod tests {
                 .get("cache_control")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn anthropic_marks_the_last_tool_that_is_not_deferred() {
+        let mut body = anthropic_body();
+        body["tools"] = json!([
+            {"name": "a"},
+            {"name": "b", "defer_loading": false},
+            {"name": "c", "defer_loading": true}
+        ]);
+        CacheHint::Anthropic.apply(&mut body);
+        assert!(body["tools"][1].get("cache_control").is_some());
+        assert!(body["tools"][2].get("cache_control").is_none());
+        assert_eq!(marks(&body["tools"]), 1);
+    }
+
+    #[test]
+    fn anthropic_marks_no_tool_when_every_tool_is_deferred() {
+        let mut body = anthropic_body();
+        body["tools"] = json!([{"name": "a", "defer_loading": true}]);
+        CacheHint::Anthropic.apply(&mut body);
+        assert_eq!(marks(&body["tools"]), 0);
+        assert_eq!(marks(&body), 3);
     }
 
     #[test]
