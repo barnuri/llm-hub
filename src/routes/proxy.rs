@@ -13,11 +13,11 @@ use serde_json::Value;
 
 use crate::configs::{HubConfig, ProfileConfig};
 use crate::consts::{
-    ANTHROPIC_UPSTREAM_PATH, AUTO_REASON_HEADER_MAX_CHARS, CONTEXT_TOKENS_1M, CONTEXT_TOKENS_200K,
-    ERROR_REASON_MAX_CHARS, ERROR_STATUS_MIN, FIRST_BYTE_SCALE_FROM_TOKENS,
-    FIRST_BYTE_TOKENS_PER_SECOND, HEADER_ANTHROPIC_BETA, HEADER_ATTEMPTS, HEADER_AUTO_PICK,
-    HEADER_AUTO_REASON, HEADER_SERVED_MODEL, HEADER_TRANSFORMS, KEEP_WARM_CLIENT,
-    MAX_MULTIPART_BYTES, MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT,
+    ANTHROPIC_UPSTREAM_PATH, AUTO_REASON_HEADER_MAX_CHARS, CONTEXT_1M_BETA_PREFIX,
+    CONTEXT_TOKENS_1M, CONTEXT_TOKENS_200K, ERROR_REASON_MAX_CHARS, ERROR_STATUS_MIN,
+    FIRST_BYTE_SCALE_FROM_TOKENS, FIRST_BYTE_TOKENS_PER_SECOND, HEADER_ANTHROPIC_BETA,
+    HEADER_ATTEMPTS, HEADER_AUTO_PICK, HEADER_AUTO_REASON, HEADER_SERVED_MODEL, HEADER_TRANSFORMS,
+    KEEP_WARM_CLIENT, MAX_MULTIPART_BYTES, MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT,
     PROMPT_REFUSAL_MARGIN_PERCENT, SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
 };
 use crate::dependencies::state::AppState;
@@ -339,7 +339,7 @@ pub(crate) async fn attempt_loop(
             } => (primary, fallbacks, Some(plan)),
             HubResolution::Resolved { primary, fallbacks } => (primary, fallbacks, None),
             HubResolution::NotHub(fallbacks) => (
-                declared_window(state, &config, requested_id),
+                declared_window(state, &config, headers, requested_id),
                 fallbacks,
                 None,
             ),
@@ -1882,9 +1882,24 @@ fn prefill_guard_notification(model_id: &ModelId, reason: &str) -> Notification 
 /// The smallest prompt size `model_id` is known to accept: a Copilot model's seeded or learned limit,
 /// else the ceiling its descriptor reports, and any limit an upstream rejection named. `None` when none is known.
 /// A bare id of a model whose known window is 1M+ lists 200k, so the hub holds it to 200k. An id
-/// that carries its own window keeps it.
-fn declared_window(state: &AppState, config: &HubConfig, mut id: ModelId) -> ModelId {
+/// that carries its own window keeps it, and a bare id sent with the `context-1m` beta gets 1M.
+fn declared_window(
+    state: &AppState,
+    config: &HubConfig,
+    headers: &HeaderMap,
+    mut id: ModelId,
+) -> ModelId {
     if id.window.is_some() {
+        return id;
+    }
+    // Claude Code strips the `[1m]` suffix from the model and sends the `context-1m` beta instead.
+    let mut betas = headers
+        .get_all(HEADER_ANTHROPIC_BETA)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','));
+    if betas.any(|beta| beta.trim().starts_with(CONTEXT_1M_BETA_PREFIX)) {
+        id.window = Some(CONTEXT_TOKENS_1M);
         return id;
     }
     let is_copilot = config
@@ -12498,11 +12513,11 @@ mod tests {
             let wide = ModelId::parse(&format!("{PROFILE}/{PLAIN_ID}[1m]")).unwrap();
 
             assert_eq!(
-                declared_window(&copilot.state, &config, bare).window,
+                declared_window(&copilot.state, &config, &HeaderMap::new(), bare).window,
                 Some(200_000)
             );
             assert_eq!(
-                declared_window(&copilot.state, &config, wide).window,
+                declared_window(&copilot.state, &config, &HeaderMap::new(), wide).window,
                 Some(1_000_000)
             );
         }
@@ -12517,7 +12532,111 @@ mod tests {
             let config = copilot.state.config();
             let bare = ModelId::parse(&format!("{PROFILE}/{PLAIN_ID}")).unwrap();
 
-            assert_eq!(declared_window(&copilot.state, &config, bare).window, None);
+            assert_eq!(
+                declared_window(&copilot.state, &config, &HeaderMap::new(), bare).window,
+                None
+            );
+        }
+
+        #[tokio::test]
+        async fn declared_window_reads_claude_codes_1m_beta_on_a_bare_id() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000_000, 1);
+            let config = copilot.state.config();
+            let bare = ModelId::parse(&format!("{PROFILE}/{PLAIN_ID}")).unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_static("claude-code-20250219, context-1m-2025-08-07"),
+            );
+            let mut other = HeaderMap::new();
+            other.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_static("claude-code-20250219"),
+            );
+
+            assert_eq!(
+                declared_window(&copilot.state, &config, &headers, bare.clone()).window,
+                Some(1_000_000)
+            );
+            assert_eq!(
+                declared_window(&copilot.state, &config, &other, bare).window,
+                Some(200_000)
+            );
+        }
+
+        #[tokio::test]
+        async fn a_bare_id_sent_with_the_1m_beta_passes_the_200k_gate() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000_000, 1);
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(chat_completion())
+                .mount(&copilot.upstream)
+                .await;
+            let mut headers = client_headers();
+            headers.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_static("context-1m-2025-08-07"),
+            );
+
+            let (status, _) = send(
+                &copilot,
+                &headers,
+                &long_anthropic_body(PLAIN_ID, 400_000),
+                RouteKind::Anthropic,
+            )
+            .await;
+
+            assert_eq!(status, 200);
+            assert_eq!(chat_models(&copilot).await, [PLAIN_ID]);
+        }
+
+        #[tokio::test]
+        async fn a_bare_id_sent_with_the_1m_beta_is_refused_above_1m() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000_000, 1);
+            let mut headers = client_headers();
+            headers.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_static("context-1m-2025-08-07"),
+            );
+
+            let message = refused_message(
+                &copilot,
+                MESSAGES_ENDPOINT,
+                RouteKind::Anthropic,
+                &headers,
+                &long_anthropic_body(PLAIN_ID, 1_600_000),
+            )
+            .await;
+
+            assert!(
+                message.starts_with("prompt is too long: ")
+                    && message.contains(" tokens > 1000000 maximum. "),
+                "{message}"
+            );
+            assert!(
+                message.ends_with("is over the known limit of 1000000 tokens"),
+                "{message}"
+            );
+            assert!(
+                copilot
+                    .upstream
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
         }
 
         #[tokio::test]

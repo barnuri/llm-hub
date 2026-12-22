@@ -185,6 +185,8 @@ pub const CONTEXT_TOKENS_200K: u64 = 200_000;
 pub const LONG_CONTEXT_MIN_TOKENS: u64 = 800_000;
 /// Suffix Claude Code appends to treat a gateway model id as 1M context.
 pub const CONTEXT_1M_SUFFIX: &str = "[1m]";
+/// Claude Code sends a `[1m]` model as the bare id plus this `anthropic-beta`, `context-1m-<date>`.
+pub const CONTEXT_1M_BETA_PREFIX: &str = "context-1m-";
 
 /// The hub refuses a request locally only when its byte-based prompt estimate exceeds the known
 /// limit by this percentage. One token per four bytes overstates real agent bodies (JSON framing,
