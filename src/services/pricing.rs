@@ -670,10 +670,12 @@ const COPILOT_PRICES: &[(&str, TokenRates)] = &[
     ("claude-sonnet-4-6", rates(3.0, 0.30, 3.75, 15.0)),
     ("claude-sonnet-5", rates(2.0, 0.20, 2.50, 10.0)),
     ("claude-sonnet-5-5", rates(2.0, 0.10, 2.50, 10.0)),
+    ("claude-sonnet-5-6", rates(2.0, 0.10, 2.50, 10.0)),
     ("claude-opus-4-8", rates(5.0, 0.50, 6.25, 25.0)),
     ("claude-opus-4-8-fast", rates(10.0, 1.0, 12.50, 50.0)),
     ("claude-opus-5", rates(5.0, 0.50, 6.25, 25.0)),
     ("claude-opus-5-5", rates(4.0, 0.20, 5.0, 20.0)),
+    ("claude-opus-5-6", rates(4.0, 0.20, 5.0, 20.0)),
     ("claude-fable-5", rates(10.0, 1.0, 12.50, 50.0)),
     ("claude-fable-5-1", rates(10.0, 0.25, 12.50, 50.0)),
     ("gemini-3-8-flash", rates(0.75, 0.075, 0.0, 3.75)),
@@ -1226,6 +1228,19 @@ mod tests {
         };
         apply_usage_costs(&mut report, &book);
         assert!(report.recent[0].cost_usd > 0.0);
+    }
+
+    #[test]
+    fn claude_5_6_is_priced_like_5_5() {
+        let book = book_with(&[], &[]);
+        for (new, old) in [("opus", "opus"), ("sonnet", "sonnet")] {
+            let a = book.rates_for(&format!("copilot/claude-{new}-5-6"));
+            let b = book.rates_for(&format!("copilot/claude-{old}-5-5"));
+            assert_eq!(a.input_per_1m, b.input_per_1m);
+            assert_eq!(a.output_per_1m, b.output_per_1m);
+            let dotted = book.rates_for(&format!("copilot/claude-{new}-5.6"));
+            assert_eq!(dotted.input_per_1m, a.input_per_1m);
+        }
     }
 
     #[test]

@@ -67,11 +67,13 @@ impl ModelLimits {
     const LIMIT_OF_MARKER: &str = "exceeds the limit of";
     /// Copilot prompt limits read from oversized-probe rejections. They win over Copilot
     /// `/models`, which understates most of them, and a limit learned later replaces them.
-    pub const SEEDED: [(&str, u64); 19] = [
+    pub const SEEDED: [(&str, u64); 21] = [
+        ("claude-opus-5.6", 1_000_000),
         ("claude-opus-5.5", 1_000_000),
         ("claude-opus-5", 1_000_000),
         ("claude-opus-4.8", 1_000_000),
         ("claude-opus-4.8-fast", 1_000_000),
+        ("claude-sonnet-5.6", 1_000_000),
         ("claude-sonnet-5.5", 1_000_000),
         ("claude-sonnet-5", 1_000_000),
         ("claude-haiku-5.5", 1_000_000),
