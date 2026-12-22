@@ -703,6 +703,33 @@ impl AppState {
         }
     }
 
+    /// Learns a lower bound of `model`'s prompt limit from a successful reply that reported
+    /// `prompt_tokens`. `floor` is the limit Copilot's listing gives. Saved off the calling task.
+    pub fn observe_prompt_tokens(
+        &self,
+        profile: &str,
+        model: &str,
+        prompt_tokens: u64,
+        floor: Option<u64>,
+    ) {
+        let Some((entry, previous)) =
+            self.0
+                .model_limits
+                .observe(profile, model, prompt_tokens, floor, now_ms())
+        else {
+            return;
+        };
+        let previous = previous.map_or_else(|| "unknown".to_string(), |p| p.to_string());
+        tracing::info!(
+            "profile {profile}: Copilot model {model} accepted {prompt_tokens} prompt tokens (was {previous})"
+        );
+        if self.store().is_some() {
+            let state = self.clone();
+            let (profile, model) = (profile.to_string(), model.to_string());
+            tokio::task::spawn_blocking(move || state.save_prompt_limit(&profile, &model, &entry));
+        }
+    }
+
     /// Whether `model` on `profile` refused image input before. Loaded from the store at startup, then held in memory.
     pub fn vision_unsupported(&self, profile: &str, model: &str) -> bool {
         self.0

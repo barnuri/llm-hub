@@ -131,7 +131,7 @@ impl ModelDescriptors {
         };
         let source = EvidenceSource::from(known.source);
         let mut evidence = match known.source {
-            LimitSource::Learned => LimitEvidence {
+            LimitSource::Learned | LimitSource::Observed => LimitEvidence {
                 observed_at: Some(known.learned_at),
                 ..LimitEvidence::new(known.limit, source, scope, Self::LEARNED_CONFIDENCE)
             },

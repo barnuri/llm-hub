@@ -1806,6 +1806,11 @@ fn refusal(
     // The declared window caps the known limit: `[200k]` gates a 1M model at 200k.
     let known = known_prompt_limit(state, model_id, is_copilot, &upstream, descriptor);
     let limit = [model_id.window, known].into_iter().flatten().min()?;
+    // A limit that only Copilot's listing states understates real limits: let one request
+    // through so the reply teaches the real one (see `observe_accepted_prompt`).
+    if is_copilot && known == Some(limit) && listing_only_limit(state, model_id, &upstream) {
+        return None;
+    }
     let over_limit = needs.prompt_tokens.saturating_mul(100)
         > limit.saturating_mul(PROMPT_REFUSAL_MARGIN_PERCENT);
     over_limit.then(|| Refusal::Estimated {
@@ -1913,6 +1918,44 @@ fn declared_window(
         id.window = Some(CONTEXT_TOKENS_200K);
     }
     id
+}
+
+/// True when no seeded, learned or observed limit and no upstream rejection exists for the model.
+fn listing_only_limit(state: &AppState, model_id: &ModelId, upstream: &str) -> bool {
+    !state
+        .model_limits()
+        .for_profile(&model_id.profile)
+        .contains_key(upstream)
+        && state
+            .rejected_prompt_limit(&model_id.profile, upstream)
+            .is_none()
+}
+
+/// Records the prompt size of a successful Copilot reply as a lower bound of the model's limit.
+fn observe_accepted_prompt(
+    state: &AppState,
+    model_id: &ModelId,
+    status: u16,
+    path: &str,
+    usage: &ScrapedUsage,
+) {
+    if status >= ERROR_STATUS_MIN || !is_copilot_profile(state, model_id) {
+        return;
+    }
+    let prompt = if path.ends_with(MESSAGES_ENDPOINT) {
+        usage.tokens_in + usage.cache_read_tokens + usage.cache_write_tokens
+    } else {
+        usage.tokens_in
+    };
+    if prompt == 0 {
+        return;
+    }
+    let upstream = upstream_key(state, model_id);
+    let snapshot = state.model_descriptors();
+    let floor = snapshot
+        .for_model(&model_id.profile, &model_id.model)
+        .and_then(descriptor_ceiling);
+    state.observe_prompt_tokens(&model_id.profile, &upstream, prompt, floor);
 }
 
 /// The known prompt limit of `model_id`, when one is known.
@@ -4929,6 +4972,13 @@ fn build_response(
             &summary.tail,
         );
         let usage = summary_usage(&summary);
+        observe_accepted_prompt(
+            &state_for_stats,
+            &learn_model,
+            outcome_seed.status,
+            &path,
+            &usage,
+        );
         let uncached_input_tokens = (!path.ends_with(MESSAGES_ENDPOINT)).then(|| {
             split_inclusive_input(
                 usage.tokens_in,
@@ -5493,6 +5543,13 @@ async fn build_anthropic_response(
     // Anthropic `input_tokens`/`output_tokens` names are also handled now, but
     // the upstream shape remains the primary source.
     let usage = scrape_usage(&raw);
+    observe_accepted_prompt(
+        state,
+        model_id,
+        upstream_status.as_u16(),
+        upstream_path,
+        &usage,
+    );
     let latency_ms = crate::utils::time::elapsed_ms(started);
     let (attempt, role) = outcome_attempt(selection.as_ref());
     let (data_policy, served_provider, source) = outcome_provider_fields(state, &model_id.profile);
@@ -12435,6 +12492,111 @@ mod tests {
 
             assert!(
                 message.ends_with("is over the known limit of 200000 tokens"),
+                "{message}"
+            );
+        }
+
+        fn listed_at(limit: u64) -> ModelDescriptor {
+            ModelDescriptor {
+                input: Some(crate::schemas::limit_evidence::LimitEvidence::new(
+                    limit,
+                    crate::schemas::evidence_source::EvidenceSource::Listed,
+                    "test",
+                    0.5,
+                )),
+                ..ModelDescriptor::for_test(&format!("{PROFILE}/{PLAIN_ID}"))
+            }
+        }
+
+        #[tokio::test]
+        async fn a_listing_only_limit_does_not_refuse_and_the_reply_teaches_the_real_one() {
+            let copilot = copilot().await;
+            copilot.state.set_model_descriptors(vec![listed_at(1_000)]);
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "id": "chatcmpl-1",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"},
+                                 "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5_000, "completion_tokens": 1},
+                })))
+                .mount(&copilot.upstream)
+                .await;
+
+            let (status, _) = send(
+                &copilot,
+                &client_headers(),
+                &long_anthropic_body(PLAIN_ID, 5_000),
+                RouteKind::Anthropic,
+            )
+            .await;
+
+            assert_eq!(status, 200);
+            assert_eq!(chat_models(&copilot).await.len(), 1);
+            let learned = copilot.state.model_limits().for_profile(PROFILE);
+            assert_eq!(learned[PLAIN_ID].limit, 5_000);
+            assert_eq!(
+                learned[PLAIN_ID].source,
+                crate::services::model_limits::LimitSource::Observed
+            );
+        }
+
+        #[tokio::test]
+        async fn a_listing_only_limit_is_learned_from_the_rejection_when_upstream_refuses() {
+            let copilot = copilot().await;
+            copilot.state.set_model_descriptors(vec![listed_at(1_000)]);
+            Mock::given(method("POST"))
+                .and(path(RESPONSES_ENDPOINT))
+                .respond_with(prompt_too_long())
+                .mount(&copilot.upstream)
+                .await;
+            let body =
+                json!({"model": format!("{PROFILE}/{PLAIN_ID}"), "input": "x".repeat(20_000)});
+
+            let response = attempt_loop(
+                &copilot.state,
+                Method::POST,
+                "/v1/responses",
+                &client_headers(),
+                Bytes::from(body.to_string()),
+                RouteKind::OpenAi,
+            )
+            .await
+            .expect("the over-listing prompt reaches the upstream");
+
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(requests_to(&copilot, RESPONSES_ENDPOINT).await.len(), 1);
+            for _ in 0..100 {
+                if learned_limit(&copilot, PLAIN_ID).is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            assert_eq!(learned_limit(&copilot, PLAIN_ID), Some(900_000));
+        }
+
+        #[tokio::test]
+        async fn a_learned_limit_still_refuses_over_it() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .set_model_descriptors(vec![listed_at(1_000_000)]);
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000, 1);
+
+            let message = refused_message(
+                &copilot,
+                MESSAGES_ENDPOINT,
+                RouteKind::Anthropic,
+                &client_headers(),
+                &long_anthropic_body(PLAIN_ID, 5_000),
+            )
+            .await;
+
+            assert!(
+                message.ends_with("is over the known limit of 1000 tokens"),
                 "{message}"
             );
         }

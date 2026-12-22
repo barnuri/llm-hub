@@ -39,6 +39,7 @@ impl From<LimitSource> for EvidenceSource {
         match source {
             LimitSource::Seeded => EvidenceSource::Seeded,
             LimitSource::Learned => EvidenceSource::ObservedRejection,
+            LimitSource::Observed => EvidenceSource::ObservedSuccess,
         }
     }
 }

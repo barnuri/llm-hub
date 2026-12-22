@@ -18,6 +18,8 @@ pub enum LimitSource {
     Seeded,
     /// Read from an upstream `model_max_prompt_tokens_exceeded` rejection.
     Learned,
+    /// Seen in a successful reply that reported more prompt tokens than the known limit.
+    Observed,
 }
 
 /// One model's prompt limit.
@@ -46,6 +48,7 @@ impl LimitSource {
         match self {
             LimitSource::Seeded => "seeded",
             LimitSource::Learned => "learned",
+            LimitSource::Observed => "observed",
         }
     }
 
@@ -53,6 +56,7 @@ impl LimitSource {
         match raw {
             "seeded" => Some(LimitSource::Seeded),
             "learned" => Some(LimitSource::Learned),
+            "observed" => Some(LimitSource::Observed),
             _ => None,
         }
     }
@@ -152,6 +156,37 @@ impl ModelLimits {
         let entry = ModelLimit {
             limit,
             source: LimitSource::Learned,
+            learned_at: now_ms,
+        };
+        let mut limits = (*current).clone();
+        limits.insert(model.to_string(), entry);
+        let mut table = (**self.table.load()).clone();
+        table.insert(profile.to_string(), Arc::new(limits));
+        self.table.store(Arc::new(table));
+        Some((entry, previous))
+    }
+
+    /// Records a prompt size a successful reply reported as a lower bound of `model`'s limit.
+    /// `floor` is the limit known from outside this table (Copilot's listing). Returns the new
+    /// entry and the limit it replaced, or `None` when `prompt_tokens` is within the known limit or none is known.
+    pub fn observe(
+        &self,
+        profile: &str,
+        model: &str,
+        prompt_tokens: u64,
+        floor: Option<u64>,
+        now_ms: u64,
+    ) -> Option<(ModelLimit, Option<u64>)> {
+        let _writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let current = self.for_profile(profile);
+        let previous = current.get(model).map(|entry| entry.limit).or(floor);
+        // With no known limit there is nothing to raise.
+        if previous.is_none_or(|known| prompt_tokens <= known) {
+            return None;
+        }
+        let entry = ModelLimit {
+            limit: prompt_tokens,
+            source: LimitSource::Observed,
             learned_at: now_ms,
         };
         let mut limits = (*current).clone();
@@ -299,6 +334,35 @@ mod tests {
         assert_eq!(ModelLimits::limit_from_error(&no_marker), None);
         assert_eq!(ModelLimits::limit_from_error(&no_number), None);
         assert_eq!(ModelLimits::limit_from_error(b"not json"), None);
+    }
+
+    #[test]
+    fn observed_prompt_raises_the_limit_only_when_above_it() {
+        let limits = ModelLimits::default();
+        assert_eq!(
+            limits.observe(PROFILE, "claude-haiku-4.5", 150_000, None, 1),
+            None
+        );
+        let (entry, previous) = limits
+            .observe(PROFILE, "claude-haiku-4.5", 500_000, None, 2)
+            .unwrap();
+        assert_eq!(entry.source, LimitSource::Observed);
+        assert_eq!(previous, Some(200_000));
+        assert_eq!(
+            limits.for_profile(PROFILE)["claude-haiku-4.5"].limit,
+            500_000
+        );
+        // an unseeded model is held to the listing floor
+        assert_eq!(
+            limits.observe(PROFILE, "new-model", 90_000, Some(100_000), 3),
+            None
+        );
+        assert!(
+            limits
+                .observe(PROFILE, "new-model", 150_000, Some(100_000), 3)
+                .is_some()
+        );
+        assert_eq!(LimitSource::parse("observed"), Some(LimitSource::Observed));
     }
 
     #[test]
