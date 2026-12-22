@@ -1697,6 +1697,7 @@ fn filter_data_policy(
 
 /// The chain models that may serve the request, or the 400 naming every refusal. On a Responses
 /// call, when only the size estimate refuses every model, the one with the largest known limit stays.
+/// Elsewhere that 400 opens with Anthropic's "prompt is too long" wording.
 fn servable_chain(
     state: &AppState,
     config: &HubConfig,
@@ -1705,6 +1706,7 @@ fn servable_chain(
 ) -> Result<Vec<ModelId>, AppError> {
     let mut servable = Vec::new();
     let mut refusals = Vec::new();
+    let mut every_refusal_is_size = true;
     let mut roomiest: Option<(ModelId, u64, usize)> = None;
     // Only a guard skip ahead of the model that serves changes who serves, so only it notifies.
     let mut guarded = Vec::new();
@@ -1715,8 +1717,12 @@ fn servable_chain(
                 first_servable.get_or_insert(index);
                 servable.push(model);
             }
-            Some(Refusal::Certain(reason)) => refusals.push(reason),
+            Some(Refusal::Certain(reason)) => {
+                every_refusal_is_size = false;
+                refusals.push(reason);
+            }
             Some(Refusal::Guarded(reason)) => {
+                every_refusal_is_size = false;
                 guarded.push((index, prefill_guard_notification(&model, &reason)));
                 refusals.push(reason);
             }
@@ -1728,6 +1734,7 @@ fn servable_chain(
             }
         }
     }
+    let largest_limit = roomiest.as_ref().map(|(_, limit, _)| *limit);
     if servable.is_empty()
         && is_responses_endpoint(bare_path(needs.path))
         && let Some((model, _, index)) = roomiest
@@ -1739,7 +1746,15 @@ fn servable_chain(
         state.notifier().notify_guard(notification);
     }
     if servable.is_empty() {
-        return Err(AppError::BadRequest(refusals.join("; ")));
+        let reasons = refusals.join("; ");
+        // Claude Code and opencode compact the conversation and retry only on Anthropic's wording.
+        if every_refusal_is_size && let Some(limit) = largest_limit {
+            return Err(AppError::BadRequest(format!(
+                "prompt is too long: {} tokens > {limit} maximum. {reasons}",
+                needs.prompt_tokens
+            )));
+        }
+        return Err(AppError::BadRequest(reasons));
     }
     Ok(servable)
 }
@@ -12197,7 +12212,8 @@ mod tests {
             .await;
 
             assert!(
-                message.starts_with("copilot/gpt-4.1: a prompt of about "),
+                message.starts_with("prompt is too long: ")
+                    && message.contains(" maximum. copilot/gpt-4.1: a prompt of about "),
                 "{message}"
             );
             assert!(
@@ -12265,7 +12281,9 @@ mod tests {
                 .await;
 
                 assert!(
-                    message.starts_with("copilot/claude-opus-4-5: a prompt of about "),
+                    message.starts_with("prompt is too long: ")
+                        && message
+                            .contains(" maximum. copilot/claude-opus-4-5: a prompt of about "),
                     "{message}"
                 );
                 assert!(
@@ -12373,6 +12391,45 @@ mod tests {
 
             assert!(
                 message.ends_with("is over the known limit of 200000 tokens"),
+                "{message}"
+            );
+            assert!(
+                message.starts_with("prompt is too long: ")
+                    && message.contains(" tokens > 200000 maximum. "),
+                "{message}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_size_refusal_beside_another_refusal_keeps_the_plain_wording() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000, 1);
+            let mut body = long_anthropic_body(PLAIN_ID, 4_000);
+            body["model"] = json!(format!("{PROFILE}/{COPILOT_AUTO_MODEL}"));
+            let mut headers = client_headers();
+            headers.insert(
+                crate::consts::HEADER_FALLBACKS,
+                HeaderValue::from_str(&format!("{PROFILE}/{PLAIN_ID}")).unwrap(),
+            );
+
+            let message = refused_message(
+                &copilot,
+                NATIVE_COUNT_TOKENS_PATH,
+                RouteKind::OpenAi,
+                &headers,
+                &body,
+            )
+            .await;
+
+            assert!(
+                message.starts_with("copilot/auto routes chat requests only"),
+                "{message}"
+            );
+            assert!(
+                message.ends_with("is over the known limit of 1000 tokens"),
                 "{message}"
             );
         }
