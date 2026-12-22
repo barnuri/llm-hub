@@ -63,6 +63,8 @@ How the `/model` picker fills:
   the long window. A model whose upstream lists no effort levels (for example on LLM-GW) gets the
   levels of the same model from another profile. Requests accept `[<n>k]` and `[<n>m]`
   suffixes (for example `[200k]`) to declare a window. The hub refuses an oversized prompt on the bare id of a 1M model at 200k.
+  Claude Code sends a `[1m]` id as the bare id plus the `context-1m-<date>` beta, so the hub reads
+  that beta as the 1M window too.
 
 ## llm-hub codex
 
