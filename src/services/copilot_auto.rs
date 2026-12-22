@@ -833,7 +833,10 @@ fn compatible_model(
         Some(target) => pool
             .into_iter()
             .min_by(|a, b| {
-                price_distance(a.price, target).total_cmp(&price_distance(b.price, target))
+                price_distance(a.price, target)
+                    .total_cmp(&price_distance(b.price, target))
+                    // Equal price: the newer version supersedes the older one.
+                    .then_with(|| version_key(&b.id).cmp(&version_key(&a.id)))
             })
             .map(|model| model.id.clone()),
         None => newest_in_family(&pool, family_hint)
@@ -2365,6 +2368,41 @@ mod tests {
                 Some(SwapReason::Endpoint(MESSAGES_ENDPOINT))
             ))
         );
+    }
+
+    #[test]
+    fn swap_at_equal_price_prefers_the_newer_version() {
+        let selected = windowed("claude-haiku-5-5", &["/v1/messages"], 10.0, Some(100_000));
+        for order in [
+            ["claude-sonnet-5-5", "claude-sonnet-5-6"],
+            ["claude-sonnet-5-6", "claude-sonnet-5-5"],
+        ] {
+            let catalog: Vec<_> = std::iter::once(selected.clone())
+                .chain(
+                    order
+                        .iter()
+                        .map(|id| windowed(id, &["/v1/messages"], 50.0, Some(200_000))),
+                )
+                .collect();
+            let limits = learned(&[
+                ("claude-haiku-5-5", 100_000),
+                ("claude-sonnet-5-5", 200_000),
+                ("claude-sonnet-5-6", 200_000),
+            ]);
+            let model = compatible_model(
+                &traits(&selected),
+                MESSAGES_ENDPOINT,
+                false,
+                &catalog,
+                None,
+                fit(110_000, &limits),
+            );
+            assert_eq!(
+                model.map(|(id, _)| id).as_deref(),
+                Some("claude-sonnet-5-6"),
+                "{order:?}"
+            );
+        }
     }
 
     #[test]

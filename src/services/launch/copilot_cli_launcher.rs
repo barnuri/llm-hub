@@ -19,7 +19,7 @@ impl CopilotCliLauncher {
             .env("COPILOT_PROVIDER_BASE_URL", endpoint.v1_url())
             .env("COPILOT_PROVIDER_TYPE", Self::PROVIDER_TYPE)
             .env("COPILOT_PROVIDER_API_KEY", endpoint.api_key());
-        let model = args.model().unwrap_or("copilot/claude-opus-5-5");
+        let model = args.model().unwrap_or("copilot/claude-opus-5-6");
         spec = spec.env("COPILOT_MODEL", model);
         if let Some(known) = HubModel::find(catalog, model) {
             spec = Self::with_limits(spec, known);
@@ -53,7 +53,7 @@ mod tests {
         assert_eq!(spec.program(), "copilot");
         assert_eq!(
             spec.env_value("COPILOT_MODEL"),
-            Some("copilot/claude-opus-5-5")
+            Some("copilot/claude-opus-5-6")
         );
         assert_eq!(
             spec.env_names(),

@@ -7,7 +7,7 @@ use crate::services::launch::hub_endpoint::HubEndpoint;
 pub struct CopilotCliSetup;
 
 impl CopilotCliSetup {
-    const DEFAULT_MODEL: &str = "copilot/claude-opus-5-5";
+    const DEFAULT_MODEL: &str = "copilot/claude-opus-5-6";
 
     #[must_use]
     pub fn outcome(endpoint: &HubEndpoint) -> SetupOutcome {
@@ -34,6 +34,6 @@ mod tests {
         assert!(text.contains("export COPILOT_PROVIDER_BASE_URL=http://localhost:8888/v1\n"));
         assert!(text.contains("export COPILOT_PROVIDER_TYPE=openai\n"));
         assert!(text.contains("export COPILOT_PROVIDER_API_KEY=llm-hub\n"));
-        assert!(text.ends_with("export COPILOT_MODEL=copilot/claude-opus-5-5"));
+        assert!(text.ends_with("export COPILOT_MODEL=copilot/claude-opus-5-6"));
     }
 }
