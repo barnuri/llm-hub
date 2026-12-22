@@ -254,6 +254,18 @@ mod tests {
             "copilot/claude-sonnet-5-5"
         ));
         assert!(SmartAutoDirective::names_model(
+            "sonnet-5.6",
+            "copilot/claude-sonnet-5-6"
+        ));
+        assert!(SmartAutoDirective::names_model(
+            "opus",
+            "copilot/claude-opus-5-6"
+        ));
+        assert!(!SmartAutoDirective::names_model(
+            "opus-5.6",
+            "copilot/claude-opus-5-5"
+        ));
+        assert!(SmartAutoDirective::names_model(
             "gpt-6.1-sol",
             "copilot/gpt-6.1-sol"
         ));
