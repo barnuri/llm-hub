@@ -1,15 +1,26 @@
 name: release-retry
 
-# Scheduler: every 30 minutes, re-runs the failed jobs of the latest master release run when it
-# failed or was cancelled (a job timeout counts as cancelled). It stops after 3 attempts per run.
-# A newer run replaces an older one, so only the latest run is checked.
+# Re-runs the failed jobs of a master release run, so a merged change always gets a release.
+# - When a release run ends as failure or cancelled, this workflow re-runs its failed jobs at once.
+# - Every 30 minutes it checks the latest master release run too (a job timeout counts as cancelled,
+#   and a re-run can itself fail before this workflow sees it).
+# It stops after 5 attempts per run. A newer run replaces an older one, so only the latest run
+# is checked on the schedule.
 on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+    branches: [master]
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
   actions: write
+
+concurrency:
+  group: release-retry
+  cancel-in-progress: false
 
 jobs:
   retry:
@@ -18,19 +29,27 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      MAX_ATTEMPTS: 5
     steps:
-      - name: Re-run the latest failed release run
+      - name: Re-run the failed release run
         run: |
-          read -r id conclusion attempt < <(gh run list --workflow release.yml --branch master --limit 1 \
-            --json databaseId,conclusion,attempt --jq '.[] | "\(.databaseId) \(.conclusion) \(.attempt)"')
-          echo "latest release run $id: conclusion=${conclusion:-running} attempt=$attempt"
+          if [ "${{ github.event_name }}" = workflow_run ]; then
+            id="${{ github.event.workflow_run.id }}"
+            conclusion="${{ github.event.workflow_run.conclusion }}"
+            attempt="${{ github.event.workflow_run.run_attempt }}"
+          else
+            read -r id conclusion attempt < <(gh run list --workflow release.yml --branch master --limit 1 \
+              --json databaseId,conclusion,attempt --jq '.[] | "\(.databaseId) \(.conclusion) \(.attempt)"')
+          fi
+          echo "release run $id: conclusion=${conclusion:-running} attempt=$attempt"
           case "$conclusion" in
             failure|cancelled)
-              if [ "$attempt" -lt 3 ]; then
+              if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
                 gh run rerun "$id" --failed
                 echo "re-run started"
               else
-                echo "3 attempts used, giving up"
+                echo "$MAX_ATTEMPTS attempts used, giving up"
+                exit 1
               fi ;;
             *) echo "nothing to retry" ;;
           esac

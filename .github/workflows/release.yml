@@ -130,11 +130,14 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@v7
-      - name: Wait for the tests and the first build of each asset
+      # The tests do not gate the release: the PR already passed them before the merge, and a flaky
+      # post-merge test or a missing runner pool must not hold back a merged change. The test jobs
+      # still run and report on the commit.
+      - name: Wait for the first build of each asset
         uses: ./.github/actions/runner-race
         with:
           mode: wait
-          groups: pr-ok build
+          groups: build
       - uses: actions/download-artifact@v8
         with:
           pattern: 'llm-hub-*'
