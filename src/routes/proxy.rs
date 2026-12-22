@@ -12599,6 +12599,47 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_bare_id_sent_with_the_1m_beta_is_refused_above_1m() {
+            let copilot = copilot().await;
+            copilot
+                .state
+                .model_limits()
+                .learn(PROFILE, PLAIN_ID, 1_000_000, 1);
+            let mut headers = client_headers();
+            headers.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_static("context-1m-2025-08-07"),
+            );
+
+            let message = refused_message(
+                &copilot,
+                MESSAGES_ENDPOINT,
+                RouteKind::Anthropic,
+                &headers,
+                &long_anthropic_body(PLAIN_ID, 1_600_000),
+            )
+            .await;
+
+            assert!(
+                message.starts_with("prompt is too long: ")
+                    && message.contains(" tokens > 1000000 maximum. "),
+                "{message}"
+            );
+            assert!(
+                message.ends_with("is over the known limit of 1000000 tokens"),
+                "{message}"
+            );
+            assert!(
+                copilot
+                    .upstream
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+
+        #[tokio::test]
         async fn copilot_auto_on_a_non_chat_path_is_refused_without_an_upstream_call() {
             let copilot = copilot().await;
             let body = json!({
