@@ -217,6 +217,19 @@ Copilot's `/v1/messages` rejects some Anthropic request fields with
 The hub learns two shapes of path: a top-level key, and a key on every message
 (`messages.<N>.<key>`). It ignores other shapes.
 
+## Rejected-beta stripping
+
+Copilot's `/v1/messages` rejects some `anthropic-beta` values with
+`unsupported beta header(s): <beta>, ...`. An example is `tool-search-tool-2025-10-19`, which
+Claude Code sends for tool search. Copilot accepts the deferred tools and tool references without it.
+
+1. A 400 with that message names the rejected betas.
+2. The hub learns each beta for that profile and retries the request once without it.
+3. Later requests to the profile, keep-warm pings included, never send the beta. The other betas
+   in the header stay.
+4. The hub keeps learned betas in memory only. After a restart, the first rejection teaches them
+   again, and the client still gets the retried reply.
+
 ## Usage API
 
 `GET /api/copilot/usage?profile=<name>` returns the Copilot quota of a native profile.

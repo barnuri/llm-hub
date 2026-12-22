@@ -15,10 +15,10 @@ use crate::configs::{HubConfig, ProfileConfig};
 use crate::consts::{
     ANTHROPIC_UPSTREAM_PATH, AUTO_REASON_HEADER_MAX_CHARS, CONTEXT_TOKENS_1M, CONTEXT_TOKENS_200K,
     ERROR_REASON_MAX_CHARS, ERROR_STATUS_MIN, FIRST_BYTE_SCALE_FROM_TOKENS,
-    FIRST_BYTE_TOKENS_PER_SECOND, HEADER_ATTEMPTS, HEADER_AUTO_PICK, HEADER_AUTO_REASON,
-    HEADER_SERVED_MODEL, HEADER_TRANSFORMS, KEEP_WARM_CLIENT, MAX_MULTIPART_BYTES,
-    MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT, PROMPT_REFUSAL_MARGIN_PERCENT,
-    SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
+    FIRST_BYTE_TOKENS_PER_SECOND, HEADER_ANTHROPIC_BETA, HEADER_ATTEMPTS, HEADER_AUTO_PICK,
+    HEADER_AUTO_REASON, HEADER_SERVED_MODEL, HEADER_TRANSFORMS, KEEP_WARM_CLIENT,
+    MAX_MULTIPART_BYTES, MAX_TRANSFORM_BUFFER_BYTES, MEDIA_FALLBACK_CLIENT,
+    PROMPT_REFUSAL_MARGIN_PERCENT, SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
 };
 use crate::dependencies::state::AppState;
 use crate::ext::builtin::{AttemptNote, TokenLimitFallback};
@@ -68,6 +68,7 @@ use crate::services::copilot_auto::{
     bare_path, estimated_prompt_tokens, estimated_text_tokens,
 };
 use crate::services::copilot_auto_decisions::{AutoDecision, TieredDecision};
+use crate::services::copilot_betas;
 use crate::services::copilot_body_fields::BodyField;
 use crate::services::copilot_headers::{HEADER_X_INITIATOR, INITIATOR_AGENT};
 use crate::services::data_policy::DataPolicy;
@@ -116,8 +117,6 @@ use crate::utils::headers::{filter_request_headers, filter_response_headers};
 
 const NATIVE_COUNT_TOKENS_PATH: &str = "/v1/messages/count_tokens";
 const HEADER_ANTHROPIC_VERSION: &str = "anthropic-version";
-/// Forwarded on native `/v1/messages` attempts only.
-const HEADER_ANTHROPIC_BETA: &str = "anthropic-beta";
 /// A Copilot "Extra inputs are not permitted" rejection is a short JSON error.
 const MAX_REJECTION_BYTES: u64 = 64 * 1024;
 const DEFAULT_ANTHROPIC_VERSION: &str = "2023-06-01";
@@ -3636,8 +3635,6 @@ fn local_no_room(message: &str) -> reqwest::Response {
     )
 }
 
-/// Learns the fields a Copilot "Extra inputs are not permitted" 400 names and retries once
-/// without them. Any other response comes back unchanged, with `None`. A retry returns the body it sent.
 /// What the `attempt` phase needs to run again on a rebuilt body.
 struct AttemptRephase<'a> {
     extensions: &'a crate::ext::ExtensionSet,
@@ -3645,6 +3642,9 @@ struct AttemptRephase<'a> {
     headers: &'a HeaderMap,
 }
 
+/// Learns the fields a Copilot "Extra inputs are not permitted" 400 names, and the betas an
+/// "unsupported beta header(s)" 400 names, and retries once without them. Any other response
+/// comes back unchanged, with `None`. A retry returns the body it sent.
 async fn retry_without_rejected_fields(
     bodies: &AttemptBodies<'_>,
     sender: &AttemptSender<'_>,
@@ -3677,14 +3677,17 @@ async fn retry_without_rejected_fields(
     }
     let body = Bytes::from(read);
     let rejected = BodyField::rejected_in(&body);
+    let betas = copilot_betas::rejected_in(&body);
     let bad_signature = anthropic::request::is_invalid_thinking_signature(&body);
-    if rejected.is_empty() && !bad_signature {
+    if rejected.is_empty() && betas.is_empty() && !bad_signature {
         return Ok((rebuilt_response(status, version, headers, body), None));
     }
     let (state, model_id) = (sender.state, sender.model_id);
     if !bad_signature {
         state.learn_unsupported_body_fields(&model_id.profile, &rejected);
     }
+    // The send drops a learned beta from the header, so the retry goes out without it.
+    state.learn_unsupported_betas(&model_id.profile, &betas);
     let rebuilt = bodies.for_model(state, model_id)?.body;
     // The rebuilt body has not seen the attempt phase, so its changes are applied again.
     let (_, retried) = extension_phases::attempt_phase(
@@ -4462,6 +4465,8 @@ impl UpstreamRequest<'_> {
         body: Bytes,
     ) -> Result<(reqwest::Response, Option<String>), String> {
         let mut forwarded = filter_request_headers(self.headers);
+        self.state
+            .drop_unsupported_betas(&self.profile.name, &mut forwarded);
         if self.profile.peer.is_some() {
             prepare_peer_headers(&mut forwarded, self.profile)?;
         }
@@ -9550,6 +9555,53 @@ mod tests {
             assert_eq!(bytes, error.as_bytes());
             assert_eq!(requests_to(&copilot, MESSAGES_ENDPOINT).await.len(), 1);
             assert!(copilot.state.unsupported_body_fields(PROFILE).is_empty());
+        }
+
+        const TOOL_SEARCH_BETA: &str = "tool-search-tool-2025-10-19";
+
+        fn sends_tool_search_beta(request: &Request) -> bool {
+            header(&request.headers, HEADER_ANTHROPIC_BETA)
+                .is_some_and(|value| value.contains(TOOL_SEARCH_BETA))
+        }
+
+        #[tokio::test]
+        async fn rejected_beta_is_learned_retried_and_never_sent_again() {
+            let copilot = copilot().await;
+            let message = format!("unsupported beta header(s): {TOOL_SEARCH_BETA}");
+            Mock::given(method("POST"))
+                .and(path(MESSAGES_ENDPOINT))
+                .and(sends_tool_search_beta)
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "error": {"message": message, "code": "invalid_request_body"},
+                })))
+                .with_priority(1)
+                .mount(&copilot.upstream)
+                .await;
+            mount_native_ok(&copilot).await;
+            let mut headers = client_headers();
+            headers.insert(
+                HEADER_ANTHROPIC_BETA,
+                HeaderValue::from_str(&format!("claude-code-20250219,{TOOL_SEARCH_BETA}")).unwrap(),
+            );
+            let body = anthropic_body(NATIVE_ID, false);
+
+            let (first, _) = send(&copilot, &headers, &body, RouteKind::Anthropic).await;
+            let (second, _) = send(&copilot, &headers, &body, RouteKind::Anthropic).await;
+
+            assert_eq!((first, second), (200, 200));
+            let sent = requests_to(&copilot, MESSAGES_ENDPOINT).await;
+            let betas: Vec<Option<&str>> = sent
+                .iter()
+                .map(|request| header(&request.headers, HEADER_ANTHROPIC_BETA))
+                .collect();
+            assert_eq!(
+                betas,
+                [
+                    Some("claude-code-20250219,tool-search-tool-2025-10-19"),
+                    Some("claude-code-20250219"),
+                    Some("claude-code-20250219"),
+                ]
+            );
         }
 
         fn with_beta(mut headers: HeaderMap) -> HeaderMap {
