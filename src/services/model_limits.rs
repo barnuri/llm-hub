@@ -365,5 +365,7 @@ mod tests {
         assert_eq!(limits["claude-haiku-4.5"].limit, 150_000);
         assert_eq!(limits["claude-haiku-4.5"].source, LimitSource::Learned);
         assert_eq!(limits["claude-opus-5.5"].source, LimitSource::Seeded);
+        assert_eq!(limits["claude-sonnet-5.6"].limit, 1_000_000);
+        assert_eq!(limits["claude-sonnet-5.6"].source, LimitSource::Seeded);
     }
 }

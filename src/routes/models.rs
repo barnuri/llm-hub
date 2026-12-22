@@ -1160,6 +1160,7 @@ mod tests {
         };
         let models = json!([
             listed("claude-opus-5.5"),
+            listed("claude-sonnet-5.6"),
             listed("claude-haiku-4.5"),
             listed("gpt-9")
         ]);
@@ -1183,6 +1184,8 @@ mod tests {
         };
         assert_eq!(window("copilot/claude-opus-5-5[1m]"), Some(1_000_000));
         assert_eq!(window("copilot/claude-opus-5-5"), Some(200_000));
+        assert_eq!(window("copilot/claude-sonnet-5-6[1m]"), Some(1_000_000));
+        assert_eq!(window("copilot/claude-sonnet-5-6"), Some(200_000));
         assert_eq!(window("copilot/claude-haiku-4-5"), Some(180_000));
         assert_eq!(window("copilot/gpt-9"), Some(136_000));
     }
