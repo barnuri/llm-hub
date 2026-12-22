@@ -1172,6 +1172,7 @@ mod tests {
             served_provider: None,
             source: None,
             hub_sha: None,
+            hub_version: None,
         }
     }
 

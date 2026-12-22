@@ -57,6 +57,7 @@ impl LiveFeed {
             served_provider: outcome.served_provider.clone(),
             source: outcome.source.clone(),
             hub_sha: Some(crate::consts::GIT_SHA.to_string()),
+            hub_version: Some(crate::consts::VERSION.to_string()),
         };
         let _ = self.sender.send(row);
     }

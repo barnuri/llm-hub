@@ -39,6 +39,9 @@ pub struct UsageRow {
     /// Commit of the hub binary that served the request.
     #[serde(default)]
     pub hub_sha: Option<String>,
+    /// Release version of the hub binary that served the request.
+    #[serde(default)]
+    pub hub_version: Option<String>,
 }
 
 // UsageRow needs Deserialize only for the JSON store file.
@@ -83,6 +86,8 @@ impl<'de> Deserialize<'de> for UsageRow {
             source: Option<String>,
             #[serde(default)]
             hub_sha: Option<String>,
+            #[serde(default)]
+            hub_version: Option<String>,
         }
         let raw = Raw::deserialize(d)?;
         Ok(UsageRow {
@@ -108,6 +113,7 @@ impl<'de> Deserialize<'de> for UsageRow {
             served_provider: raw.served_provider,
             source: raw.source,
             hub_sha: raw.hub_sha,
+            hub_version: raw.hub_version,
         })
     }
 }

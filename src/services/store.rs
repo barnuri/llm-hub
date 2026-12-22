@@ -504,6 +504,7 @@ impl Store {
             served_provider: outcome.served_provider.clone(),
             source: outcome.source.clone(),
             hub_sha: Some(crate::consts::GIT_SHA.to_string()),
+            hub_version: Some(crate::consts::VERSION.to_string()),
         };
         match self {
             Store::Sqlite(conn) => {
@@ -514,8 +515,8 @@ impl Store {
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
                             routed_by, attempt, role, cache_write_source, uncached_input_tokens,
-                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider, source, hub_sha
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider, source, hub_sha, hub_version
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -543,6 +544,7 @@ impl Store {
                             row.served_provider,
                             row.source,
                             row.hub_sha,
+                            row.hub_version,
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -702,7 +704,7 @@ impl Store {
                     .prepare(&format!(
                         "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                                 ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                                cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha
+                                cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version
                          FROM requests WHERE {} ORDER BY id DESC LIMIT ?1",
                         Self::not_keep_warm_sql()
                     ))
@@ -764,7 +766,7 @@ impl Store {
                 let mut list_sql = format!(
                     "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                            cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, id, {}
+                            cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version, id, {}
                      FROM requests WHERE status >= {ERROR_STATUS_MIN} AND {}",
                     Self::resolved_ms_sql(),
                     Self::not_keep_warm_sql()
@@ -784,8 +786,8 @@ impl Store {
                 let recent = stmt
                     .query_map(rusqlite::params_from_iter(list_params), |r| {
                         Ok(ErrorEntry::new(
-                            Some(r.get(20)?),
-                            r.get::<_, Option<i64>>(21)?.map(db_u64),
+                            Some(r.get(21)?),
+                            r.get::<_, Option<i64>>(22)?.map(db_u64),
                             map_usage_row(r)?,
                         ))
                     })
@@ -3022,6 +3024,10 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
     )?;
     add("source", "ALTER TABLE requests ADD COLUMN source TEXT")?;
     add("hub_sha", "ALTER TABLE requests ADD COLUMN hub_sha TEXT")?;
+    add(
+        "hub_version",
+        "ALTER TABLE requests ADD COLUMN hub_version TEXT",
+    )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_requests_worker ON requests(worker)",
         [],
@@ -3179,6 +3185,7 @@ fn map_usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
         served_provider: r.get::<_, Option<String>>(17).unwrap_or(None),
         source: r.get::<_, Option<String>>(18).ok().flatten(),
         hub_sha: r.get::<_, Option<String>>("hub_sha").ok().flatten(),
+        hub_version: r.get::<_, Option<String>>("hub_version").ok().flatten(),
     })
 }
 
