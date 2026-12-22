@@ -27,6 +27,10 @@ about 1.46x, so the hub refuses a request locally only when the estimate is over
 150% (`PROMPT_REFUSAL_MARGIN_PERCENT`). A request inside that margin goes to the upstream, which
 returns its own 400 when the prompt is really too long. The hub learns the limit from that 400.
 
+When only the size estimate refuses every model, the 400 opens with Anthropic's wording,
+`prompt is too long: <estimate> tokens > <limit> maximum`, followed by the reason per model.
+Claude Code and opencode match that wording to compact the conversation and retry.
+
 On `/v1/responses` the estimate never refuses alone. Encrypted reasoning items inflate the body
 without adding the same number of tokens. The hub still skips a model whose limit is too small
 when another model in the chain remains. When the estimate would refuse every model, the hub

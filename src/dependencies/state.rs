@@ -15,6 +15,7 @@ use crate::schemas::model_descriptor_snapshot::ModelDescriptorSnapshot;
 use crate::schemas::upstream_model::UpstreamModel;
 use crate::services::attempt_outcomes::AttemptTracker;
 use crate::services::copilot_auto::CopilotAutoRouter;
+use crate::services::copilot_betas::{self, UnsupportedBetas};
 use crate::services::copilot_body_fields::{BodyField, UnsupportedBodyFields};
 use crate::services::copilot_descriptions::CopilotDescriptions;
 use crate::services::copilot_prices::CopilotPrices;
@@ -110,6 +111,8 @@ struct Inner {
     model_limits: Arc<ModelLimits>,
     /// Request fields each Copilot profile rejected on `/v1/messages`.
     unsupported_body_fields: UnsupportedBodyFields,
+    /// `anthropic-beta` values each Copilot profile rejected on `/v1/messages`.
+    unsupported_betas: UnsupportedBetas,
     /// `<profile>/<upstream model>` keys that refused image input, learned from upstream rejections.
     vision_unsupported: DashSet<String>,
     /// `<profile>/<upstream model>/<endpoint>` keys a Copilot upstream refused as "no model endpoints available".
@@ -289,6 +292,7 @@ impl AppState {
             copilot_descriptions: CopilotDescriptions::default(),
             model_limits,
             unsupported_body_fields,
+            unsupported_betas: UnsupportedBetas::default(),
             vision_unsupported,
             refused_endpoints: DashSet::new(),
             output_caps: OutputCaps::default(),
@@ -855,6 +859,20 @@ impl AppState {
                     }
                 }
             });
+        }
+    }
+
+    /// Removes the `anthropic-beta` values `profile`'s upstream rejected from `headers`.
+    pub fn drop_unsupported_betas(&self, profile: &str, headers: &mut axum::http::HeaderMap) {
+        copilot_betas::drop_from(headers, &self.0.unsupported_betas.for_profile(profile));
+    }
+
+    /// Records the betas a Copilot rejection named. Each new beta is logged once.
+    pub fn learn_unsupported_betas(&self, profile: &str, betas: &[String]) {
+        for beta in self.0.unsupported_betas.learn(profile, betas) {
+            tracing::info!(
+                "profile {profile}: Copilot rejects the beta {beta}; the hub drops it from now on"
+            );
         }
     }
 
