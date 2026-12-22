@@ -1171,6 +1171,8 @@ mod tests {
             data_policy: None,
             served_provider: None,
             source: None,
+            hub_sha: None,
+            hub_version: None,
         }
     }
 
