@@ -27,12 +27,34 @@ pub async fn resolve(
     body: &[u8],
     headers: &mut HeaderMap,
 ) -> Result<(String, Option<String>), String> {
+    resolve_with_key(state, client, profile, path, body, headers, None).await
+}
+
+/// Like [`resolve`], and uses key `preferred` of a multi-key profile instead of the pool's pick.
+///
+/// # Errors
+///
+/// Same as [`resolve`].
+pub async fn resolve_with_key(
+    state: &AppState,
+    client: &reqwest::Client,
+    profile: &ProfileConfig,
+    path: &str,
+    body: &[u8],
+    headers: &mut HeaderMap,
+    preferred: Option<usize>,
+) -> Result<(String, Option<String>), String> {
     let Some(auth) = &profile.copilot else {
         let keys = profile.keys();
         if keys.len() > 1 {
-            let key = keys[state
-                .key_pool()
-                .pick(&profile.name, keys.len(), Instant::now())];
+            let index = preferred
+                .filter(|&index| index < keys.len())
+                .unwrap_or_else(|| {
+                    state
+                        .key_pool()
+                        .pick(&profile.name, keys.len(), Instant::now())
+                });
+            let key = keys[index];
             headers.insert(AUTHORIZATION, bearer_value(profile, key)?);
             return Ok((profile.base_url.clone(), Some(key.to_owned())));
         }

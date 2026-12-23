@@ -133,7 +133,26 @@ pub fn build_report_priced(
     }
     for model in &mut models {
         if let Some(cost) = evidence.costs.get(&model.model) {
-            model.cost_usd = Some(cost.usd);
+            let known = cost.reported_calls + cost.estimated_calls;
+            model.cost_usd = (known > 0 || cost.unknown_calls == 0).then_some(cost.usd);
+            model.cost_unknown_calls = cost.unknown_calls;
+            model.tokens_provider_calls = cost.tokens_provider_calls;
+            model.tokens_estimated_calls = cost.tokens_estimated_calls;
+            model.tokens_absent_calls = cost.tokens_absent_calls;
+            model.tokens_legacy_unknown_calls = cost.tokens_legacy_unknown_calls;
+            model.cost_basis = Some(
+                match (
+                    cost.reported_calls > 0,
+                    cost.estimated_calls > 0,
+                    cost.unknown_calls > 0,
+                ) {
+                    (false, false, true) => "unknown",
+                    (true, false, false) => "reported",
+                    (false, true | false, false) => "estimated",
+                    _ => "mixed",
+                }
+                .to_owned(),
+            );
             model.free = cost.free;
         }
     }
@@ -524,6 +543,12 @@ fn model_insight(calls: &[&RequestOutcome], min_requests: u64) -> ModelInsight {
         speed_score: None,
         overall_score: None,
         cost_usd: None,
+        cost_basis: None,
+        cost_unknown_calls: 0,
+        tokens_provider_calls: 0,
+        tokens_estimated_calls: 0,
+        tokens_absent_calls: 0,
+        tokens_legacy_unknown_calls: 0,
         cost_per_call_cents: None,
         free: false,
         value_score: None,
@@ -567,6 +592,12 @@ fn unused_model(id: &str) -> ModelInsight {
         speed_score: None,
         overall_score: None,
         cost_usd: None,
+        cost_basis: None,
+        cost_unknown_calls: 0,
+        tokens_provider_calls: 0,
+        tokens_estimated_calls: 0,
+        tokens_absent_calls: 0,
+        tokens_legacy_unknown_calls: 0,
         cost_per_call_cents: None,
         free: false,
         value_score: None,
@@ -1632,6 +1663,7 @@ mod tests {
             ModelCost {
                 usd: 0.0,
                 free: true,
+                ..ModelCost::default()
             },
         );
         costs.insert(
@@ -1639,6 +1671,7 @@ mod tests {
             ModelCost {
                 usd: 0.02,
                 free: false,
+                ..ModelCost::default()
             },
         );
         costs.insert(
@@ -1646,6 +1679,7 @@ mod tests {
             ModelCost {
                 usd: 0.2,
                 free: false,
+                ..ModelCost::default()
             },
         );
 

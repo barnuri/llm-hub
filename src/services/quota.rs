@@ -541,6 +541,18 @@ impl QuotaStore {
     /// Records a window an extension parsed from an error body. Uses the key that served last.
     pub fn observe_window(&self, profile: &str, model: &str, window: Window, now_ms: u64) {
         let key = self.key_of(profile);
+        self.observe_window_for_key(profile, key, model, window, now_ms);
+    }
+
+    /// Records a window an extension parsed from an error body against the key that served the attempt.
+    pub fn observe_window_for_key(
+        &self,
+        profile: &str,
+        key: usize,
+        model: &str,
+        window: Window,
+        now_ms: u64,
+    ) {
         self.merge(profile, key, model, vec![window], now_ms);
     }
 
@@ -664,12 +676,30 @@ impl QuotaStore {
         est_tokens: u64,
         now_ms: u64,
     ) -> Verdict {
+        self.verdict_with_key(profile, model, keys, 0, est_tokens, now_ms)
+            .0
+    }
+
+    /// Like [`QuotaStore::verdict`], and names the first key that has capacity when the verdict is
+    /// `Go`. Keys are tried in order from `first_key`, wrapping around.
+    #[must_use]
+    pub fn verdict_with_key(
+        &self,
+        profile: &str,
+        model: &str,
+        keys: usize,
+        first_key: usize,
+        est_tokens: u64,
+        now_ms: u64,
+    ) -> (Verdict, Option<usize>) {
         let all = self.lock();
         let test_block = all
             .get(&(profile.to_owned(), TEST_KEY, bare(model).to_owned()))
             .and_then(|windows| windows.iter().filter_map(|w| w.blocks(1, now_ms)).max());
         let mut soonest: Option<u64> = None;
-        for key in 0..keys.max(1) {
+        let key_count = keys.max(1);
+        for step in 0..key_count {
+            let key = (first_key + step) % key_count;
             let mut key_block: Option<u64> = test_block;
             for scope in [model, ALL_MODELS] {
                 let Some(windows) = all.get(&(profile.to_owned(), key, scope.to_owned())) else {
@@ -685,12 +715,15 @@ impl QuotaStore {
                     .min()
                     && est_tokens > limit
                 {
-                    return Verdict::Skip {
-                        until_ms: None,
-                        reason: format!(
-                            "request about {est_tokens} tokens is over the {limit} limit"
-                        ),
-                    };
+                    return (
+                        Verdict::Skip {
+                            until_ms: None,
+                            reason: format!(
+                                "request about {est_tokens} tokens is over the {limit} limit"
+                            ),
+                        },
+                        None,
+                    );
                 }
                 for window in windows {
                     let need = if window.unit == Unit::Tokens {
@@ -704,20 +737,21 @@ impl QuotaStore {
                 }
             }
             match key_block {
-                None => return Verdict::Go,
+                None => return (Verdict::Go, Some(key)),
                 Some(reset) => soonest = Some(soonest.map_or(reset, |s| s.min(reset))),
             }
         }
         let until = soonest.unwrap_or(now_ms);
         let wait = Duration::from_millis(until.saturating_sub(now_ms));
-        if wait <= SMOOTH_MAX {
+        let verdict = if wait <= SMOOTH_MAX {
             Verdict::Smooth(wait)
         } else {
             Verdict::Skip {
                 until_ms: Some(until),
                 reason: format!("quota used up, resets in {} s", wait.as_secs()),
             }
-        }
+        };
+        (verdict, None)
     }
 
     /// Splits a chain of (profile, model) into the entries that may be sent now, in order, and the
@@ -1124,5 +1158,35 @@ mod tests {
         }
         assert_eq!(store.verdict("gemini", "other", 5, 1, NOW + 1), Verdict::Go);
         assert_eq!(store.report(NOW)[0]["key"], 0);
+    }
+
+    #[test]
+    fn go_names_the_key_with_capacity() {
+        let store = QuotaStore::in_memory();
+        store.note_key("gemini", 0);
+        let body = json!({"error": {"details": [{"retryDelay": "600s"}]}});
+        store.observe_error("gemini", "m", 429, &HeaderMap::new(), Some(&body), NOW);
+        let (verdict, key) = store.verdict_with_key("gemini", "m", 2, 0, 1, NOW + 1);
+        assert_eq!((verdict, key), (Verdict::Go, Some(1)));
+        let (verdict, key) = store.verdict_with_key("gemini", "m", 3, 1, 1, NOW + 1);
+        assert_eq!((verdict, key), (Verdict::Go, Some(1)));
+        let (verdict, key) = store.verdict_with_key("gemini", "m", 1, 0, 1, NOW + 1);
+        assert!(matches!(verdict, Verdict::Skip { .. }));
+        assert_eq!(key, None);
+    }
+
+    #[test]
+    fn a_delayed_429_lands_on_the_key_that_served_it() {
+        let store = QuotaStore::in_memory();
+        store.note_key("gemini", 1);
+        let mut window = QuotaStore::test_window(1, NOW);
+        window.remaining = Some(0);
+        store.observe_window_for_key("gemini", 0, "m", window, NOW);
+        let (verdict, key) = store.verdict_with_key("gemini", "m", 2, 0, 1, NOW + 1);
+        assert_eq!((verdict, key), (Verdict::Go, Some(1)));
+        assert!(matches!(
+            store.verdict("gemini", "m", 1, 1, NOW + 1),
+            Verdict::Skip { .. }
+        ));
     }
 }

@@ -133,15 +133,21 @@ pub struct TaskOutcomeBody {
     pub provider: Option<String>,
     /// Qualified model id, for example `copilot/claude-sonnet-4-5`.
     pub model: String,
-    /// Input token count. Zero when omitted.
+    /// Input token count. Zero when omitted. With `usage_source` `provider` or `estimate` it is required.
     #[serde(default)]
-    pub tokens_in: u64,
-    /// Output token count. Zero when omitted.
+    pub tokens_in: Option<u64>,
+    /// Output token count. Zero when omitted. With `usage_source` `provider` or `estimate` it is required.
     #[serde(default)]
-    pub tokens_out: u64,
-    /// Reported cost in US dollars. The hub prices routed requests from its configured price book.
+    pub tokens_out: Option<u64>,
+    /// Origin of the token counts: `provider` (reported by the provider, zero is a real zero),
+    /// `estimate` (computed locally) or `absent` (no counts; counts must be omitted or zero and
+    /// are not a measurement). Omitted means unknown origin, as for legacy clients.
     #[serde(default)]
-    pub cost_usd: f64,
+    pub usage_source: Option<TokenUsageSource>,
+    /// Reported cost in US dollars. `null` or omitted means the cost is unknown, which is not zero:
+    /// an explicit `0` is a known free charge. The hub prices routed requests from its price book.
+    #[serde(default)]
+    pub cost_usd: Option<f64>,
     /// Total task duration in milliseconds. Zero when omitted.
     #[serde(default)]
     pub duration_ms: u64,
@@ -154,6 +160,14 @@ pub struct TaskOutcomeBody {
     pub data_policy: Option<String>,
     /// The bounded task identifier used on routed requests.
     pub task_id: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TokenUsageSource {
+    Provider,
+    Estimate,
+    Absent,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, ToSchema)]
@@ -303,6 +317,7 @@ async fn with_outcomes(
 #[utoipa::path(post, path = "/api/smart-auto/outcome", tag = "smart-auto", summary = "Report an attempt outcome", request_body(content = OutcomeBody, description = "The attempt, session or worker, and the outcome code", content_type = "application/json"), responses((status = 200, description = "Recorded", body = Object), (status = 400, description = "Invalid request.", body = ErrorBody), (status = 404, description = "Not found.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn report_outcome(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<OutcomeBody>,
 ) -> Response {
     let log = state.selection_log();
@@ -332,9 +347,31 @@ pub async fn report_outcome(
     let saved = state.clone();
     let key = attempt.clone();
     let stored = outcome.clone();
+    let parent = state.apm().map(|sink| {
+        crate::services::apm::SpanCtx::child_of(
+            headers.get("traceparent").and_then(|v| v.to_str().ok()),
+        )
+        .with_sink(Some(sink))
+    });
     let write = tokio::task::spawn_blocking(move || {
+        let started = std::time::Instant::now();
         let store = saved.store().ok_or("persistence is off")?;
-        store.save_attempt_outcome(&key, worker.as_deref(), &stored, now_ms())
+        let result = store.save_attempt_outcome(&key, worker.as_deref(), &stored, now_ms());
+        if let Some(parent) = parent {
+            let outcome = if result.is_ok() {
+                crate::services::apm::Outcome::Ok
+            } else {
+                crate::services::apm::Outcome::Error
+            };
+            crate::services::apm::finish(
+                parent,
+                crate::services::apm::OP_OUTCOME,
+                outcome,
+                "unknown",
+                started,
+            );
+        }
+        result
     })
     .await;
     match write {
@@ -350,6 +387,7 @@ pub async fn report_outcome(
 #[utoipa::path(post, path = "/api/outcomes", tag = "smart-auto", summary = "Report task usage and outcome", request_body = TaskOutcomeBody, responses((status = 200, description = "Recorded or merged by report identity", body = Object), (status = 400, description = "Invalid metadata or persistence is off.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn report_task_outcome(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<TaskOutcomeBody>,
 ) -> Response {
     let report = match validate_task_outcome(body) {
@@ -358,9 +396,33 @@ pub async fn report_task_outcome(
     };
     let saved = state.clone();
     let stored = report.clone();
+    let parent = state.apm().map(|sink| {
+        crate::services::apm::SpanCtx::child_of(
+            headers.get("traceparent").and_then(|v| v.to_str().ok()),
+        )
+        .with_sink(Some(sink))
+    });
     let write = tokio::task::spawn_blocking(move || {
-        let store = saved.store().ok_or("persistence is off")?;
-        store.save_usage_report(&stored, now_ms())
+        let started = std::time::Instant::now();
+        let result = saved
+            .store()
+            .ok_or_else(|| "persistence is off".to_owned())
+            .and_then(|store| store.save_usage_report(&stored, now_ms()));
+        if let Some(parent) = parent {
+            let outcome = if result.is_ok() {
+                crate::services::apm::Outcome::Ok
+            } else {
+                crate::services::apm::Outcome::Error
+            };
+            crate::services::apm::finish(
+                parent,
+                crate::services::apm::OP_OUTCOME,
+                outcome,
+                "unknown",
+                started,
+            );
+        }
+        result
     })
     .await;
     match write {
@@ -401,8 +463,24 @@ fn validate_task_outcome(
         "fail" => false,
         _ => return Err("outcome must be pass or fail".to_owned()),
     };
-    if !body.cost_usd.is_finite() || body.cost_usd < 0.0 {
+    if body
+        .cost_usd
+        .is_some_and(|cost| !cost.is_finite() || cost < 0.0)
+    {
         return Err("cost_usd must be a finite non-negative number".to_owned());
+    }
+    match body.usage_source {
+        Some(TokenUsageSource::Provider | TokenUsageSource::Estimate)
+            if body.tokens_in.is_none() || body.tokens_out.is_none() =>
+        {
+            return Err("tokens_in and tokens_out are required for this usage_source".to_owned());
+        }
+        Some(TokenUsageSource::Absent)
+            if body.tokens_in.unwrap_or(0) != 0 || body.tokens_out.unwrap_or(0) != 0 =>
+        {
+            return Err("usage_source absent cannot carry token counts".to_owned());
+        }
+        _ => {}
     }
     let trace_id = body
         .trace_id
@@ -432,8 +510,16 @@ fn validate_task_outcome(
         harness,
         provider,
         model,
-        tokens_in: body.tokens_in,
-        tokens_out: body.tokens_out,
+        tokens_in: body.tokens_in.unwrap_or(0),
+        tokens_out: body.tokens_out.unwrap_or(0),
+        usage_source: body.usage_source.map(|u| {
+            match u {
+                TokenUsageSource::Provider => "provider",
+                TokenUsageSource::Estimate => "estimate",
+                TokenUsageSource::Absent => "absent",
+            }
+            .to_owned()
+        }),
         cost_usd: body.cost_usd,
         duration_ms: body.duration_ms,
         passed,
@@ -1004,7 +1090,15 @@ mod tests {
 
     async fn post_outcome(state: &AppState, body: Value) -> (StatusCode, Value) {
         let body: OutcomeBody = serde_json::from_value(body).unwrap();
-        json_of(report_outcome(State(state.clone()), Json(body)).await).await
+        json_of(
+            report_outcome(
+                State(state.clone()),
+                axum::http::HeaderMap::new(),
+                Json(body),
+            )
+            .await,
+        )
+        .await
     }
 
     async fn post_resolve(state: &AppState, body: Value) -> (StatusCode, Value) {
@@ -1038,19 +1132,33 @@ mod tests {
             provider: None,
             task_id: "task-1".to_owned(),
             model: ALPHA.to_owned(),
-            tokens_in: 0,
-            tokens_out: 0,
-            cost_usd: 0.0,
+            tokens_in: Some(0),
+            tokens_out: Some(0),
+            usage_source: None,
+            cost_usd: Some(0.0),
             duration_ms: 0,
             outcome: "pass".to_owned(),
             trace_id: None,
             data_policy: None,
         };
-        let (first_status, first) =
-            json_of(report_task_outcome(State(hub.state.clone()), Json(report.clone())).await)
-                .await;
-        let (second_status, second) =
-            json_of(report_task_outcome(State(hub.state.clone()), Json(report)).await).await;
+        let (first_status, first) = json_of(
+            report_task_outcome(
+                State(hub.state.clone()),
+                axum::http::HeaderMap::new(),
+                Json(report.clone()),
+            )
+            .await,
+        )
+        .await;
+        let (second_status, second) = json_of(
+            report_task_outcome(
+                State(hub.state.clone()),
+                axum::http::HeaderMap::new(),
+                Json(report),
+            )
+            .await,
+        )
+        .await;
 
         assert_eq!(first_status, StatusCode::OK);
         assert_eq!(second_status, StatusCode::OK);
@@ -1073,18 +1181,29 @@ mod tests {
             provider: Some("zen".to_owned()),
             task_id: "task-native".to_owned(),
             model: ALPHA.to_owned(),
-            tokens_in: 100,
-            tokens_out: 20,
-            cost_usd: 0.0,
+            tokens_in: Some(100),
+            tokens_out: Some(20),
+            usage_source: None,
+            cost_usd: Some(0.0),
             duration_ms: 800,
             outcome: "pass".to_owned(),
             trace_id: Some("4bf92f3577b34da6a3ce929d0e0e4736".to_owned()),
             data_policy: Some("no-train".to_owned()),
         };
 
-        let (_, first) =
-            json_of(report_task_outcome(State(hub.state.clone()), Json(body.clone())).await).await;
-        let (_, second) = json_of(report_task_outcome(State(hub.state), Json(body)).await).await;
+        let (_, first) = json_of(
+            report_task_outcome(
+                State(hub.state.clone()),
+                axum::http::HeaderMap::new(),
+                Json(body.clone()),
+            )
+            .await,
+        )
+        .await;
+        let (_, second) = json_of(
+            report_task_outcome(State(hub.state), axum::http::HeaderMap::new(), Json(body)).await,
+        )
+        .await;
 
         assert_eq!(first["passed"], 1);
         assert_eq!(second["passed"], 1);
@@ -1112,16 +1231,18 @@ mod tests {
             provider: None,
             task_id: "task-native".to_owned(),
             model: ALPHA.to_owned(),
-            tokens_in: 0,
-            tokens_out: 0,
-            cost_usd: 0.0,
+            tokens_in: Some(0),
+            tokens_out: Some(0),
+            usage_source: None,
+            cost_usd: Some(0.0),
             duration_ms: 0,
             outcome: "pass".to_owned(),
             trace_id: Some("bad".to_owned()),
             data_policy: None,
         };
 
-        let response = report_task_outcome(State(hub.state), Json(base)).await;
+        let response =
+            report_task_outcome(State(hub.state), axum::http::HeaderMap::new(), Json(base)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
@@ -1130,15 +1251,17 @@ mod tests {
         let hub = with_models(Persistence::Sqlite, &[ALPHA]);
         let response = report_task_outcome(
             State(hub.state.clone()),
+            axum::http::HeaderMap::new(),
             Json(TaskOutcomeBody {
                 source: UsageReportSource::Hub,
                 harness: None,
                 provider: None,
                 task_id: "bad task".to_owned(),
                 model: ALPHA.to_owned(),
-                tokens_in: 0,
-                tokens_out: 0,
-                cost_usd: 0.0,
+                tokens_in: Some(0),
+                tokens_out: Some(0),
+                usage_source: None,
+                cost_usd: Some(0.0),
                 duration_ms: 0,
                 outcome: "maybe".to_owned(),
                 trace_id: None,
@@ -1731,5 +1854,53 @@ mod tests {
         assert_eq!(body["tiers"][1]["pool"], json!([ALPHA, BETA]));
         assert_eq!(body["roles"].as_array().unwrap().len(), 5);
         assert_eq!(body["role_tier_defaults"]["planning"], "intelligence");
+    }
+
+    #[test]
+    fn outcome_body_cost_null_omitted_zero_and_negative() {
+        let base =
+            |extra: &str| format!(r#"{{"model":"a/b","outcome":"pass","task_id":"t"{extra}}}"#);
+        for (extra, want) in [
+            (r#","cost_usd":null"#, None),
+            ("", None),
+            (r#","cost_usd":0"#, Some(0.0)),
+            (r#","cost_usd":0.5"#, Some(0.5)),
+        ] {
+            let body: TaskOutcomeBody = serde_json::from_str(&base(extra)).unwrap();
+            assert_eq!(validate_task_outcome(body).unwrap().cost_usd, want);
+        }
+        let body: TaskOutcomeBody = serde_json::from_str(&base(r#","cost_usd":-1"#)).unwrap();
+        assert!(validate_task_outcome(body).is_err());
+        assert!(
+            serde_json::from_str::<TaskOutcomeBody>(&base(r#","cost_status":"unknown""#)).is_err()
+        );
+    }
+
+    #[test]
+    fn outcome_body_usage_source_rules() {
+        let parse = |extra: &str| {
+            let raw = format!(r#"{{"model":"a/b","outcome":"pass","task_id":"t"{extra}}}"#);
+            validate_task_outcome(serde_json::from_str::<TaskOutcomeBody>(&raw).unwrap())
+        };
+        let legacy = parse("").unwrap();
+        assert_eq!(legacy.usage_source, None);
+        let zero = parse(r#","usage_source":"provider","tokens_in":0,"tokens_out":0"#).unwrap();
+        assert_eq!(zero.usage_source.as_deref(), Some("provider"));
+        let est = parse(r#","usage_source":"estimate","tokens_in":5,"tokens_out":2"#).unwrap();
+        assert_eq!(
+            (est.usage_source.as_deref(), est.tokens_in),
+            (Some("estimate"), 5)
+        );
+        let absent = parse(r#","usage_source":"absent","cost_usd":null"#).unwrap();
+        assert_eq!(absent.usage_source.as_deref(), Some("absent"));
+        assert_eq!(absent.cost_usd, None);
+        assert!(parse(r#","usage_source":"provider""#).is_err());
+        assert!(parse(r#","usage_source":"absent","tokens_in":3"#).is_err());
+        assert!(
+            serde_json::from_str::<TaskOutcomeBody>(
+                r#"{"model":"a/b","outcome":"pass","task_id":"t","usage_source":"bogus"}"#
+            )
+            .is_err()
+        );
     }
 }

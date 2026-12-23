@@ -40,6 +40,20 @@ pub struct ModelInsight {
     pub overall_score: Option<f64>,
     /// Estimated spend in the window; `None` when the model had no priced calls.
     pub cost_usd: Option<f64>,
+    /// Where `cost_usd` comes from: `reported`, `estimated`, `unknown` (no cost known; `cost_usd` is
+    /// `None`) or `mixed`. An explicit zero charge is `reported` with `cost_usd` 0.
+    pub cost_basis: Option<String>,
+    /// Calls whose cost is unknown and not included in `cost_usd`.
+    pub cost_unknown_calls: u64,
+    /// Native calls with provider-reported tokens (a measured zero included). `tokens_in` and
+    /// `tokens_out` still sum every call, estimates included.
+    pub tokens_provider_calls: u64,
+    /// Native calls whose tokens are estimates.
+    pub tokens_estimated_calls: u64,
+    /// Native calls that reported no tokens (0 in the totals).
+    pub tokens_absent_calls: u64,
+    /// Native calls stored before provenance existed; origin unknown, totals unchanged.
+    pub tokens_legacy_unknown_calls: u64,
     /// Spend per successful call, in US cents.
     pub cost_per_call_cents: Option<f64>,
     /// Runs on a local profile, so it costs nothing.

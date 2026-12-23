@@ -1,5 +1,6 @@
 pub mod answer_text;
 pub mod anthropic;
+pub mod apm;
 pub mod attempt_outcomes;
 pub mod auth;
 #[allow(dead_code, reason = "B1 foundation is wired by the B6 CLI dispatcher")]
