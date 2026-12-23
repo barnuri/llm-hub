@@ -33,6 +33,8 @@ pub(crate) enum SkipReason {
     DroppedUnlikelyReturn,
     /// A ping failed.
     DroppedPingFailed,
+    /// The upstream explicitly reported a cold prompt on a successful ping.
+    DroppedPingMiss,
     /// The profile turned keep-warm off, was disabled or was removed.
     DroppedProfileOff,
     /// Keep-warm was switched off.
@@ -62,6 +64,7 @@ impl SkipReason {
             SkipReason::ExpiredIdleCap => "expired_idle_cap",
             SkipReason::DroppedUnlikelyReturn => "dropped_unlikely_return",
             SkipReason::DroppedPingFailed => "dropped_ping_failed",
+            SkipReason::DroppedPingMiss => "dropped_ping_miss",
             SkipReason::DroppedProfileOff => "dropped_profile_off",
             SkipReason::DroppedKeepWarmOff => "dropped_keep_warm_off",
             SkipReason::DroppedKilled => "dropped_killed",
@@ -269,6 +272,7 @@ mod tests {
             SkipReason::ExpiredIdleCap,
             SkipReason::DroppedUnlikelyReturn,
             SkipReason::DroppedPingFailed,
+            SkipReason::DroppedPingMiss,
             SkipReason::DroppedProfileOff,
             SkipReason::DroppedKeepWarmOff,
             SkipReason::DroppedKilled,

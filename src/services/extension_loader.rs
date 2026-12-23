@@ -267,6 +267,7 @@ mod tests {
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",
+                "azure-affinity",
                 "library"
             ]
         );
@@ -293,6 +294,7 @@ mod tests {
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",
+                "azure-affinity",
                 "library",
                 "rules"
             ]
@@ -344,6 +346,7 @@ mod tests {
                 "payload-too-large",
                 "local-not-ready",
                 "upstream-limits",
+                "azure-affinity",
                 "library"
             ]
         );

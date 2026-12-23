@@ -31,6 +31,7 @@ pub(crate) struct PingTarget {
     pub(crate) path: String,
     /// The client's `anthropic-beta` header, which lets the upstream accept beta body fields.
     pub(crate) beta: Option<HeaderValue>,
+    pub(crate) client_session: Option<HeaderValue>,
 }
 
 impl PingTarget {
@@ -40,6 +41,7 @@ impl PingTarget {
             shape: ApiShape::Messages,
             path: MESSAGES_PATH.to_owned(),
             beta,
+            client_session: None,
         }
     }
 }

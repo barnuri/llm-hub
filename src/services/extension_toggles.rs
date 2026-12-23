@@ -442,6 +442,7 @@ mod tests {
                 ("payload-too-large", ExtensionKind::Builtin),
                 ("local-not-ready", ExtensionKind::Builtin),
                 ("upstream-limits", ExtensionKind::Builtin),
+                ("azure-affinity", ExtensionKind::Builtin),
                 ("team-gate", ExtensionKind::Library),
                 ("rules", ExtensionKind::Rules),
                 ("hooks", ExtensionKind::Hook),
@@ -451,8 +452,9 @@ mod tests {
         assert_eq!(limits.phases, ["response"]);
         assert!(!limits.enabled);
         assert_eq!(limits.disabled_by, Some(DisabledBy::Env));
-        assert!(statuses[5].phases.is_empty() && statuses[5].enabled);
-        let rules = &statuses[6];
+        assert_eq!(statuses[5].phases, ["attempt"]);
+        assert!(statuses[6].phases.is_empty() && statuses[6].enabled);
+        let rules = &statuses[7];
         assert_eq!(rules.phases, ["request", "attempt"]);
         assert_eq!(
             rules.rules.as_deref().unwrap(),
@@ -473,7 +475,7 @@ mod tests {
                 },
             ]
         );
-        let hooks = &statuses[7];
+        let hooks = &statuses[8];
         assert_eq!(hooks.phases, ["request"]);
         assert_eq!(hooks.disabled_by, Some(DisabledBy::Ui));
         assert!(hooks.rules.is_none());
