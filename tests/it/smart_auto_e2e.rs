@@ -92,22 +92,28 @@ async fn reset_shared_fixture(fixture: &SharedFixture) {
     mount_reviewed_chat(&fixture.beta, DRAFT).await;
 }
 
+async fn reviewed_upstreams() -> (MockServer, MockServer) {
+    let alpha = listing_upstream(vec![
+        json!({"id": "claude-opus-4.6"}),
+        json!({"id": "claude-haiku-4.5"}),
+        json!({"id": "m1", "context_window": 128_000,
+            "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high"]}}}),
+    ])
+    .await;
+    let beta = listing_upstream(vec![
+        json!({"id": "claude-sonnet-4.6"}),
+        json!({"id": "m2", "context_window": 1_000_000}),
+    ])
+    .await;
+    mount_reviewed_chat(&alpha, DRAFT).await;
+    mount_reviewed_chat(&beta, DRAFT).await;
+    (alpha, beta)
+}
+
 async fn shared_fixture() -> &'static SharedFixture {
     SHARED_FIXTURE
         .get_or_init(|| async {
-            let alpha = listing_upstream(vec![
-                json!({"id": "claude-opus-4.6"}),
-                json!({"id": "claude-haiku-4.5"}),
-                json!({"id": "m1", "context_window": 128_000, "capabilities": {"supports": {"reasoning_effort": ["low", "medium", "high"]}}}),
-            ])
-            .await;
-            let beta = listing_upstream(vec![
-                json!({"id": "claude-sonnet-4.6"}),
-                json!({"id": "m2", "context_window": 1_000_000}),
-            ])
-            .await;
-            mount_reviewed_chat(&alpha, DRAFT).await;
-            mount_reviewed_chat(&beta, DRAFT).await;
+            let (alpha, beta) = reviewed_upstreams().await;
             let extra = [
                 ("LLM_HUB_PERSISTENT", "true".to_owned()),
                 (
@@ -673,20 +679,16 @@ async fn the_prompt_text_stays_out_of_the_event_log() {
 #[tokio::test]
 async fn history_survives_a_restart() {
     const WORKER: &str = WORKER_RESTART;
-    let _test_lock = TEST_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let store = dir.path().join("store.db");
     let extra = [
         ("LLM_HUB_PERSISTENT", "true".to_owned()),
         ("LLM_HUB_STORE_PATH", store.display().to_string()),
     ];
-    let fixture = shared_fixture().await;
-    reset_shared_fixture(fixture).await;
-    let alpha = &fixture.alpha;
-    let beta = &fixture.beta;
+    let (alpha, beta) = reviewed_upstreams().await;
     let query = format!("worker={WORKER}&limit={HISTORY_LIMIT}");
 
-    let (hub, base) = start_pair(alpha, beta, 6, &extra).await;
+    let (hub, base) = start_pair(&alpha, &beta, 6, &extra).await;
     let response = post_chat(
         &base,
         &[(EXCLUDE_HEADER, "beta/*"), (WORKER_HEADER, WORKER)],
@@ -698,7 +700,7 @@ async fn history_survives_a_restart() {
     wait_for_stored_events(&store, i64::try_from(DISPATCH_STATES.len()).unwrap()).await;
     drop(hub);
 
-    let (_restarted, base) = start_pair(alpha, beta, 6, &extra).await;
+    let (_restarted, base) = start_pair(&alpha, &beta, 6, &extra).await;
     let events = history(&base, &query).await;
     assert_eq!(states(&events), DISPATCH_STATES);
 }
