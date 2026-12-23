@@ -115,6 +115,8 @@ use crate::services::upstream_auth;
 use crate::services::upstream_reply::rebuilt_response;
 use crate::utils::headers::{filter_request_headers, filter_response_headers};
 
+/// The chat-completions path, the only endpoint the thinking-binding recovery applies to.
+const UPSTREAM_CHAT_COMPLETIONS: &str = "/chat/completions";
 const NATIVE_COUNT_TOKENS_PATH: &str = "/v1/messages/count_tokens";
 const HEADER_ANTHROPIC_VERSION: &str = "anthropic-version";
 /// A Copilot "Extra inputs are not permitted" rejection is a short JSON error.
@@ -2157,7 +2159,10 @@ async fn retry_without_refused_field(
     }
     // A thinking block bound to another conversation cannot be fixed: the history loses its
     // reasoning fields and goes out once more.
-    if anthropic::request::is_invalid_thinking_signature(&raw) {
+    if !attempt.native_messages
+        && attempt.path.as_str() == UPSTREAM_CHAT_COMPLETIONS
+        && anthropic::request::is_invalid_thinking_signature(&raw)
+    {
         let mut body = serde_json::from_slice::<Value>(&attempt.body).ok();
         let stripped = body.as_mut().is_some_and(MessageFields::strip_reasoning);
         if let (true, Some(Ok(bytes))) = (stripped, body.map(|value| serde_json::to_vec(&value))) {
@@ -8513,6 +8518,8 @@ mod tests {
         const TRANSLATED_ID: &str = "claude-sonnet-4-5";
         const TRANSLATED_UPSTREAM_ID: &str = "claude-sonnet-4.5";
         const PLAIN_ID: &str = "gpt-4.1";
+        const CHAT_CLAUDE_ID: &str = "claude-sonnet-5-6";
+        const CHAT_CLAUDE_UPSTREAM_ID: &str = "claude-sonnet-5.6";
         const UPSTREAM_CHAT_PATH: &str = "/chat/completions";
         const CALLER_ANTHROPIC_VERSION: &str = "2023-01-01";
 
@@ -8574,6 +8581,10 @@ mod tests {
                         entry(TRANSLATED_UPSTREAM_ID, false),
                     ),
                     (PLAIN_ID.to_string(), entry(PLAIN_ID, false)),
+                    (
+                        CHAT_CLAUDE_ID.to_string(),
+                        entry(CHAT_CLAUDE_UPSTREAM_ID, false),
+                    ),
                 ]),
             );
             Copilot {
@@ -8978,6 +8989,89 @@ mod tests {
             let sent = requests_to(&copilot, CHAT_ENDPOINT).await;
             assert_eq!(sent.len(), 2);
             assert!(sent_json(&sent[1])["messages"][1]["content"].is_null());
+        }
+
+        #[tokio::test]
+        async fn chat_invalid_thinking_signature_retries_once_without_rejected_reasoning() {
+            let copilot = copilot().await;
+            let bad = r#"{"error":{"message":"messages.2.content.0: Invalid `signature` in `thinking` block. The `thinking` block that preceded this one when it was created is missing from this request.","type":"invalid_request_error"}}"#;
+            let sse = "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .and(wiremock::matchers::body_string_contains("rejected-opaque"))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(
+                    ResponseTemplate::new(200).set_body_raw(sse.as_bytes(), "text/event-stream"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let body = json!({
+                "model": format!("{PROFILE}/{CHAT_CLAUDE_ID}"),
+                "stream": true,
+                "tools": [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}],
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": null,
+                     "reasoning_opaque": "rejected-opaque",
+                     "reasoning_text": "thinking it over",
+                     "tool_calls": [{"id": "call_1", "type": "function",
+                        "function": {"name": "bash", "arguments": "{}"}}]},
+                    {"role": "tool", "tool_call_id": "call_1", "content": "done"},
+                    {"role": "user", "content": "continue"}
+                ],
+            });
+
+            let (status, reply) = send(&copilot, &client_headers(), &body, RouteKind::OpenAi).await;
+
+            assert_eq!(
+                status, 200,
+                "a rejected reasoning signature must be retried without it"
+            );
+            assert!(String::from_utf8_lossy(&reply).contains("ok"));
+            let sent = requests_to(&copilot, UPSTREAM_CHAT_PATH).await;
+            assert_eq!(sent.len(), 2);
+            let retried = sent_json(&sent[1]);
+            let text = retried.to_string();
+            assert!(!text.contains("rejected-opaque") && !text.contains("thinking it over"));
+            assert_eq!(retried["tools"].as_array().unwrap().len(), 1);
+            assert_eq!(retried["messages"].as_array().unwrap().len(), 4);
+            assert_eq!(retried["messages"][1]["tool_calls"][0]["id"], "call_1");
+            assert_eq!(retried["model"], CHAT_CLAUDE_UPSTREAM_ID);
+            assert_eq!(retried["stream"], true);
+            assert!(retried["messages"][1]["content"].is_null());
+            assert_eq!(retried["messages"][2]["content"], "done");
+            assert_eq!(retried["messages"][0]["content"], "hi");
+        }
+
+        #[tokio::test]
+        async fn chat_invalid_thinking_signature_is_not_retried_for_non_assistant_fields() {
+            let copilot = copilot().await;
+            let bad = r#"{"error":{"message":"Invalid `signature` in `thinking` block.","type":"invalid_request_error"}}"#;
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let body = json!({
+                "model": format!("{PROFILE}/{CHAT_CLAUDE_ID}"),
+                "messages": [
+                    {"role": "user", "content": "hi", "reasoning_text": "u"},
+                    {"role": "tool", "tool_call_id": "c", "content": "d", "reasoning_opaque": "t"}
+                ],
+            });
+
+            let (status, _) = send(&copilot, &client_headers(), &body, RouteKind::OpenAi).await;
+
+            assert_eq!(status, 400);
+            assert_eq!(requests_to(&copilot, UPSTREAM_CHAT_PATH).await.len(), 1);
         }
 
         #[tokio::test]
