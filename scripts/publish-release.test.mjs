@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -202,4 +202,14 @@ test("prepare: lost create race with a transient lookup retry still resolves", (
   let n = 0;
   const f = fake({ hooks: { "repos/o/r/releases/latest": () => (n++ < 2 ? err("HTTP 502") : null) } });
   assert.equal(prep(f), "created");
+});
+
+test("release.yml prepare keeps the release-latest group and queues up to 100 pending runs", () => {
+  const wf = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const block = wf.match(/^ {4}concurrency:\n((?: {6}.+\n)+)/m);
+  assert.ok(block, "prepare concurrency block");
+  assert.match(block[1], /^ {6}group: release-latest$/m);
+  assert.match(block[1], /^ {6}cancel-in-progress: false$/m);
+  assert.match(block[1], /^ {6}queue: max$/m);
+  assert.equal(wf.match(/queue: max/g).length, 1);
 });
