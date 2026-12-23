@@ -1,5 +1,5 @@
 //! Model availability per profile: what `OpenCode` can list now, what the hub hides and why, the
-//! quota and the profile cooldown. The recheck refreshes free listings and quota reads only.
+//! quota and the profile cooldown. A single-profile recheck can clear a funded budget cooldown.
 
 use std::collections::HashSet;
 use std::time::Instant;
@@ -110,7 +110,6 @@ pub async fn recheck(State(state): State<AppState>, Json(body): Json<RecheckBody
     let seen = body
         .profile
         .as_deref()
-        .filter(|_| body.reset)
         .and_then(|p| state.model_health().profile_cooldown(p, Instant::now()));
     let mut notes = Notes::default();
     for profile in targets {
@@ -123,8 +122,7 @@ pub async fn recheck(State(state): State<AppState>, Json(body): Json<RecheckBody
     Json(build(&state, &notes).await).into_response()
 }
 
-/// Reads the quota now. Every gap (no client, no source, failed read) is an error note, never silent.
-/// With `reset` (`seen` is `Some`) it also clears the budget cooldown when the read allows it.
+/// A normal recheck can keep a cooldown. An explicit reset reports why it could not clear it.
 async fn recheck_quota(
     state: &AppState,
     config: &crate::configs::HubConfig,
@@ -144,7 +142,10 @@ async fn recheck_quota(
         return Err("quota recheck failed: the profile has no client".into());
     };
     let fresh = profile_usage::refresh_now(state, &client, &profile.name, &key).await;
-    if reset {
+    if reset
+        || (seen.is_some_and(|(_, reason)| reason.starts_with(BUDGET_REASON_PREFIX))
+            && fresh.as_deref().is_some_and(budget_positive))
+    {
         reset_budget(state, &profile.name, seen, fresh.as_deref())
     } else if fresh.is_none() {
         Err("quota recheck failed: showing the last reading, if any".into())
@@ -573,9 +574,25 @@ mod tests {
     async fn recheck_all_refreshes_without_reset() {
         let server = gateway(100.0, 1.0).await;
         let state = state(&format!("{}/v1", server.uri()), &[]);
+        cool(&state, "gw", "out of credits: empty");
         let got = body_of(post(&state, None, false).await).await;
         assert_eq!(row(&got, "gw")["quotas"][0]["remaining"], json!(99.0));
-        assert_eq!(row(&got, "gw")["available"].as_array().unwrap().len(), 2);
+        assert!(row(&got, "gw")["cooldown"].is_object());
+    }
+
+    #[tokio::test]
+    async fn profile_recheck_keeps_empty_budgets_and_rate_limits() {
+        for (spent, reason) in [
+            (100.0, "out of credits: empty"),
+            (1.0, "rate limited: retry"),
+        ] {
+            let server = gateway(100.0, spent).await;
+            let state = state(&format!("{}/v1", server.uri()), &[]);
+            cool(&state, "gw", reason);
+            let got = body_of(post(&state, Some("gw"), false).await).await;
+            assert!(row(&got, "gw")["cooldown"].is_object());
+            assert!(row(&got, "gw")["error"].is_null());
+        }
     }
 
     #[tokio::test]
@@ -586,8 +603,10 @@ mod tests {
             &format!("{}/v1", server.uri()),
             &[("LLM_HUB_PLAIN_BASE_URL", &format!("{}/v1", other.uri()))],
         );
+        cool(&state, "gw", "out of credits: empty");
         cool(&state, "plain", "rate limited: keep");
         let got = body_of(post(&state, Some("gw"), false).await).await;
+        assert!(row(&got, "gw")["cooldown"].is_null());
         assert!(other.received_requests().await.unwrap().is_empty());
         assert_eq!(row(&got, "plain")["hidden"][0]["id"], "plain/p");
         assert!(row(&got, "plain")["cooldown"].is_object());
