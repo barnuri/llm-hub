@@ -325,10 +325,19 @@ pub(crate) fn strip_thinking_bytes(body: &[u8]) -> Option<bytes::Bytes> {
 }
 
 /// Whether an upstream 400 body says a thinking block's signature is invalid.
+/// Reads the JSON message when the body parses, so escaped quotes such as `\u0060` match too.
 pub(crate) fn is_invalid_thinking_signature(body: &[u8]) -> bool {
+    let message = serde_json::from_slice::<Value>(body).ok().and_then(|v| {
+        v.pointer("/error/message")
+            .or_else(|| v.get("message"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let text = message.unwrap_or_else(|| String::from_utf8_lossy(body).into_owned());
     // Upstream quotes the names: "Invalid `signature` in `thinking` block".
-    let text = String::from_utf8_lossy(body)
+    let text = text
         .to_ascii_lowercase()
+        .replace("\\u0060", "")
         .replace('`', "");
     text.contains("invalid signature in thinking block")
 }
@@ -860,6 +869,17 @@ mod tests {
         );
         assert!(!strip_thinking_blocks(&mut body));
         assert!(strip_thinking_bytes(br#"{"messages":[]}"#).is_none());
+    }
+
+    #[test]
+    fn escaped_backticks_in_a_json_error_are_recognized() {
+        let err = br#"{"error":{"message":"messages.17.content.0: Invalid \u0060signature\u0060 in \u0060thinking\u0060 block. The block is bound to a different conversation."}}"#;
+        assert!(is_invalid_thinking_signature(err));
+        let raw = br#"{"error":{"message":"Invalid \\u0060signature\\u0060 in thinking block"}}"#;
+        assert!(is_invalid_thinking_signature(raw));
+        assert!(!is_invalid_thinking_signature(
+            br#"{"error":{"message":"other"}}"#
+        ));
     }
 
     #[test]

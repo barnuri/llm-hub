@@ -3710,12 +3710,31 @@ async fn retry_without_rejected_fields(
     rephase: AttemptRephase<'_>,
     ext_state: &mut Extensions,
 ) -> Result<(reqwest::Response, Option<Bytes>), String> {
+    let (response, retried, stripped) =
+        retry_rejection_once(bodies, sender, response, &rephase, ext_state).await?;
+    // A field or beta retry can meet the signature 400 next. One more retry, at most.
+    if retried.is_none() || stripped {
+        return Ok((response, retried));
+    }
+    let (response, second, _) =
+        retry_rejection_once(bodies, sender, response, &rephase, ext_state).await?;
+    Ok((response, second.or(retried)))
+}
+
+/// One pass of [`retry_without_rejected_fields`]. The flag says the pass stripped thinking blocks.
+async fn retry_rejection_once(
+    bodies: &AttemptBodies<'_>,
+    sender: &AttemptSender<'_>,
+    response: reqwest::Response,
+    rephase: &AttemptRephase<'_>,
+    ext_state: &mut Extensions,
+) -> Result<(reqwest::Response, Option<Bytes>, bool), String> {
     let compressed = is_compressed(response.headers());
     let large = response
         .content_length()
         .is_some_and(|length| length > MAX_REJECTION_BYTES);
     if response.status() != StatusCode::BAD_REQUEST || compressed || large {
-        return Ok((response, None));
+        return Ok((response, None, false));
     }
     let (status, version, headers) = (
         response.status(),
@@ -3730,7 +3749,11 @@ async fn retry_without_rejected_fields(
         if read.len() as u64 > MAX_REJECTION_BYTES {
             let read = futures_util::stream::iter([Ok(Bytes::from(read))]);
             let body = reqwest::Body::wrap_stream(read.chain(chunks));
-            return Ok((rebuilt_response(status, version, headers, body), None));
+            return Ok((
+                rebuilt_response(status, version, headers, body),
+                None,
+                false,
+            ));
         }
     }
     let body = Bytes::from(read);
@@ -3738,7 +3761,11 @@ async fn retry_without_rejected_fields(
     let betas = copilot_betas::rejected_in(&body);
     let bad_signature = anthropic::request::is_invalid_thinking_signature(&body);
     if rejected.is_empty() && betas.is_empty() && !bad_signature {
-        return Ok((rebuilt_response(status, version, headers, body), None));
+        return Ok((
+            rebuilt_response(status, version, headers, body),
+            None,
+            false,
+        ));
     }
     let (state, model_id) = (sender.state, sender.model_id);
     if !bad_signature {
@@ -3765,7 +3792,7 @@ async fn retry_without_rejected_fields(
         retried
     };
     let response = sender.send(retried.clone()).await?;
-    Ok((response, Some(retried)))
+    Ok((response, Some(retried), bad_signature))
 }
 
 /// The first-byte limit for a streamed Smart Auto attempt on `profile`: the configured limit, or
@@ -8777,6 +8804,59 @@ mod tests {
             assert!(sent[0].body.windows(7).any(|w| w == b"foreign"));
             let retried = sent_json(&sent[1]);
             let blocks = retried["messages"][1]["content"].as_array().unwrap();
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks[0]["type"], "text");
+        }
+
+        #[tokio::test]
+        async fn field_rejection_then_escaped_binding_400_strips_thinking_in_one_more_retry() {
+            let copilot = copilot().await;
+            let extra =
+                r#"{"error":{"message":"context_management: Extra inputs are not permitted"}}"#;
+            let bound = r#"{"type":"error","error":{"type":"invalid_request_error","message":"messages.17.content.0: Invalid \u0060signature\u0060 in \u0060thinking\u0060 block. The block is bound to a different conversation."}}"#;
+            for (text, once) in [(extra, true), (bound, true)] {
+                let mock = Mock::given(method("POST"))
+                    .and(path(MESSAGES_ENDPOINT))
+                    .respond_with(
+                        ResponseTemplate::new(400)
+                            .set_body_raw(text.as_bytes(), "application/json"),
+                    );
+                if once {
+                    mock.up_to_n_times(1).mount(&copilot.upstream).await;
+                }
+            }
+            Mock::given(method("POST"))
+                .and(path(MESSAGES_ENDPOINT))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_raw(CACHED_NATIVE_REPLY.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let mut body = anthropic_body(NATIVE_ID, false);
+            body["context_management"] = json!({"edits": []});
+            body["messages"] = json!([
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "t", "signature": "foreign"},
+                    {"type": "text", "text": "yo"}]},
+                {"role": "user", "content": "again"}
+            ]);
+
+            let (status, _) = send(
+                &copilot,
+                &with_caller_version(client_headers()),
+                &body,
+                RouteKind::Anthropic,
+            )
+            .await;
+
+            assert_eq!(status, 200);
+            let sent = requests_to(&copilot, MESSAGES_ENDPOINT).await;
+            assert_eq!(sent.len(), 3);
+            let last = sent_json(&sent[2]);
+            assert!(last.get("context_management").is_none());
+            let blocks = last["messages"][1]["content"].as_array().unwrap();
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0]["type"], "text");
         }
