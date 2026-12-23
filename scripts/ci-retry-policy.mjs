@@ -1,0 +1,100 @@
+// Offline retry policy for failed CI runs. Pure functions; `main` does the GitHub calls through `gh`.
+import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+export const MAX_ATTEMPTS = 5;
+export const WATCHED = ["release", "pr", "pr-binary", "size"];
+// Gates that only fail because a job they need failed. Never retried for their own sake.
+export const AGGREGATE_JOBS = ["pr-ok"];
+
+const RUNNER = [
+  /not acquired by runner/i,
+  /runner .*(lost communication|received a shutdown signal)/i,
+  /hosted runner encountered an error/i,
+  /waiting for a runner to pick up this job/i,
+  /no runner matching the specified labels/i,
+];
+const NETWORK = [
+  /data limit exceeded/i,
+  /toomanyrequests/i,
+  /error from registry/i,
+  /unexpected status.*(5\d\d)/i,
+  /\b(econnreset|etimedout|enotfound|eai_again)\b/i,
+  /(registry|ghcr\.io|docker\.io|crates\.io|index\.crates\.io|npmjs).*(unavailable|timed out|503|502|504)/i,
+  /(502|503|504) (bad gateway|service unavailable|gateway timeout)/i,
+  /could not resolve host/i,
+  /tls handshake timeout/i,
+];
+
+export const backoffSeconds = (attempt) => Math.min(60 * 2 ** (attempt - 1), 900);
+const matches = (list, notes) => notes.some((n) => list.some((re) => re.test(n)));
+const bad = (j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out";
+
+/** Positive transient evidence for one job, from its check-run annotation messages. */
+export function jobEvidence(job, notes) {
+  if (matches(RUNNER, notes)) return "runner-acquisition";
+  if (matches(NETWORK, notes)) return "network-or-registry";
+  return null;
+}
+
+/**
+ * run: {id, attempt, sha, status, conclusion, name, sameRepo}; latestSha: current head of the branch/PR;
+ * currentAttempt: attempt number read again now; jobs: [{name, conclusion, notes: string[], failedSteps: number}]
+ * Returns {retry, reason, delaySec}.
+ */
+export function decide({ run, latestSha, currentAttempt, jobs, max = MAX_ATTEMPTS }) {
+  const no = (reason) => ({ retry: false, reason, delaySec: 0 });
+  if (!WATCHED.includes(run.name)) return no("workflow not watched");
+  if (run.status !== "completed") return no("run not completed");
+  if (!["failure", "cancelled", "timed_out"].includes(run.conclusion)) return no("nothing to retry");
+  if (!run.sameRepo) return no("run from a fork");
+  if (currentAttempt !== run.attempt) return no("stale attempt: a newer attempt exists");
+  if (run.sha !== latestSha) return no("not the latest SHA");
+  if (run.attempt >= max) return no(`${max} attempts used`);
+  const failed = jobs.filter(bad);
+  if (!failed.length) return no("no failed job");
+  const real = failed.filter((j) => !AGGREGATE_JOBS.includes(j.name));
+  if (!real.length) return no("only an aggregate gate failed");
+  for (const j of real) {
+    const ev = jobEvidence(j, j.notes ?? []);
+    if (!ev) return no(`job "${j.name}": no positive transient evidence (deterministic, manual cancel or unknown)`);
+  }
+  return { retry: true, reason: `transient: ${real.map((j) => j.name).join(", ")}`, delaySec: backoffSeconds(run.attempt) };
+}
+
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
+const api = (path) => JSON.parse(gh("api", path));
+
+async function main(env) {
+  const repo = env.GH_REPO;
+  const runId = env.RUN_ID;
+  const load = () => api(`repos/${repo}/actions/runs/${runId}`);
+  const r = load();
+  const run = { id: r.id, attempt: r.run_attempt, sha: r.head_sha, status: r.status, conclusion: r.conclusion, name: r.name,
+    sameRepo: r.head_repository?.full_name === repo };
+  let latestSha;
+  const pr = r.pull_requests?.[0]?.number;
+  if (pr) latestSha = api(`repos/${repo}/pulls/${pr}`).head.sha;
+  else if (r.event === "pull_request") latestSha = null; // fork or unknown PR: never retried
+  else latestSha = api(`repos/${repo}/commits/${encodeURIComponent(r.head_branch)}`).sha;
+  const list = api(`repos/${repo}/actions/runs/${runId}/attempts/${r.run_attempt}/jobs?per_page=100`).jobs;
+  const jobs = list.map((j) => ({ name: j.name, conclusion: j.conclusion, id: j.id,
+    failedSteps: (j.steps ?? []).filter((s) => s.conclusion === "failure").length, notes: [] }));
+  for (const j of jobs.filter(bad)) {
+    if (AGGREGATE_JOBS.includes(j.name)) continue;
+    j.notes = api(`repos/${repo}/check-runs/${j.id}/annotations`).map((a) => a.message ?? "");
+  }
+  const d = decide({ run, latestSha, currentAttempt: load().run_attempt, jobs });
+  console.log(`run ${run.id} attempt ${run.attempt}: ${d.retry ? "RETRY" : "skip"} - ${d.reason}`);
+  if (!d.retry) return;
+  console.log(`backoff ${d.delaySec}s`);
+  await new Promise((res) => setTimeout(res, d.delaySec * 1000));
+  const again = load();
+  if (again.run_attempt !== run.attempt) return console.log("attempt changed during backoff, skip");
+  const head = pr ? api(`repos/${repo}/pulls/${pr}`).head.sha : api(`repos/${repo}/commits/${encodeURIComponent(r.head_branch)}`).sha;
+  if (head !== run.sha) return console.log("SHA no longer latest during backoff, skip");
+  gh("run", "rerun", String(runId), "--failed");
+  console.log("failed jobs re-run started");
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) await main(process.env);
