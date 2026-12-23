@@ -13,6 +13,8 @@ struct Release {
     tag_name: String,
     #[serde(default)]
     draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<Asset>,
 }
 
@@ -20,6 +22,17 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+    /// GitHub reports `uploaded` once the upload is complete; a usable asset also has a positive size.
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+impl Asset {
+    fn is_complete(&self) -> bool {
+        self.state.as_deref() == Some("uploaded") && self.size.is_some_and(|size| size > 0)
+    }
 }
 
 #[derive(Deserialize)]
@@ -48,6 +61,26 @@ struct CompareAuthor {
 }
 
 const MAX_CHANGES: usize = 100;
+const MAX_RELEASE_PAGES: usize = 10;
+
+/// The `rel="next"` link of a GitHub list response, kept only when it stays on the API origin.
+fn next_page(headers: &reqwest::header::HeaderMap, origin: &reqwest::Url) -> Option<reqwest::Url> {
+    let link = headers.get(reqwest::header::LINK)?.to_str().ok()?;
+    let target = link.split(',').find_map(|part| {
+        let (url, rel) = part.split_once(';')?;
+        rel.contains("rel=\"next\"").then(|| {
+            url.trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string()
+        })
+    })?;
+    let url = reqwest::Url::parse(&target).ok()?;
+    (url.scheme() == origin.scheme()
+        && url.host_str() == origin.host_str()
+        && url.port_or_known_default() == origin.port_or_known_default())
+    .then_some(url)
+}
 
 /// Distinguishes "a new build/binary was put in place" from "nothing changed",
 /// so the auto-update loop only restarts when an update was really applied.
@@ -216,12 +249,9 @@ impl Updater<SystemCommands> {
     fn system(current: PathBuf, level: UpdateLevel) -> Self {
         Self {
             current,
-            latest_release_url: match level {
-                UpdateLevel::Major => {
-                    format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
-                }
-                _ => format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"),
-            },
+            latest_release_url: format!(
+                "https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100"
+            ),
             compare_url: format!("https://api.github.com/repos/{GITHUB_REPO}/compare"),
             level,
             commands: SystemCommands,
@@ -266,7 +296,7 @@ impl<C: RepoCommands> Updater<C> {
         let Some(asset) = release
             .assets
             .iter()
-            .find(|a| a.name == expected_asset_name())
+            .find(|a| a.name == expected_asset_name() && a.is_complete())
         else {
             return Err(format!(
                 "no release asset named {} in v{latest}",
@@ -286,6 +316,17 @@ impl<C: RepoCommands> Updater<C> {
             .await
             .map_err(|e| e.to_string())?;
 
+        if bytes.is_empty() {
+            return Err(format!("empty download of {}", asset.name));
+        }
+        if asset.size.is_some_and(|size| size != bytes.len() as u64) {
+            return Err(format!(
+                "incomplete download of {}: expected {} bytes, got {}",
+                asset.name,
+                asset.size.unwrap_or_default(),
+                bytes.len()
+            ));
+        }
         replace_binary(&self.current, &bytes)?;
         println!("updated to v{latest} — restart llm-hub to use it");
         Ok(UpdateOutcome::Applied)
@@ -545,39 +586,40 @@ impl<C: RepoCommands> Updater<C> {
     }
 
     async fn fetch_latest(&self) -> Result<Option<Release>, String> {
-        let response = http_client()?
-            .get(&self.latest_release_url)
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?;
-        if self.level == UpdateLevel::Major {
-            response
-                .json::<Release>()
+        let client = http_client()?;
+        let origin = reqwest::Url::parse(&self.latest_release_url).map_err(|e| e.to_string())?;
+        let mut url = origin.clone();
+        for _ in 0..MAX_RELEASE_PAGES {
+            let response = client
+                .get(url.clone())
+                .send()
                 .await
-                .map(Some)
-                .map_err(|e| e.to_string())
-        } else {
-            response
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?;
+            let next = next_page(response.headers(), &origin);
+            let releases = response
                 .json::<Vec<Release>>()
                 .await
-                .map(|releases| self.newest_in_level(releases))
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            let picked = select_release(
+                self.level,
+                release_version(),
+                releases,
+                &expected_asset_name(),
+            );
+            if picked
+                .as_ref()
+                .is_some_and(|r| release_version_tag(&r.tag_name) != release_version())
+            {
+                return Ok(picked);
+            }
+            match next {
+                Some(next) => url = next,
+                None => return Ok(picked),
+            }
         }
-    }
-
-    /// The newest published release inside the update level, which may be the running one.
-    fn newest_in_level(&self, releases: Vec<Release>) -> Option<Release> {
-        let published: Vec<Release> = releases
-            .into_iter()
-            .filter(|release| !release.draft)
-            .collect();
-        let index = self.level.newest(
-            release_version(),
-            published.iter().map(|release| release.tag_name.as_str()),
-        )?;
-        published.into_iter().nth(index)
+        Ok(None)
     }
 
     async fn fetch_changes(&self, latest_tag: &str) -> ChangeInfo {
@@ -645,6 +687,33 @@ struct ChangeInfo {
     changes: Vec<UpdateChange>,
     changes_truncated: usize,
     compare_url: String,
+}
+
+/// The highest stable release this level allows that can install on this platform.
+/// A newer release without `asset_name` is skipped; the running version needs no asset.
+/// Both the check and the install path use this one rule.
+fn select_release(
+    level: UpdateLevel,
+    current: &str,
+    releases: Vec<Release>,
+    asset_name: &str,
+) -> Option<Release> {
+    let installable: Vec<Release> = releases
+        .into_iter()
+        .filter(|release| !release.draft && !release.prerelease)
+        .filter(|release| {
+            release_version_tag(&release.tag_name) == current
+                || release
+                    .assets
+                    .iter()
+                    .any(|a| a.name == asset_name && a.is_complete())
+        })
+        .collect();
+    let index = level.newest(
+        current,
+        installable.iter().map(|release| release.tag_name.as_str()),
+    )?;
+    installable.into_iter().nth(index)
 }
 
 fn available_report(latest: &str, change_info: ChangeInfo) -> CheckReport {
@@ -771,9 +840,14 @@ fn http_client() -> Result<reqwest::Client, String> {
 }
 
 fn expected_asset_name() -> String {
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let suffix = std::env::consts::EXE_SUFFIX;
+    asset_name_for(
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::env::consts::EXE_SUFFIX,
+    )
+}
+
+fn asset_name_for(os: &str, arch: &str, suffix: &str) -> String {
     format!("llm-hub-{os}-{arch}{suffix}")
 }
 
@@ -999,7 +1073,7 @@ mod tests {
     ) -> Updater<FakeCommands> {
         updater(
             installed_binary(dir, b"old binary"),
-            format!("{}/releases/latest", server.uri()),
+            format!("{}/releases", server.uri()),
             FakeCommands::clean(),
             is_supervised,
         )
@@ -1020,15 +1094,16 @@ mod tests {
 
     async fn serve_release(server: &MockServer, tag: &str, asset_name: &str) {
         Mock::given(method("GET"))
-            .and(path("/releases/latest"))
+            .and(path("/releases"))
             .and(header("user-agent", format!("llm-hub/{VERSION}").as_str()))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
                 "tag_name": tag,
                 "assets": [{
                     "name": asset_name,
                     "browser_download_url": format!("{}/download/asset", server.uri()),
+                    "state": "uploaded", "size": 10,
                 }],
-            })))
+            }])))
             .mount(server)
             .await;
     }
@@ -1104,7 +1179,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_newer_release_without_an_asset_for_this_platform_is_an_error() {
+    async fn a_newer_release_without_an_asset_for_this_platform_is_skipped() {
         let server = MockServer::start().await;
         serve_release(&server, NEWER_TAG, "llm-hub-plan9-mips").await;
         let dir = tempfile::tempdir().unwrap();
@@ -1112,13 +1187,7 @@ mod tests {
 
         let outcome = updater.self_update().await;
 
-        assert_eq!(
-            outcome,
-            Err(format!(
-                "no release asset named {} in v999.0.0",
-                expected_asset_name()
-            ))
-        );
+        assert_eq!(outcome, Ok(UpdateOutcome::AlreadyUpToDate));
         assert_eq!(read(&updater.current), b"old binary");
     }
 
@@ -1164,6 +1233,7 @@ mod tests {
                     "assets": [{
                         "name": expected_asset_name(),
                         "browser_download_url": format!("{}/download/{name}", server.uri()),
+                        "state": "uploaded", "size": name.len(),
                     }],
                 })
             })
@@ -1248,9 +1318,9 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_or_minor_level_lists_releases_and_major_reads_the_latest_one() {
+    fn every_level_lists_releases() {
         for (level, url) in [
-            (UpdateLevel::Major, "releases/latest"),
+            (UpdateLevel::Major, "releases?per_page=100"),
             (UpdateLevel::Minor, "releases?per_page=100"),
             (UpdateLevel::Patch, "releases?per_page=100"),
         ] {
@@ -1267,7 +1337,7 @@ mod tests {
     async fn a_failing_release_api_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/releases/latest"))
+            .and(path("/releases"))
             .respond_with(ResponseTemplate::new(500))
             .mount(&server)
             .await;
@@ -1283,7 +1353,7 @@ mod tests {
     async fn a_malformed_release_response_is_an_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/releases/latest"))
+            .and(path("/releases"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"assets": []})))
             .mount(&server)
             .await;
@@ -1535,10 +1605,10 @@ mod tests {
     async fn a_release_pulled_between_check_and_update_does_not_restart() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .and(path("/releases/latest"))
+            .and(path("/releases"))
             .respond_with(
                 ResponseTemplate::new(200)
-                    .set_body_json(json!({"tag_name": NEWER_TAG, "assets": []})),
+                    .set_body_json(json!([{"tag_name": NEWER_TAG, "assets": []}])),
             )
             .up_to_n_times(1)
             .with_priority(1)
@@ -1783,9 +1853,313 @@ mod tests {
 
         assert_eq!(
             updater.latest_release_url,
-            format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
+            format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=100")
         );
         assert_eq!(updater.current, PathBuf::from("/opt/llm-hub/llm-hub"));
+    }
+
+    fn rel(tag: &str, assets: &[&str]) -> Release {
+        Release {
+            tag_name: tag.to_string(),
+            draft: false,
+            prerelease: false,
+            assets: assets
+                .iter()
+                .map(|name| Asset {
+                    name: (*name).to_string(),
+                    browser_download_url: String::new(),
+                    state: Some("uploaded".to_string()),
+                    size: Some(1),
+                })
+                .collect(),
+        }
+    }
+
+    fn pick(level: UpdateLevel, releases: Vec<Release>, asset: &str) -> Option<String> {
+        select_release(level, "1.2.3", releases, asset).map(|r| r.tag_name)
+    }
+
+    #[test]
+    fn asset_names_cover_every_supported_platform() {
+        for (os, arch, suffix, name) in [
+            ("macos", "aarch64", "", "llm-hub-macos-aarch64"),
+            ("macos", "x86_64", "", "llm-hub-macos-x86_64"),
+            ("windows", "x86_64", ".exe", "llm-hub-windows-x86_64.exe"),
+            ("linux", "x86_64", "", "llm-hub-linux-x86_64"),
+        ] {
+            assert_eq!(asset_name_for(os, arch, suffix), name);
+        }
+    }
+
+    #[test]
+    fn each_platform_picks_the_highest_release_with_its_own_asset() {
+        for asset in [
+            "llm-hub-macos-aarch64",
+            "llm-hub-macos-x86_64",
+            "llm-hub-windows-x86_64.exe",
+            "llm-hub-linux-x86_64",
+        ] {
+            let releases = vec![
+                rel("v1.5.0", &["other-asset"]),
+                rel("v1.4.0", &[asset]),
+                rel("v1.3.0", &["llm-hub-macos-aarch64", "llm-hub-macos-x86_64"]),
+            ];
+            let want = Some("v1.4.0".to_string());
+            for level in [UpdateLevel::Major, UpdateLevel::Minor] {
+                assert_eq!(
+                    pick(level, releases_clone(&releases), asset),
+                    want,
+                    "{asset}"
+                );
+            }
+        }
+    }
+
+    fn releases_clone(releases: &[Release]) -> Vec<Release> {
+        releases
+            .iter()
+            .map(|r| {
+                rel(
+                    &r.tag_name,
+                    &r.assets.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn selection_is_independent_of_release_order() {
+        let asset = "a";
+        let releases = vec![
+            rel("v1.2.9", &[asset]),
+            rel("v2.0.0", &[asset]),
+            rel("v1.2.4", &[asset]),
+        ];
+        assert_eq!(
+            pick(UpdateLevel::Major, releases, asset),
+            Some("v2.0.0".into())
+        );
+        let releases = vec![
+            rel("v1.2.9", &[asset]),
+            rel("v2.0.0", &[asset]),
+            rel("v1.2.4", &[asset]),
+        ];
+        assert_eq!(
+            pick(UpdateLevel::Patch, releases, asset),
+            Some("v1.2.9".into())
+        );
+    }
+
+    #[test]
+    fn a_newer_release_missing_the_asset_is_skipped_and_never_downgraded() {
+        let releases = vec![
+            rel("v3.0.0", &[]),
+            rel("v1.1.0", &["a"]),
+            rel("v1.2.3", &[]),
+        ];
+        // Only the running version is left: it needs no asset and stays selected.
+        assert_eq!(
+            pick(UpdateLevel::Major, releases, "a"),
+            Some("v1.2.3".into())
+        );
+        let releases = vec![rel("v3.0.0", &[])];
+        assert_eq!(pick(UpdateLevel::Major, releases, "a"), None);
+    }
+
+    #[test]
+    fn drafts_prereleases_and_incomplete_assets_are_not_eligible() {
+        let mut draft = rel("v2.0.0", &["a"]);
+        draft.draft = true;
+        let mut pre = rel("v2.1.0", &["a"]);
+        pre.prerelease = true;
+        let mut partial = rel("v2.2.0", &["a"]);
+        partial.assets[0].state = Some("starter".into());
+        let ok = rel("v1.9.0", &["a"]);
+        assert_eq!(
+            pick(UpdateLevel::Major, vec![draft, pre, partial, ok], "a"),
+            Some("v1.9.0".into())
+        );
+    }
+
+    #[test]
+    fn version_policies_bound_the_selection() {
+        let mk = || {
+            vec![
+                rel("v2.0.0", &["a"]),
+                rel("v1.9.0", &["a"]),
+                rel("v1.2.8", &["a"]),
+            ]
+        };
+        assert_eq!(pick(UpdateLevel::Major, mk(), "a"), Some("v2.0.0".into()));
+        assert_eq!(pick(UpdateLevel::Minor, mk(), "a"), Some("v1.9.0".into()));
+        assert_eq!(pick(UpdateLevel::Patch, mk(), "a"), Some("v1.2.8".into()));
+    }
+
+    #[tokio::test]
+    async fn major_check_and_install_agree_on_the_highest_installable_release() {
+        let (major, _, _) = running_parts();
+        let server = MockServer::start().await;
+        serve_release_list(
+            &server,
+            json!([
+                {"tag_name": format!("v{}.0.0", major + 2), "assets": []},
+                {"tag_name": format!("v{}.0.0", major + 1), "assets": [{
+                    "name": expected_asset_name(),
+                    "browser_download_url": format!("{}/download/asset", server.uri()),
+                    "state": "uploaded", "size": 3,
+                    "state": "uploaded", "size": 3,
+                }]},
+            ]),
+        )
+        .await;
+        serve_asset(
+            &server,
+            ResponseTemplate::new(200).set_body_bytes(b"new".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+        let notify = Notify::new();
+
+        let report = updater.check_and_maybe_update(false, &notify).await;
+        assert_eq!(report.latest_version, Some(format!("{}.0.0", major + 1)));
+        assert_eq!(updater.self_update().await, Ok(UpdateOutcome::Applied));
+        assert_eq!(read(&updater.current), b"new");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_download_is_not_installed() {
+        let server = MockServer::start().await;
+        serve_release_list(
+            &server,
+            json!([{"tag_name": NEWER_TAG, "assets": [{
+                "name": expected_asset_name(),
+                "browser_download_url": format!("{}/download/asset", server.uri()),
+                "state": "uploaded",
+                "size": 10,
+            }]}]),
+        )
+        .await;
+        serve_asset(
+            &server,
+            ResponseTemplate::new(200).set_body_bytes(b"abc".to_vec()),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        assert!(
+            updater
+                .self_update()
+                .await
+                .unwrap_err()
+                .contains("incomplete")
+        );
+        assert_eq!(read(&updater.current), b"old binary");
+    }
+
+    #[tokio::test]
+    async fn an_empty_download_is_not_installed() {
+        let server = MockServer::start().await;
+        serve_release_list(
+            &server,
+            json!([{"tag_name": NEWER_TAG, "assets": [{
+                "name": expected_asset_name(), "state": "uploaded", "size": 5,
+                "browser_download_url": format!("{}/download/asset", server.uri()),
+            }]}]),
+        )
+        .await;
+        serve_asset(&server, ResponseTemplate::new(200)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        let error = updater.self_update().await.unwrap_err();
+
+        assert!(error.contains("empty"), "{error}");
+        assert_eq!(read(&updater.current), b"old binary");
+    }
+
+    #[test]
+    fn only_uploaded_assets_with_positive_size_are_eligible() {
+        let asset = |state: Option<&str>, size: Option<u64>| Asset {
+            name: "a".into(),
+            browser_download_url: String::new(),
+            state: state.map(str::to_string),
+            size,
+        };
+        assert!(asset(Some("uploaded"), Some(1)).is_complete());
+        assert!(!asset(Some("uploaded"), Some(0)).is_complete());
+        assert!(!asset(Some("uploaded"), None).is_complete());
+        assert!(!asset(Some("starter"), Some(1)).is_complete());
+        assert!(!asset(None, Some(1)).is_complete());
+    }
+
+    #[test]
+    fn exact_arch_fallback_skips_empty_and_zero_byte_assets() {
+        let exact = expected_asset_name();
+        let make = |tag: &str, state: &str, size: u64| Release {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: false,
+            assets: vec![Asset {
+                name: exact.clone(),
+                browser_download_url: String::new(),
+                state: Some(state.into()),
+                size: Some(size),
+            }],
+        };
+        let mut empty_latest = make("v9.0.0", "uploaded", 1);
+        empty_latest.assets.clear();
+        let releases = vec![
+            empty_latest,
+            make("v8.0.0", "uploaded", 0),
+            make("v7.0.0", "starter", 5),
+            make("v6.0.0", "uploaded", 5),
+        ];
+        assert_eq!(
+            pick(UpdateLevel::Major, releases, &exact).as_deref(),
+            Some("v6.0.0")
+        );
+    }
+
+    #[tokio::test]
+    async fn release_listing_follows_next_page_on_the_same_origin_only() {
+        let server = MockServer::start().await;
+        let next = format!("<{}/page2>; rel=\"next\"", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", next.as_str())
+                    .set_body_json(json!([{"tag_name": NEWER_TAG, "assets": []}])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", "<http://evil.invalid/x>; rel=\"next\"")
+                    .set_body_json(json!([{"tag_name": NEWER_TAG, "assets": [{
+                        "name": expected_asset_name(), "state": "uploaded", "size": 3,
+                        "browser_download_url": "http://x/y",
+                    }]}])),
+            )
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        let release = updater.fetch_latest().await.unwrap();
+
+        assert_eq!(release.map(|r| r.tag_name), Some(NEWER_TAG.to_string()));
+        let origin = reqwest::Url::parse("http://a.test/r").unwrap();
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::LINK,
+            "<http://evil.invalid/x>; rel=\"next\"".parse().unwrap(),
+        );
+        assert!(next_page(&headers, &origin).is_none());
     }
 
     #[test]

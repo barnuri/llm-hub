@@ -162,15 +162,61 @@ function Save-File([Uri] $Uri, [string] $Destination) {
     }
 }
 
-function Get-LatestRelease {
-    $apiUri = [Uri] "https://api.github.com/repos/$Repo/releases/latest"
-    $response = Invoke-InstallerWebRequest $apiUri
+function Get-StableAssetRelease($Releases, [string] $AssetName) {
+    $best = $null
+    $bestVersion = $null
+    foreach ($release in @($Releases)) {
+        if (-not $release -or $release.draft -ne $false -or $release.prerelease -ne $false) { continue }
+        $text = ([string] $release.tag_name) -replace '^v', ''
+        if ($text -notmatch '^\d+\.\d+\.\d+$') { continue }
+        $asset = @($release.assets) | Where-Object { $_.name -eq $AssetName -and $_.state -eq 'uploaded' -and $_.size -gt 0 -and $_.browser_download_url } | Select-Object -First 1
+        if (-not $asset) { continue }
+        $version = [Version] $text
+        if (-not $bestVersion -or $version -gt $bestVersion) {
+            $best = $release
+            $bestVersion = $version
+        }
+    }
+    return $best
+}
+
+function Read-ReleaseJson($Response) {
     try {
-        return $response.Content | ConvertFrom-Json
+        return $Response.Content | ConvertFrom-Json
     }
     catch {
         throw "GitHub returned an invalid release response: $($_.Exception.Message)"
     }
+}
+
+# Fast path: releases/latest. When Latest has no usable asset, scan the release list (paged).
+function Get-LatestRelease([string] $AssetName) {
+    $base = "https://api.github.com/repos/$Repo/releases"
+    $latestError = $null
+    try {
+        $found = Get-StableAssetRelease (Read-ReleaseJson (Invoke-InstallerWebRequest ([Uri] "$base/latest"))) $AssetName
+        if ($found) { return $found }
+    }
+    catch {
+        $latestError = $_.Exception.Message
+    }
+    Write-InstallerMessage "  latest release has no usable $AssetName, scanning all releases"
+    $all = @()
+    for ($page = 1; $page -le 10; $page++) {
+        try {
+            $items = @(Read-ReleaseJson (Invoke-InstallerWebRequest ([Uri] "${base}?per_page=100&page=$page")))
+        }
+        catch {
+            if ($page -eq 1) {
+                if ($latestError) { throw $latestError }
+                throw
+            }
+            break
+        }
+        if ($items.Count -eq 0) { break }
+        $all += $items
+    }
+    return Get-StableAssetRelease $all $AssetName
 }
 
 function Get-ReleaseChecksum($Release, [string] $AssetName) {
@@ -234,11 +280,11 @@ function Install-Binary([string] $Folder) {
         Write-Ok "installed local binary from $source"
     }
     else {
-        $release = Get-LatestRelease
-        $asset = $release.assets | Where-Object { $_.name -eq $ReleaseAsset } | Select-Object -First 1
-        if (-not $asset) {
-            Assert-InstallFailure "Latest release $($release.tag_name) does not publish $ReleaseAsset."
+        $release = Get-LatestRelease $ReleaseAsset
+        if (-not $release) {
+            Assert-InstallFailure "No stable release publishes a nonempty $ReleaseAsset."
         }
+        $asset = $release.assets | Where-Object { $_.name -eq $ReleaseAsset } | Select-Object -First 1
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ("llm-hub-{0}.exe" -f [Guid]::NewGuid().ToString('N'))
         Write-InstallerMessage "  downloading $($asset.browser_download_url)"
         Save-File ([Uri] $asset.browser_download_url) $temporary

@@ -62,6 +62,50 @@ while [ $# -gt 0 ]; do
 done
 
 # ---------------------------------------------------------------- binary
+# Reads release JSON (one release or an array) on stdin. Prints "version url" for each
+# stable release (not draft, not prerelease, numeric tag) with an uploaded, nonempty asset $1.
+# All other assets are ignored.
+release_candidates() {
+  tr -d '\n\r' | sed 's/,[[:space:]]*"/\n"/g; s/{[[:space:]]*"/\n"/g' | awk -v want="$1" '
+    function val(l,   v) { v = l; sub(/^"[^"]*"[[:space:]]*:[[:space:]]*/, "", v); if (substr(v, 1, 1) == "\"") { v = substr(v, 2); sub(/".*$/, "", v) } else { sub(/[[:space:],}\]].*$/, "", v) } return v }
+    /^"tag_name"/ { tag = val($0); draft = ""; pre = ""; a = 0; next }
+    /^"draft"/ && !a { draft = val($0); next }
+    /^"prerelease"/ && !a { pre = val($0); next }
+    /^"name"/ { a = (val($0) == want); st = ""; sz = -1; next }
+    /^"state"/ && a { st = val($0); next }
+    /^"size"/ && a { sz = val($0) + 0; next }
+    /^"browser_download_url"/ && a {
+      u = val($0); a = 0
+      v = tag; sub(/^v/, "", v)
+      if (draft == "false" && pre == "false" && v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ && st == "uploaded" && sz > 0 && u != "") print v, u
+    }'
+}
+
+# Prints the download URL of the newest stable release that has asset $1.
+# Fast path: releases/latest (one call). When Latest has no usable asset, scan the release list.
+resolve_asset_url() {
+  api="https://api.github.com/repos/${REPO}/releases"
+  hdr="Accept: application/vnd.github+json"
+  best=$(curl -fsSL -H "$hdr" "$api/latest" 2>/dev/null | release_candidates "$1" || true)
+  if [ -n "$best" ]; then
+    printf '%s\n' "$best" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | cut -d' ' -f2
+    return 0
+  fi
+  echo "latest release has no usable $1, scanning all releases" >&2
+  all=""
+  page=1
+  while [ "$page" -le 10 ]; do
+    body=$(curl -fsSL -H "$hdr" "$api?per_page=100&page=$page" 2>/dev/null) || break
+    case "$body" in *'"tag_name"'*) ;; *) break ;; esac
+    all="$all
+$(printf '%s' "$body" | release_candidates "$1" || true)"
+    page=$((page + 1))
+  done
+  best=$(printf '%s\n' "$all" | sed '/^$/d' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | cut -d' ' -f2)
+  [ -n "$best" ] || return 1
+  printf '%s\n' "$best"
+}
+
 install_binary() {
   os=$(uname -s | tr '[:upper:]' '[:lower:]')
   case "$os" in
@@ -75,10 +119,16 @@ install_binary() {
     x86_64|amd64) arch="x86_64" ;;
     *) die "unsupported arch: $arch" ;;
   esac
-  url="https://github.com/${REPO}/releases/latest/download/llm-hub-${os}-${arch}"
+  asset="llm-hub-${os}-${arch}"
+  url=$(resolve_asset_url "$asset") || url=""
+  if [ -z "$url" ]; then
+    # The release API gave no usable answer: keep the old latest-download link.
+    url="https://github.com/${REPO}/releases/latest/download/${asset}"
+  fi
   echo "downloading $url"
   tmp=$(mktemp)
   curl -fsSL "$url" -o "$tmp"
+  [ -s "$tmp" ] || { rm -f "$tmp"; die "downloaded file is empty: $url"; }
   chmod +x "$tmp"
   if [ -w "$INSTALL_DIR" ]; then
     mv "$tmp" "$INSTALL_DIR/llm-hub"
