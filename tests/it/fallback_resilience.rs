@@ -75,7 +75,16 @@ async fn two_profile_hub(
 }
 
 async fn send(base: &str, body: &serde_json::Value, headers: &[(&str, &str)]) -> reqwest::Response {
-    let mut request = reqwest::Client::new()
+    send_with(&reqwest::Client::new(), base, body, headers).await
+}
+
+async fn send_with(
+    client: &reqwest::Client,
+    base: &str,
+    body: &serde_json::Value,
+    headers: &[(&str, &str)],
+) -> reqwest::Response {
+    let mut request = client
         .post(format!("{base}/v1/chat/completions"))
         .header(FALLBACKS, "second/backup");
     for (name, value) in headers {
@@ -283,15 +292,22 @@ async fn the_deadline_skips_the_remaining_fallbacks_with_a_504() {
 #[tokio::test]
 async fn the_configured_deadline_cuts_a_slow_last_attempt() {
     let failing = upstream(ResponseTemplate::new(500)).await;
-    // The bound below is far under the upstream delay, so a loaded machine cannot fake a pass or a failure.
+    // The 200 ms bound is half the 400 ms upstream delay: a request that waited for the upstream would exceed it.
     let slow = upstream(ok_completion().set_delay(Duration::from_millis(400))).await;
     let (_hub, base) = two_profile_hub(&failing, &slow, &[("LLM_HUB_DEADLINE_MS", "60")]).await;
 
+    // Build the client (TLS and root-cert setup) and warm the connection before the timer starts:
+    // that cost is not deadline work and is slow when many tests run in parallel.
+    let client = reqwest::Client::new();
+    let warmup = send_with(&client, &base, &chat_body("first/main", false), &[]).await;
+    assert_eq!(warmup.status(), 504);
+
     let started = std::time::Instant::now();
-    let response = send(&base, &chat_body("first/main", false), &[]).await;
+    let response = send_with(&client, &base, &chat_body("first/main", false), &[]).await;
+    let elapsed = started.elapsed();
 
     assert_eq!(response.status(), 504);
-    assert!(started.elapsed() < Duration::from_millis(200));
+    assert!(elapsed < Duration::from_millis(200), "{elapsed:?}");
 
     let body: serde_json::Value = response.json().await.unwrap();
     let message = body["error"]["message"].as_str().unwrap();

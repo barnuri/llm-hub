@@ -153,6 +153,8 @@ struct Inner {
     notifier: Arc<Notifier>,
     /// Where this hub reads its settings and writes its files.
     runtime: Arc<HubRuntime>,
+    /// This hub's APM exporter, `None` when export is off.
+    apm: Option<crate::services::apm::Sink>,
 }
 
 #[derive(Clone)]
@@ -314,10 +316,16 @@ impl AppState {
             extensions_lock: Mutex::new(()),
             local_tuner: Arc::new(LocalTuner::default()),
             notifier,
+            apm: crate::services::apm::Sink::from_vars(&runtime.load_vars()),
             runtime: Arc::new(runtime),
         }));
         state.refresh_api_key_hashes();
         Ok(state)
+    }
+
+    /// This hub's APM exporter, when export is on.
+    pub fn apm(&self) -> Option<crate::services::apm::Sink> {
+        self.0.apm.clone()
     }
 
     /// The paths and variables this hub runs with.

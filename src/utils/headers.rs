@@ -20,8 +20,11 @@ const HOP_BY_HOP: [&str; 8] = [
 /// Headers that must never be forwarded upstream on top of hop-by-hop ones:
 /// the caller's auth (replaced by the profile key), host/length (set by the
 /// client lib), and llm-hub control headers.
-const REQUEST_ONLY_STRIP: [&str; 12] = [
+const REQUEST_ONLY_STRIP: [&str; 15] = [
     "authorization",
+    "traceparent",
+    "tracestate",
+    "baggage",
     "x-api-key",
     "host",
     "content-length",
@@ -104,6 +107,20 @@ mod tests {
         ]));
         assert_eq!(out.len(), 1);
         assert!(out.contains_key("content-type"));
+    }
+
+    #[test]
+    fn strips_telemetry_headers_on_requests() {
+        let out = filter_request_headers(&headers(&[
+            (
+                "traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            ),
+            ("tracestate", "a=b"),
+            ("baggage", "k=v"),
+            ("content-type", "application/json"),
+        ]));
+        assert_eq!(out.len(), 1);
     }
 
     #[test]

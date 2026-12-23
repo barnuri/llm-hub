@@ -60,6 +60,7 @@ use crate::schemas::work_role::WorkRole;
 use crate::services::anthropic;
 use crate::services::anthropic::native_reply::NativeReplyRepair;
 use crate::services::anthropic::responses_stream::ResponsesStream;
+use crate::services::apm;
 use crate::services::attempt_outcomes::{classify_test_output, last_tool_result_text};
 use crate::services::body_transform::BodyTransform;
 use crate::services::buffered_reply_stream::BufferedReplyStream;
@@ -307,6 +308,55 @@ pub(crate) async fn attempt_loop(
     body: Bytes,
     route: RouteKind,
 ) -> Result<Response, AppError> {
+    let apm_sink = state.apm();
+    if apm_sink.is_none() {
+        return Box::pin(attempt_loop_inner(
+            state,
+            method,
+            path_and_query,
+            headers,
+            body,
+            route,
+        ))
+        .await;
+    }
+    let parent = headers
+        .get(HEADER_TRACEPARENT)
+        .and_then(|v| v.to_str().ok());
+    let ctx = apm::SpanCtx::child_of(parent).with_sink(apm_sink);
+    let started = Instant::now();
+    let result = apm::scope(
+        ctx.clone(),
+        Box::pin(attempt_loop_inner(
+            state,
+            method,
+            path_and_query,
+            headers,
+            body,
+            route,
+        )),
+    )
+    .await;
+    let outcome = match &result {
+        Ok(response) => apm::Outcome::from_status(response.status().as_u16()),
+        Err(_) => apm::Outcome::Error,
+    };
+    apm::finish(ctx, apm::OP_ROUTE, outcome, "unknown", started);
+    result
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "The attempt loop is one ordered pass over the fallback chain, unchanged by the telemetry wrapper"
+)]
+async fn attempt_loop_inner(
+    state: &AppState,
+    method: Method,
+    path_and_query: &str,
+    headers: &HeaderMap,
+    body: Bytes,
+    route: RouteKind,
+) -> Result<Response, AppError> {
     let received = Instant::now();
     let extensions = state.extensions();
     let mut ext_state = Extensions::new();
@@ -434,17 +484,28 @@ pub(crate) async fn attempt_loop(
         }
         let routed_by = routed_by_label(auto.is_some(), smart.as_ref().map(|plan| plan.tier));
         let qualified = model_id.qualified();
-        if let Some(wait) = quota_gate(
+        let (gate_wait, approved_key) = quota_gate(
             state,
             model_id,
             &bodies,
             index < last_index,
             &mut attempts_trail,
-        ) {
+        );
+        if let Some(wait) = gate_wait {
             if wait.is_zero() {
                 continue;
             }
+            let wait = shorter(
+                Some(wait),
+                deadline.map(|ends| ends.saturating_duration_since(Instant::now())),
+            )
+            .unwrap_or(wait);
             tokio::time::sleep(wait).await;
+            if let (Some(limit), Some(ends)) = (deadline_limit, deadline)
+                && Instant::now() >= ends
+            {
+                return Err(deadline_exceeded(limit, &attempts_trail, &chain[index..]));
+            }
         }
         let attempt_headers: Option<HeaderMap>;
         let mut attempt = bodies
@@ -568,6 +629,7 @@ pub(crate) async fn attempt_loop(
                     first_byte_limit(&state.config(), &model_id.profile, prompt_tokens)
                 })
         };
+        let attempt_started = Instant::now();
         let sender = AttemptSender::for_attempt(
             state,
             &method,
@@ -576,7 +638,8 @@ pub(crate) async fn attempt_loop(
             attempt_timeout.or(first_byte),
             session_token,
         )
-        .with_deadline(deadline);
+        .with_deadline(deadline)
+        .with_key(approved_key);
         let mut sent = sender.send(attempt.body.clone()).await;
         if media_fallback && !text_only {
             sent = resend_as_text(state, model_id, &sender, &mut attempt, sent).await;
@@ -654,17 +717,23 @@ pub(crate) async fn attempt_loop(
                 let (response, flow, client_changes) =
                     extension_phases::response_phase(&extensions, target, response, &mut ext_state)
                         .await;
+                let served_key = response.extensions().get::<ServedKey>().copied();
                 let note = ext_state.remove::<AttemptNote>();
                 if ext_state.remove::<TokenLimitFallback>().is_some() {
                     state.output_caps().count_fell_back();
                 }
                 if let Some(note) = ext_state.remove::<crate::services::quota::QuotaNote>() {
-                    state.quota().observe_window(
+                    let (profile, model, now) = (
                         &model_id.profile,
                         &model_id.model,
-                        note.0,
                         crate::services::store::now_ms(),
                     );
+                    match served_key {
+                        Some(ServedKey(key)) => state
+                            .quota()
+                            .observe_window_for_key(profile, key, model, note.0, now),
+                        None => state.quota().observe_window(profile, model, note.0, now),
+                    }
                 }
                 if let Some(hint) = ext_state.remove::<CooldownHint>() {
                     apply_cooldown_hint(state, &config, model_id, client_path, hint);
@@ -784,6 +853,16 @@ pub(crate) async fn attempt_loop(
                     if let Some(upstream) = &rejected_model {
                         state.learn_rejected_prompt_limit(&model_id.profile, upstream, &body);
                     }
+                }
+                // The discarded attempt still cost a provider call: record it here, since no stream ends for it.
+                if let Some(route) = apm::current() {
+                    apm::finish(
+                        route.child(),
+                        apm::OP_PROVIDER,
+                        apm::Outcome::from_status(status),
+                        &model_id.qualified(),
+                        attempt_started,
+                    );
                 }
                 tracing::warn!(
                     model = %model_id.qualified(),
@@ -936,7 +1015,7 @@ fn note_attempt_health(
         Ok(response) => {
             let status = response.status().as_u16();
             if SUCCESS_STATUS_RANGE.contains(&status) {
-                health.record_success(&model, endpoint, now);
+                // A success status only opens the answer; the terminal outcome decides health.
             } else if let Some(kind) = FailureKind::from_status(status) {
                 let hinted = matches!(status, 429 | 503)
                     .then(|| reset_after(response.headers(), unix_ms_now()))
@@ -953,6 +1032,27 @@ fn note_attempt_health(
         Err(reason) => {
             health.record_failure(&model, endpoint, FailureKind::from_reason(reason), now);
         }
+    }
+}
+
+/// Finalizes model health from how a success-status answer ended. A complete body clears the
+/// model, a failed upstream read cools it, and a hub cutoff or a caller that left changes nothing.
+fn note_terminal_health(
+    state: &AppState,
+    model_id: &ModelId,
+    endpoint: &str,
+    status: u16,
+    upstream_end: UpstreamEnd,
+) {
+    if !SUCCESS_STATUS_RANGE.contains(&status) {
+        return;
+    }
+    let (model, now) = (model_id.qualified(), Instant::now());
+    let health = state.model_health();
+    match upstream_end {
+        UpstreamEnd::Complete => health.record_success(&model, endpoint, now),
+        UpstreamEnd::Error => health.record_failure(&model, endpoint, FailureKind::Transport, now),
+        UpstreamEnd::Open | UpstreamEnd::Cutoff => {}
     }
 }
 
@@ -3284,6 +3384,7 @@ async fn attempt_single(
         force_identity_encoding: false,
         session_token: None,
         deadline: None,
+        key: None,
     };
     let response = sender
         .send(body)
@@ -3337,6 +3438,7 @@ pub(crate) async fn send_stage(
         force_identity_encoding: true,
         session_token: None,
         deadline: None,
+        key: None,
     };
     let response = sender.send(body).await?;
     Ok(if may_reply_natively(state, STAGE_CHAT_PATH, sent_id) {
@@ -3478,11 +3580,17 @@ struct AttemptSender<'a> {
     session_token: Option<&'a str>,
     /// When the fallback chain runs out of time. Each send waits at most until then.
     deadline: Option<Instant>,
+    /// The key the quota store approved for this attempt.
+    key: Option<usize>,
 }
 
 impl<'a> AttemptSender<'a> {
     fn with_deadline(self, deadline: Option<Instant>) -> Self {
         AttemptSender { deadline, ..self }
+    }
+
+    fn with_key(self, key: Option<usize>) -> Self {
+        AttemptSender { key, ..self }
     }
 
     fn for_attempt(
@@ -3503,10 +3611,45 @@ impl<'a> AttemptSender<'a> {
             force_identity_encoding: attempt.force_identity_encoding,
             session_token,
             deadline: None,
+            key: None,
         }
     }
 
+    /// Sends the attempt, and gives up with `timeout` when the chain deadline passes first.
     async fn send(&self, body: Bytes) -> Result<reqwest::Response, String> {
+        let Some(ends) = self.deadline else {
+            return self.send_unbounded(body).await;
+        };
+        tokio::time::timeout(
+            ends.saturating_duration_since(Instant::now()),
+            self.send_unbounded(body),
+        )
+        .await
+        .map_err(|_| "timeout".to_string())?
+    }
+
+    /// Sends once. A transport failure records the provider span here; an answer records it when its body ends.
+    async fn send_unbounded(&self, body: Bytes) -> Result<reqwest::Response, String> {
+        let started = Instant::now();
+        let result = self.send_unbounded_inner(body).await;
+        if let (Err(reason), Some(route)) = (&result, apm::current()) {
+            let outcome = if is_timeout_reason(reason) {
+                apm::Outcome::Timeout
+            } else {
+                apm::Outcome::Error
+            };
+            apm::finish(
+                route.child(),
+                apm::OP_PROVIDER,
+                outcome,
+                &self.model_id.qualified(),
+                started,
+            );
+        }
+        result
+    }
+
+    async fn send_unbounded_inner(&self, body: Bytes) -> Result<reqwest::Response, String> {
         let state = self.state;
         let config = state.config();
         let profile = config
@@ -3557,15 +3700,11 @@ impl<'a> AttemptSender<'a> {
                     .map(|ends| ends.saturating_duration_since(Instant::now())),
             ),
             session_token: self.session_token,
+            key: self.key,
         };
         let (response, copilot_bearer) = upstream.send(body.clone()).await?;
-        note_quota(
-            state,
-            profile,
-            self.model_id,
-            copilot_bearer.as_deref(),
-            &response,
-        );
+        let served_key = served_key_of(profile, copilot_bearer.as_deref());
+        note_quota(state, profile, self.model_id, served_key, &response);
         let rejected = upstream_auth::invalidate_if_unauthorized(
             state,
             &profile.name,
@@ -3573,11 +3712,14 @@ impl<'a> AttemptSender<'a> {
             copilot_bearer.as_deref(),
         )
         .await;
-        let response = if rejected {
+        let mut response = if rejected {
             upstream.send(body).await?.0
         } else {
             response
         };
+        if let Some(key) = served_key {
+            response.extensions_mut().insert(ServedKey(key));
+        }
         reject_peer_html(profile, self.path.as_str(), &response)?;
         if let Some(lease) = lease.as_ref() {
             lease.record_status(response.status());
@@ -3589,33 +3731,56 @@ impl<'a> AttemptSender<'a> {
     }
 }
 
+/// The key index that served an attempt, carried on its response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ServedKey(usize);
+
 /// Reads the quota store before an attempt. `None`: send. `Some(zero)`: skip this model (another
 /// attempt follows). `Some(wait)`: a short wait, then send. The last attempt is always sent.
+/// The second value is the key the quota store approved, which the attempt must use.
 fn quota_gate(
     state: &AppState,
     model_id: &ModelId,
     bodies: &AttemptBodies<'_>,
     has_next: bool,
     trail: &mut Vec<String>,
-) -> Option<Duration> {
+) -> (Option<Duration>, Option<usize>) {
     let keys = state
         .config()
         .profile(&model_id.profile)
         .map_or(1, |profile| profile.keys().len().max(1));
     let est = u64::try_from(bodies.original.len() / 4).unwrap_or(0);
     let now = crate::services::store::now_ms();
-    match state
-        .quota()
-        .verdict(&model_id.profile, &model_id.model, keys, est, now)
-    {
-        crate::services::quota::Verdict::Smooth(wait) => Some(wait),
+    let first_key = if keys > 1 {
+        state
+            .key_pool()
+            .pick(&model_id.profile, keys, Instant::now())
+    } else {
+        0
+    };
+    let (verdict, key) = state.quota().verdict_with_key(
+        &model_id.profile,
+        &model_id.model,
+        keys,
+        first_key,
+        est,
+        now,
+    );
+    match verdict {
+        crate::services::quota::Verdict::Smooth(wait) => (Some(wait), None),
         crate::services::quota::Verdict::Skip { reason, .. } if has_next => {
             tracing::info!(model = %model_id.qualified(), %reason, "quota skip");
             trail.push(format!("{}=quota-skip", model_id.qualified()));
-            Some(Duration::ZERO)
+            (Some(Duration::ZERO), None)
         }
-        crate::services::quota::Verdict::Go | crate::services::quota::Verdict::Skip { .. } => None,
+        crate::services::quota::Verdict::Go => (None, key),
+        crate::services::quota::Verdict::Skip { .. } => (None, None),
     }
+}
+
+/// The index of the profile key a request was sent with, `None` for a single-key or Copilot profile.
+fn served_key_of(profile: &ProfileConfig, bearer: Option<&str>) -> Option<usize> {
+    bearer.and_then(|b| profile.keys().iter().position(|k| *k == b))
 }
 
 /// Feeds the quota store with the headers of one reply and counts a request against a test limit.
@@ -3623,12 +3788,10 @@ fn note_quota(
     state: &AppState,
     profile: &ProfileConfig,
     model_id: &ModelId,
-    bearer: Option<&str>,
+    key: Option<usize>,
     response: &reqwest::Response,
 ) {
-    let key = bearer
-        .and_then(|b| profile.keys().iter().position(|k| *k == b))
-        .unwrap_or(0);
+    let key = key.unwrap_or(0);
     let now = u64::try_from(unix_ms_now()).unwrap_or(0);
     let quota = state.quota();
     quota.observe_headers(&profile.name, key, &model_id.model, response.headers(), now);
@@ -4002,6 +4165,7 @@ async fn send_internal(
         force_identity_encoding: true,
         session_token: None,
         deadline: None,
+        key: None,
     };
     let started = Instant::now();
     let (status, raw, upstream_end) = match sender.send(body).await {
@@ -4129,6 +4293,7 @@ pub(crate) async fn send_media_call(
         force_identity_encoding: true,
         session_token: None,
         deadline: None,
+        key: None,
     };
     let started = Instant::now();
     let (status, raw, upstream_end, failure) = match sender.send(body).await {
@@ -4492,6 +4657,8 @@ struct UpstreamRequest<'a> {
     timeout: Option<Duration>,
     /// Copilot Auto's `Copilot-Session-Token`, on `<profile>/auto` requests only.
     session_token: Option<&'a str>,
+    /// The key to send with, in place of the pool's pick.
+    key: Option<usize>,
 }
 
 /// The URL an attempt is sent to. A peer hub serves client-facing `/v1/...`
@@ -4580,13 +4747,14 @@ impl UpstreamRequest<'_> {
             value.set_sensitive(true);
             forwarded.insert(HEADER_COPILOT_SESSION_TOKEN, value);
         }
-        let (base, copilot_bearer) = upstream_auth::resolve(
+        let (base, copilot_bearer) = upstream_auth::resolve_with_key(
             self.state,
             self.client,
             self.profile,
             self.upstream_path,
             &body,
             &mut forwarded,
+            self.key,
         )
         .await?;
         let base = self.api_base.unwrap_or(&base);
@@ -4705,10 +4873,24 @@ fn completed_solver_attempt(event: &SelectionEvent, next: SelectionState) -> Opt
 /// Why a delivered answer ended before its upstream body did.
 #[derive(Clone, Copy)]
 enum StopCause {
-    /// The response body was dropped first: the client closed it, or the upstream read failed.
+    /// The response body was dropped first: the client closed it.
     ClientDisconnect,
+    /// The upstream read failed after the answer started.
+    ProviderError,
+    /// An operator cutoff ended the answer: the hub closed it, not the client.
+    OperatorCutoff,
     /// The hub ended the answer, for the reason it names.
     HubReject(&'static str),
+}
+
+/// The stop cause of a stream by how its upstream body ended; `None` when it completed.
+fn stop_cause_of(end: UpstreamEnd) -> Option<StopCause> {
+    match end {
+        UpstreamEnd::Complete => None,
+        UpstreamEnd::Error => Some(StopCause::ProviderError),
+        UpstreamEnd::Open => Some(StopCause::ClientDisconnect),
+        UpstreamEnd::Cutoff => Some(StopCause::OperatorCutoff),
+    }
 }
 
 /// The client's path and the upstream's, as a request's log lines name them.
@@ -4730,10 +4912,9 @@ fn log_cancel(
         return;
     };
     let (kind, reason) = match cause {
-        StopCause::ClientDisconnect => (
-            "client_disconnect",
-            "the client closed the response or the upstream read failed",
-        ),
+        StopCause::ClientDisconnect => ("client_disconnect", "the client closed the response"),
+        StopCause::ProviderError => ("provider_error", "the upstream read failed"),
+        StopCause::OperatorCutoff => ("operator_cutoff", "an operator cutoff closed the response"),
         StopCause::HubReject(reason) => ("hub_reject", reason),
     };
     tracing::info!(
@@ -4783,6 +4964,7 @@ fn review_outcome_code(rejected: bool, review_failed: bool) -> Option<OutcomeCod
 /// Classifies `tool_text` as test output and saves the result for `attempt`, off the request path.
 fn classify_outcome_later(state: &AppState, attempt: String, worker: String, tool_text: String) {
     let state = state.clone();
+    let parent = apm::current();
     tokio::task::spawn_blocking(move || {
         let Some(code) = classify_test_output(&tool_text) else {
             return;
@@ -4791,7 +4973,7 @@ fn classify_outcome_later(state: &AppState, attempt: String, worker: String, too
             code,
             source: OutcomeSource::Heuristic,
         };
-        write_outcome(&state, &attempt, Some(&worker), &outcome);
+        write_outcome(&state, &attempt, Some(&worker), &outcome, parent);
     });
 }
 
@@ -4803,17 +4985,34 @@ fn save_outcome_later(
     outcome: AttemptOutcome,
 ) {
     let state = state.clone();
+    let parent = apm::current();
     tokio::task::spawn_blocking(move || {
-        write_outcome(&state, &attempt, worker.as_deref(), &outcome);
+        write_outcome(&state, &attempt, worker.as_deref(), &outcome, parent);
     });
 }
 
-fn write_outcome(state: &AppState, attempt: &str, worker: Option<&str>, outcome: &AttemptOutcome) {
-    let Some(store) = state.store() else {
-        return;
-    };
-    if let Err(e) = store.save_attempt_outcome(attempt, worker, outcome, now_ms()) {
+/// Writes one outcome row. `parent` is the span of the request that caused it, when export is on.
+pub(crate) fn write_outcome(
+    state: &AppState,
+    attempt: &str,
+    worker: Option<&str>,
+    outcome: &AttemptOutcome,
+    parent: Option<apm::SpanCtx>,
+) {
+    let started = Instant::now();
+    let result = state
+        .store()
+        .map(|store| store.save_attempt_outcome(attempt, worker, outcome, now_ms()));
+    if let Some(Err(e)) = &result {
         tracing::warn!("attempt outcome write failed: {e}");
+    }
+    if let (Some(parent), Some(result)) = (parent, result) {
+        let outcome = if result.is_ok() {
+            apm::Outcome::Ok
+        } else {
+            apm::Outcome::Error
+        };
+        apm::finish(parent.child(), apm::OP_OUTCOME, outcome, "unknown", started);
     }
 }
 
@@ -4995,8 +5194,18 @@ fn build_response(
         pump,
     );
 
+    let provider_span = apm::current().map(|route| route.child());
+    let provider_model = model_id.qualified();
     tokio::spawn(async move {
         let mut summary = summary_receiver.await.unwrap_or_default();
+        if let Some(ctx) = provider_span {
+            let outcome = match summary.upstream_end {
+                UpstreamEnd::Error => apm::Outcome::Error,
+                UpstreamEnd::Cutoff | UpstreamEnd::Open => apm::Outcome::Cancelled,
+                UpstreamEnd::Complete => apm::Outcome::from_status(outcome_seed.status),
+            };
+            apm::finish(ctx, apm::OP_PROVIDER, outcome, &provider_model, started);
+        }
         if let Some(model) = &limit_model {
             state_for_stats.learn_prompt_limit(&outcome_seed.profile, model, &summary.tail);
         }
@@ -5087,8 +5296,14 @@ fn build_response(
         if let Some(attempt) = capture_answer {
             save_answer(&state_for_stats, &attempt, &answer);
         }
-        let stop =
-            (summary.upstream_end != UpstreamEnd::Complete).then_some(StopCause::ClientDisconnect);
+        note_terminal_health(
+            &state_for_stats,
+            &learn_model,
+            &client_path,
+            outcome_seed.status,
+            summary.upstream_end,
+        );
+        let stop = stop_cause_of(summary.upstream_end);
         log_cancel(
             &outcome,
             stop,
@@ -5638,9 +5853,17 @@ async fn build_anthropic_response(
     );
     let state_for_stats = state.clone();
     let answer_attempt = selection.as_ref().and_then(|event| event.attempt.clone());
+    let learn_model = model_id.clone();
     let client_path = client_path.to_owned();
     let path = upstream_path.to_owned();
     tokio::spawn(async move {
+        note_terminal_health(
+            &state_for_stats,
+            &learn_model,
+            &client_path,
+            upstream_status.as_u16(),
+            upstream_end,
+        );
         let stop = overflowed.then_some(StopCause::HubReject("response too large to translate"));
         let logs = LogPaths {
             client: &client_path,
@@ -13566,6 +13789,7 @@ mod tests {
                 force_identity_encoding: true,
                 timeout: Some(Duration::from_secs(10)),
                 session_token: None,
+                key: None,
             };
             upstream
                 .send(Bytes::from(body.to_string()))
@@ -13622,6 +13846,7 @@ mod tests {
                 force_identity_encoding: true,
                 timeout: Some(Duration::from_secs(10)),
                 session_token: None,
+                key: None,
             };
 
             let error = upstream.send(Bytes::from_static(b"{}")).await.unwrap_err();
@@ -13955,5 +14180,240 @@ mod review_body_tests {
     #[test]
     fn review_failed_events_name_the_reason() {
         assert_eq!(review_failed_reason("timeout"), "review_failed: timeout");
+    }
+}
+
+#[cfg(test)]
+mod attempt_identity_tests {
+    use super::*;
+    use crate::schemas::model_descriptor::ModelDescriptor;
+    use std::collections::HashMap;
+
+    fn chat_ok() -> wiremock::ResponseTemplate {
+        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        }))
+    }
+
+    fn two_key_state(
+        base: &str,
+        keys: &[&str],
+        extra: &[(&str, &str)],
+    ) -> (AppState, tempfile::TempDir) {
+        let mut vars = HashMap::from([
+            ("LLM_HUB_PROFILES".to_string(), "gem".to_string()),
+            ("LLM_HUB_GEM_BASE_URL".into(), format!("{base}/v1")),
+            ("LLM_HUB_GEM_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_GEM_API_KEY".into(), keys[0].into()),
+        ]);
+        for (n, key) in keys.iter().enumerate().skip(1) {
+            vars.insert(format!("LLM_HUB_GEM_API_KEY_{}", n + 1), (*key).into());
+        }
+        vars.extend(
+            extra
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            HubConfig::from_map(&vars).unwrap(),
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![ModelDescriptor::for_test("gem/m")]);
+        (state, dir)
+    }
+
+    async fn chat(state: &AppState, headers: &HeaderMap) -> Result<Response, AppError> {
+        attempt_loop(
+            state,
+            Method::POST,
+            "/v1/chat/completions",
+            headers,
+            Bytes::from(r#"{"model":"gem/m","messages":[{"role":"user","content":"hi"}]}"#),
+            RouteKind::OpenAi,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_request_is_sent_with_the_key_the_quota_store_approved() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("authorization", "Bearer key-b"))
+            .respond_with(chat_ok())
+            .mount(&upstream)
+            .await;
+        let (state, _dir) = two_key_state(&upstream.uri(), &["key-a", "key-b"], &[]);
+        state.quota().note_key("gem", 0);
+        state.quota().observe_error(
+            "gem",
+            "m",
+            429,
+            &HeaderMap::new(),
+            Some(&serde_json::json!({"error": {"details": [{"retryDelay": "600s"}]}})),
+            crate::services::store::now_ms(),
+        );
+
+        let response = chat(&state, &HeaderMap::new()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(upstream.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_quota_wait_longer_than_the_deadline_answers_504_without_an_attempt() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(chat_ok())
+            .mount(&upstream)
+            .await;
+        let (state, _dir) = two_key_state(&upstream.uri(), &["key-a"], &[]);
+        state.quota().note_key("gem", 0);
+        state.quota().observe_error(
+            "gem",
+            "m",
+            429,
+            &HeaderMap::new(),
+            Some(&serde_json::json!({"error": {"details": [{"retryDelay": "2s"}]}})),
+            crate::services::store::now_ms(),
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::consts::HEADER_DEADLINE_MS,
+            HeaderValue::from_static("100"),
+        );
+
+        let started = Instant::now();
+        let error = chat(&state, &headers).await.err().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(format!("{error:?}").contains("deadline"), "{error:?}");
+        assert!(upstream.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_slow_upstream_is_cut_at_the_deadline() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(chat_ok().set_delay(Duration::from_secs(2)))
+            .mount(&upstream)
+            .await;
+        let (state, _dir) = two_key_state(&upstream.uri(), &["key-a"], &[]);
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            crate::consts::HEADER_DEADLINE_MS,
+            HeaderValue::from_static("100"),
+        );
+
+        let started = Instant::now();
+        let error = chat(&state, &headers).await.err().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(format!("{error:?}").contains("deadline"), "{error:?}");
+    }
+
+    #[test]
+    fn terminal_health_rewards_only_complete_streams_and_penalizes_read_errors() {
+        let (state, _dir) = two_key_state("http://127.0.0.1:9", &["key-a"], &[]);
+        let model = ModelId::parse("gem/m").unwrap();
+        let endpoint = "/v1/chat/completions";
+        let cooled = |state: &AppState| {
+            state
+                .model_health()
+                .view(endpoint, Instant::now())
+                .cooled
+                .contains("gem/m")
+        };
+        note_terminal_health(&state, &model, endpoint, 200, UpstreamEnd::Open);
+        note_terminal_health(&state, &model, endpoint, 200, UpstreamEnd::Cutoff);
+        assert!(!cooled(&state));
+        note_terminal_health(&state, &model, endpoint, 200, UpstreamEnd::Error);
+        assert!(cooled(&state));
+        note_terminal_health(&state, &model, endpoint, 200, UpstreamEnd::Complete);
+        assert!(!cooled(&state));
+        note_terminal_health(&state, &model, endpoint, 500, UpstreamEnd::Error);
+        assert!(!cooled(&state));
+    }
+
+    #[test]
+    fn an_operator_cutoff_has_its_own_stop_cause() {
+        assert!(matches!(
+            stop_cause_of(UpstreamEnd::Cutoff),
+            Some(StopCause::OperatorCutoff)
+        ));
+        assert!(matches!(
+            stop_cause_of(UpstreamEnd::Open),
+            Some(StopCause::ClientDisconnect)
+        ));
+        assert!(matches!(
+            stop_cause_of(UpstreamEnd::Error),
+            Some(StopCause::ProviderError)
+        ));
+        assert!(stop_cause_of(UpstreamEnd::Complete).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_200_stream_cut_mid_read_penalizes_health_and_keeps_usage() {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = tokio::io::AsyncReadExt::read(&mut sock, &mut buf).await;
+            let chunk = "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}\n\n";
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{chunk}",
+                chunk.len() + 5000
+            );
+            sock.write_all(head.as_bytes()).await.unwrap();
+            sock.flush().await.unwrap();
+            drop(sock);
+        });
+        let (state, _dir) = two_key_state(&format!("http://{addr}"), &["key-a"], &[]);
+        let response = attempt_loop(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &HeaderMap::new(),
+            Bytes::from(
+                r#"{"model":"gem/m","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+            ),
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let _ = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        let mut seen = false;
+        for _ in 0..100 {
+            let o = state.stats().snapshot("all", false).overview;
+            if o.requests == 1 {
+                seen = true;
+                assert_eq!((o.tokens_in, o.tokens_out), (7, 3));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(seen, "outcome was never recorded");
+        let cooled = state
+            .model_health()
+            .view("/v1/chat/completions", Instant::now())
+            .cooled
+            .contains("gem/m");
+        assert!(
+            cooled,
+            "a mid-stream read failure must count against health"
+        );
     }
 }

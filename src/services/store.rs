@@ -379,7 +379,7 @@ impl Store {
                 model TEXT NOT NULL,
                 tokens_in INTEGER NOT NULL,
                 tokens_out INTEGER NOT NULL,
-                cost_usd REAL NOT NULL,
+                cost_usd REAL,
                 duration_ms INTEGER NOT NULL,
                 passed INTEGER NOT NULL,
                 outcome TEXT NOT NULL,
@@ -388,7 +388,7 @@ impl Store {
                 updated_ms INTEGER NOT NULL,
                 CONSTRAINT ck_task_usage_reports_source CHECK (source IN ('hub', 'native')),
                 CONSTRAINT ck_task_usage_reports_outcome CHECK (outcome IN ('pass', 'fail')),
-                CONSTRAINT ck_task_usage_reports_cost CHECK (cost_usd >= 0)
+                CONSTRAINT ck_task_usage_reports_cost CHECK (cost_usd IS NULL OR cost_usd >= 0)
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_task_usage_reports_trace
                 ON task_usage_reports(trace_id) WHERE trace_id IS NOT NULL;
@@ -457,6 +457,8 @@ impl Store {
             );",
         )
         .map_err(|e| format!("sqlite schema init failed: {e}"))?;
+        migrate_usage_report_cost(&conn)?;
+        migrate_usage_report_source(&conn)?;
         migrate_requests_columns(&conn)?;
         migrate_request_shapes_columns(&conn)?;
         create_billing_view(&conn)?;
@@ -1251,7 +1253,7 @@ impl Store {
     pub fn native_usage_costs(
         &self,
         since_ms: Option<u64>,
-    ) -> Result<HashMap<String, f64>, String> {
+    ) -> Result<HashMap<String, Option<f64>>, String> {
         let Store::Sqlite(conn) = self else {
             return Ok(HashMap::new());
         };
@@ -1270,7 +1272,37 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([since_ms.map(db_i64)], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?))
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<f64>>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(rows.filter_map(Result::ok).collect())
+    }
+
+    /// Token provenance (`provider`, `estimate`, `absent`; `None` = legacy unknown) keyed by trace id,
+    /// for the same reports `native_usage_outcomes` returns.
+    pub fn native_usage_sources(
+        &self,
+        since_ms: Option<u64>,
+    ) -> Result<HashMap<String, Option<String>>, String> {
+        let Store::Sqlite(conn) = self else {
+            return Ok(HashMap::new());
+        };
+        let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+        let mut stmt = guard
+            .prepare(
+                "SELECT trace_id, usage_source
+                 FROM task_usage_reports report
+                 WHERE source = 'native'
+                   AND (?1 IS NULL OR updated_ms >= ?1)
+                   AND NOT EXISTS (
+                     SELECT 1 FROM requests
+                     WHERE substr(requests.traceparent, 4, 32) = report.trace_id
+                   )",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([since_ms.map(db_i64)], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })
             .map_err(|e| e.to_string())?;
         Ok(rows.filter_map(Result::ok).collect())
@@ -2767,8 +2799,8 @@ fn upsert_usage_report(
             .execute(
                 "INSERT INTO task_usage_reports (
                     trace_id, source, harness, provider, model, tokens_in, tokens_out,
-                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms, usage_source
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT(trace_id) WHERE trace_id IS NOT NULL DO UPDATE SET
                     source = excluded.source,
                     harness = excluded.harness,
@@ -2782,7 +2814,8 @@ fn upsert_usage_report(
                     outcome = excluded.outcome,
                     data_policy = excluded.data_policy,
                     task_id = excluded.task_id,
-                    updated_ms = excluded.updated_ms",
+                    updated_ms = excluded.updated_ms,
+                    usage_source = excluded.usage_source",
                 rusqlite::params![
                     report.trace_id,
                     report.source,
@@ -2798,6 +2831,7 @@ fn upsert_usage_report(
                     report.data_policy,
                     report.task_id,
                     db_i64(ts_ms),
+                    report.usage_source,
                 ],
             )
             .map_err(|error| error.to_string())?;
@@ -2810,8 +2844,8 @@ fn upsert_usage_report(
             .execute(
                 "INSERT INTO task_usage_reports (
                     trace_id, source, harness, provider, model, tokens_in, tokens_out,
-                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                    cost_usd, duration_ms, passed, outcome, data_policy, task_id, updated_ms, usage_source
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
                 rusqlite::params![
                     report.trace_id,
                     report.source,
@@ -2827,6 +2861,7 @@ fn upsert_usage_report(
                     report.data_policy,
                     report.task_id,
                     db_i64(ts_ms),
+                    report.usage_source,
                 ],
             )
             .map_err(|error| error.to_string())?;
@@ -2851,7 +2886,8 @@ fn update_trace_less_usage_report(
                 passed = ?8,
                 outcome = ?9,
                 data_policy = ?10,
-                updated_ms = ?11
+                updated_ms = ?11,
+                usage_source = ?14
              WHERE id = (
                 SELECT id FROM task_usage_reports
                 WHERE trace_id IS NULL AND task_id = ?1 AND model = ?12 AND source = ?13
@@ -2871,6 +2907,7 @@ fn update_trace_less_usage_report(
                 db_i64(ts_ms),
                 report.model,
                 report.source,
+                report.usage_source,
             ],
         )
         .map_err(|error| error.to_string())
@@ -2942,6 +2979,77 @@ fn usage_outcome_totals(
             },
         )
         .map_err(|error| error.to_string())
+}
+
+/// Rebuilds `task_usage_reports` of an older database whose `cost_usd` is `NOT NULL`, so an
+/// unknown cost can be stored as NULL. Every row is copied unchanged inside one transaction.
+fn migrate_usage_report_cost(conn: &Connection) -> Result<(), String> {
+    let not_null: bool = conn
+        .query_row(
+            "SELECT \"notnull\" FROM pragma_table_info('task_usage_reports') WHERE name = 'cost_usd'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(false);
+    if !not_null {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "BEGIN;
+         ALTER TABLE task_usage_reports RENAME TO task_usage_reports_old;
+         DROP INDEX IF EXISTS idx_task_usage_reports_trace;
+         DROP INDEX IF EXISTS idx_task_usage_reports_updated;
+         CREATE TABLE task_usage_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            trace_id TEXT,
+            source TEXT NOT NULL,
+            harness TEXT,
+            provider TEXT,
+            model TEXT NOT NULL,
+            tokens_in INTEGER NOT NULL,
+            tokens_out INTEGER NOT NULL,
+            cost_usd REAL,
+            duration_ms INTEGER NOT NULL,
+            passed INTEGER NOT NULL,
+            outcome TEXT NOT NULL,
+            data_policy TEXT,
+            task_id TEXT NOT NULL,
+            updated_ms INTEGER NOT NULL,
+            CONSTRAINT ck_task_usage_reports_source CHECK (source IN ('hub', 'native')),
+            CONSTRAINT ck_task_usage_reports_outcome CHECK (outcome IN ('pass', 'fail')),
+            CONSTRAINT ck_task_usage_reports_cost CHECK (cost_usd IS NULL OR cost_usd >= 0)
+         );
+         INSERT INTO task_usage_reports
+            (id, trace_id, source, harness, provider, model, tokens_in, tokens_out, cost_usd,
+             duration_ms, passed, outcome, data_policy, task_id, updated_ms)
+         SELECT id, trace_id, source, harness, provider, model, tokens_in, tokens_out, cost_usd,
+             duration_ms, passed, outcome, data_policy, task_id, updated_ms
+         FROM task_usage_reports_old;
+         DROP TABLE task_usage_reports_old;
+         CREATE UNIQUE INDEX idx_task_usage_reports_trace
+            ON task_usage_reports(trace_id) WHERE trace_id IS NOT NULL;
+         CREATE INDEX idx_task_usage_reports_updated ON task_usage_reports(updated_ms);
+         COMMIT;",
+    )
+    .map_err(|e| format!("task_usage_reports cost migration failed: {e}"))
+}
+
+/// Adds the nullable `usage_source` column (`provider`, `estimate`, `absent`). NULL marks a
+/// legacy row of unknown origin: it is never relabelled as provider data.
+fn migrate_usage_report_source(conn: &Connection) -> Result<(), String> {
+    if table_columns(conn, "task_usage_reports")?
+        .iter()
+        .any(|c| c == "usage_source")
+    {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "ALTER TABLE task_usage_reports ADD COLUMN usage_source TEXT
+         CHECK (usage_source IS NULL OR usage_source IN ('provider', 'estimate', 'absent'));",
+    )
+    .map_err(|e| format!("task_usage_reports usage_source migration failed: {e}"))
 }
 
 fn table_columns(conn: &Connection, table: &str) -> Result<Vec<String>, String> {
@@ -4100,20 +4208,26 @@ mod tests {
             model: "acme/model".to_owned(),
             tokens_in: 100,
             tokens_out: 20,
-            cost_usd: 0.01,
+            cost_usd: Some(0.01),
             duration_ms: 500,
             passed,
             outcome: if passed { "pass" } else { "fail" }.to_owned(),
             trace_id: Some(trace_id.to_owned()),
             data_policy: Some("no-train".to_owned()),
             task_id: "task-1".to_owned(),
+            usage_source: None,
         }
     }
 
     fn usage_report_totals(store: &Store) -> (u64, u64, f64, usize) {
         let mut outcomes = store.filtered_outcomes(&StatsFilter::default()).unwrap();
         outcomes.extend(store.native_usage_outcomes(None).unwrap());
-        let cost_usd = store.native_usage_costs(None).unwrap().values().sum();
+        let cost_usd = store
+            .native_usage_costs(None)
+            .unwrap()
+            .values()
+            .flatten()
+            .sum();
         (
             outcomes.iter().map(|outcome| outcome.tokens_in).sum(),
             outcomes.iter().map(|outcome| outcome.tokens_out).sum(),
@@ -4128,7 +4242,7 @@ mod tests {
         let store =
             Store::open("sqlite", Some(dir.path().join("once.db").to_str().unwrap())).unwrap();
         let report = TaskUsageReport {
-            cost_usd: 0.25,
+            cost_usd: Some(0.25),
             ..task_usage_report("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)
         };
 
@@ -4180,7 +4294,7 @@ mod tests {
         store.record(&sample_outcome()).unwrap();
         let before = usage_report_totals(&store);
         let report = TaskUsageReport {
-            cost_usd: 0.25,
+            cost_usd: Some(0.25),
             ..task_usage_report("cccccccccccccccccccccccccccccccc", true)
         };
 
@@ -4204,7 +4318,7 @@ mod tests {
             provider: None,
             tokens_in: 0,
             tokens_out: 0,
-            cost_usd: 0.0,
+            cost_usd: Some(0.0),
             trace_id: None,
             ..task_usage_report("unused", true)
         };
@@ -4244,7 +4358,10 @@ mod tests {
         let reports = store.native_usage_outcomes(None).unwrap();
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].status, 500);
-        assert!((store.native_usage_costs(None).unwrap()[&trace_id] - 0.01).abs() < f64::EPSILON);
+        assert!(
+            (store.native_usage_costs(None).unwrap()[&trace_id].unwrap() - 0.01).abs()
+                < f64::EPSILON
+        );
     }
 
     #[test]
@@ -5182,6 +5299,108 @@ mod tests {
     #[test]
     fn json_install_salt_is_created_once() {
         install_salt_survives_reopen("json", "s.json");
+    }
+
+    #[test]
+    fn unknown_cost_stored_null_and_zero_preserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open("sqlite", Some(dir.path().join("n.db").to_str().unwrap())).unwrap();
+        let unknown = TaskUsageReport {
+            cost_usd: None,
+            ..task_usage_report(&"a".repeat(32), true)
+        };
+        let zero = TaskUsageReport {
+            cost_usd: Some(0.0),
+            ..task_usage_report(&"b".repeat(32), true)
+        };
+        store.save_usage_report(&unknown, 10).unwrap();
+        store.save_usage_report(&zero, 11).unwrap();
+        let costs = store.native_usage_costs(None).unwrap();
+        assert_eq!(costs[&"a".repeat(32)], None);
+        assert_eq!(costs[&"b".repeat(32)], Some(0.0));
+        let outcomes = store.native_usage_outcomes(None).unwrap();
+        assert_eq!(outcomes.iter().map(|o| o.tokens_in).sum::<u64>(), 200);
+    }
+
+    #[test]
+    fn usage_source_is_stored_and_independent_of_null_cost() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("src.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        for (c, src, cost) in [
+            ("a", Some("provider"), Some(0.0)),
+            ("b", Some("absent"), None),
+            ("c", Some("estimate"), None),
+            ("d", None, Some(0.5)),
+        ] {
+            let r = TaskUsageReport {
+                usage_source: src.map(str::to_owned),
+                cost_usd: cost,
+                ..task_usage_report(&c.repeat(32), true)
+            };
+            store.save_usage_report(&r, 10).unwrap();
+        }
+        drop(store);
+        let conn = Connection::open(&path).unwrap();
+        let got: Vec<(Option<String>, Option<f64>)> = conn
+            .prepare("SELECT usage_source, cost_usd FROM task_usage_reports ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(got[0], (Some("provider".into()), Some(0.0)));
+        assert_eq!(got[1], (Some("absent".into()), None));
+        assert_eq!(got[2], (Some("estimate".into()), None));
+        assert_eq!(got[3], (None, Some(0.5)));
+    }
+
+    #[test]
+    fn legacy_database_gets_null_usage_source_not_provider() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.db");
+        {
+            let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+            store
+                .save_usage_report(&task_usage_report(&"e".repeat(32), true), 10)
+                .unwrap();
+        }
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("ALTER TABLE task_usage_reports DROP COLUMN usage_source;")
+            .unwrap();
+        drop(conn);
+        let _ = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let conn = Connection::open(&path).unwrap();
+        let v: Option<String> = conn
+            .query_row("SELECT usage_source FROM task_usage_reports", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(v, None);
+    }
+
+    #[test]
+    fn old_not_null_cost_database_migrates_keeping_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE task_usage_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT, source TEXT NOT NULL, harness TEXT, provider TEXT, model TEXT NOT NULL, tokens_in INTEGER NOT NULL, tokens_out INTEGER NOT NULL, cost_usd REAL NOT NULL, duration_ms INTEGER NOT NULL, passed INTEGER NOT NULL, outcome TEXT NOT NULL, data_policy TEXT, task_id TEXT NOT NULL, updated_ms INTEGER NOT NULL, CONSTRAINT ck_task_usage_reports_cost CHECK (cost_usd >= 0)); CREATE UNIQUE INDEX idx_task_usage_reports_trace ON task_usage_reports(trace_id) WHERE trace_id IS NOT NULL; INSERT INTO task_usage_reports VALUES (7,'cccccccccccccccccccccccccccccccc','native',NULL,NULL,'a/m',5,6,0.0,1,1,'pass',NULL,'t',9);").unwrap();
+        }
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let costs = store.native_usage_costs(None).unwrap();
+        assert_eq!(costs["cccccccccccccccccccccccccccccccc"], Some(0.0));
+        let report = TaskUsageReport {
+            cost_usd: None,
+            ..task_usage_report(&"d".repeat(32), true)
+        };
+        store.save_usage_report(&report, 20).unwrap();
+        assert_eq!(
+            store.native_usage_costs(None).unwrap()[&"d".repeat(32)],
+            None
+        );
+        drop(store);
+        Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
     }
 }
 

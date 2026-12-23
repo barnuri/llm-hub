@@ -1601,7 +1601,10 @@ async fn insights_window(
     let native_costs = store
         .native_usage_costs(since_ms)
         .map_err(AppError::Internal)?;
-    let costs = model_costs(&outcomes, &book, &native_costs);
+    let native_sources = store
+        .native_usage_sources(since_ms)
+        .map_err(AppError::Internal)?;
+    let costs = model_costs(&outcomes, &book, &native_costs, &native_sources);
     let verdicts = store
         .usage_verdicts(since_ms)
         .map_err(AppError::Internal)?
@@ -1629,7 +1632,8 @@ async fn insights_window(
 fn model_costs(
     outcomes: &[RequestOutcome],
     book: &crate::services::pricing::PricingBook,
-    native_costs: &HashMap<String, f64>,
+    native_costs: &HashMap<String, Option<f64>>,
+    native_sources: &HashMap<String, Option<String>>,
 ) -> insights::ModelCosts {
     let mut costs = insights::ModelCosts::new();
     for outcome in outcomes
@@ -1641,13 +1645,36 @@ fn model_costs(
             .or_insert_with(|| ModelCost {
                 usd: 0.0,
                 free: book.is_local_model(&outcome.model_key),
+                ..ModelCost::default()
             });
-        entry.usd += outcome
+        if let Some(source) = outcome
+            .traceparent
+            .as_deref()
+            .and_then(|trace_id| native_sources.get(trace_id))
+        {
+            match source.as_deref() {
+                Some("provider") => entry.tokens_provider_calls += 1,
+                Some("estimate") => entry.tokens_estimated_calls += 1,
+                Some("absent") => entry.tokens_absent_calls += 1,
+                _ => entry.tokens_legacy_unknown_calls += 1,
+            }
+        }
+        match outcome
             .traceparent
             .as_deref()
             .and_then(|trace_id| native_costs.get(trace_id))
             .copied()
-            .unwrap_or_else(|| crate::services::pricing::outcome_cost_parts(book, outcome).total());
+        {
+            Some(Some(usd)) => {
+                entry.usd += usd;
+                entry.reported_calls += 1;
+            }
+            Some(None) => entry.unknown_calls += 1,
+            None => {
+                entry.usd += crate::services::pricing::outcome_cost_parts(book, outcome).total();
+                entry.estimated_calls += 1;
+            }
+        }
     }
     costs
 }
@@ -1840,7 +1867,7 @@ mod tests {
             outcome("llama/b", 200),
         ];
 
-        let costs = model_costs(&outcomes, &book, &HashMap::new());
+        let costs = model_costs(&outcomes, &book, &HashMap::new(), &HashMap::new());
 
         assert!((costs["cloud/a"].usd - 0.002).abs() < 1e-9);
         assert!(!costs["cloud/a"].free);
@@ -1855,10 +1882,109 @@ mod tests {
         let costs = model_costs(
             &[native],
             &PricingBook::default(),
-            &HashMap::from([("4bf92f3577b34da6a3ce929d0e0e4736".to_owned(), 0.01)]),
+            &HashMap::from([("4bf92f3577b34da6a3ce929d0e0e4736".to_owned(), Some(0.01))]),
+            &HashMap::new(),
         );
 
         assert!((costs["native/model"].usd - 0.01).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn model_costs_separate_unknown_zero_and_estimate() {
+        let mut unknown = outcome("native/u", 200);
+        unknown.traceparent = Some("a".repeat(32));
+        let mut zero = outcome("native/z", 200);
+        zero.traceparent = Some("b".repeat(32));
+        let native = HashMap::from([("a".repeat(32), None), ("b".repeat(32), Some(0.0))]);
+        let costs = model_costs(
+            &[unknown, zero, outcome("p/e", 200)],
+            &PricingBook::default(),
+            &native,
+            &HashMap::new(),
+        );
+        assert_eq!(
+            (
+                costs["native/u"].unknown_calls,
+                costs["native/u"].reported_calls
+            ),
+            (1, 0)
+        );
+        assert_eq!(
+            (
+                costs["native/z"].reported_calls,
+                costs["native/z"].unknown_calls
+            ),
+            (1, 0)
+        );
+        assert_eq!(costs["p/e"].estimated_calls, 1);
+    }
+
+    #[test]
+    fn mixed_token_sources_stay_separate_through_store_and_insights() {
+        use crate::schemas::task_usage_report::TaskUsageReport;
+        use crate::services::store::Store;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open("sqlite", Some(dir.path().join("m.db").to_str().unwrap())).unwrap();
+        let report = |c: &str, src: Option<&str>, tin: u64, tout: u64| TaskUsageReport {
+            source: "native".into(),
+            harness: None,
+            provider: None,
+            model: "acme/m".into(),
+            tokens_in: tin,
+            tokens_out: tout,
+            cost_usd: None,
+            duration_ms: 1,
+            passed: true,
+            outcome: "pass".into(),
+            trace_id: Some(c.repeat(32)),
+            data_policy: None,
+            task_id: format!("t{c}"),
+            usage_source: src.map(str::to_owned),
+        };
+        for (c, src, i, o) in [
+            ("a", Some("provider"), 0, 0),
+            ("b", Some("provider"), 100, 10),
+            ("c", Some("estimate"), 50, 5),
+            ("d", Some("absent"), 0, 0),
+            ("e", None, 7, 3),
+        ] {
+            store.save_usage_report(&report(c, src, i, o), 10).unwrap();
+        }
+        let outcomes = store.native_usage_outcomes(None).unwrap();
+        assert_eq!(outcomes.len(), 5);
+        let sources = store.native_usage_sources(None).unwrap();
+        let costs = model_costs(
+            &outcomes,
+            &PricingBook::default(),
+            &store.native_usage_costs(None).unwrap(),
+            &sources,
+        );
+        let c = &costs["acme/m"];
+        assert_eq!(
+            (
+                c.tokens_provider_calls,
+                c.tokens_estimated_calls,
+                c.tokens_absent_calls,
+                c.tokens_legacy_unknown_calls
+            ),
+            (2, 1, 1, 1)
+        );
+        assert_eq!(c.unknown_calls, 5);
+        let report = insights::build_report_priced(
+            &outcomes,
+            &HashMap::new(),
+            "all",
+            1,
+            0,
+            &insights::ModelEvidence {
+                costs,
+                verdicts: Vec::new(),
+            },
+        );
+        let m = report.models.iter().find(|m| m.model == "acme/m").unwrap();
+        assert_eq!((m.requests, m.tokens_in, m.tokens_out), (5, 157, 18));
+        assert_eq!(m.tokens_provider_calls, 2);
+        assert_eq!(m.tokens_legacy_unknown_calls, 1);
     }
 
     fn record(state: &AppState, outcomes: &[RequestOutcome]) -> Vec<i64> {

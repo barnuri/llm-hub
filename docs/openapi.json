@@ -7431,9 +7431,12 @@
         ],
         "properties": {
           "cost_usd": {
-            "type": "number",
+            "type": [
+              "number",
+              "null"
+            ],
             "format": "double",
-            "description": "Reported cost in US dollars. The hub prices routed requests from its configured price book."
+            "description": "Reported cost in US dollars. `null` or omitted means the cost is unknown, which is not zero:\nan explicit `0` is a known free charge. The hub prices routed requests from its price book."
           },
           "data_policy": {
             "type": [
@@ -7479,15 +7482,21 @@
             "description": "The bounded task identifier used on routed requests."
           },
           "tokens_in": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Input token count. Zero when omitted.",
+            "description": "Input token count. Zero when omitted. With `usage_source` `provider` or `estimate` it is required.",
             "minimum": 0
           },
           "tokens_out": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "format": "int64",
-            "description": "Output token count. Zero when omitted.",
+            "description": "Output token count. Zero when omitted. With `usage_source` `provider` or `estimate` it is required.",
             "minimum": 0
           },
           "trace_id": {
@@ -7496,9 +7505,28 @@
               "null"
             ],
             "description": "W3C trace id shared by native and routed reports. Omit for legacy hub reports.\nTrace-less hub reports are deduplicated by task id, model and source."
+          },
+          "usage_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenUsageSource",
+                "description": "Origin of the token counts: `provider` (reported by the provider, zero is a real zero),\n`estimate` (computed locally) or `absent` (no counts; counts must be omitted or zero and\nare not a measurement). Omitted means unknown origin, as for legacy clients."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "TokenUsageSource": {
+        "type": "string",
+        "enum": [
+          "provider",
+          "estimate",
+          "absent"
+        ]
       },
       "UpdateAutoInput": {
         "type": "object",
