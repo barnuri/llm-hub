@@ -142,11 +142,8 @@ async fn recheck_quota(
         return Err("quota recheck failed: the profile has no client".into());
     };
     let fresh = profile_usage::refresh_now(state, &client, &profile.name, &key).await;
-    if reset
-        || (seen.is_some_and(|(_, reason)| reason.starts_with(BUDGET_REASON_PREFIX))
-            && fresh.as_deref().is_some_and(budget_positive))
-    {
-        reset_budget(state, &profile.name, seen, fresh.as_deref())
+    if reset || (seen.is_some() && fresh.is_some()) {
+        reset_budget(state, &profile.name, seen, fresh.as_deref(), reset)
     } else if fresh.is_none() {
         Err("quota recheck failed: showing the last reading, if any".into())
     } else {
@@ -164,19 +161,28 @@ fn reset_budget(
     profile: &str,
     seen: Option<&(Instant, String)>,
     fresh: Option<&ProfileUsage>,
+    explicit: bool,
 ) -> Result<(), String> {
     let Some((until, reason)) = seen else {
         return Err("reset refused: no cooldown to clear".into());
     };
     if !reason.starts_with(BUDGET_REASON_PREFIX) {
-        return Err("reset refused: the cooldown is not a budget cooldown".into());
+        return if explicit {
+            Err("reset refused: the cooldown is not a budget cooldown".into())
+        } else {
+            Ok(())
+        };
     }
     let usage = fresh.ok_or("reset refused: the quota read failed")?;
     if !fresh_enough(usage, now_ms()) {
         return Err("reset refused: the quota read is stale".into());
     }
     if !budget_positive(usage) {
-        return Err("reset refused: no positive budget in the fresh quota".into());
+        return if explicit {
+            Err("reset refused: no positive budget in the fresh quota".into())
+        } else {
+            Ok(())
+        };
     }
     if state
         .model_health()
