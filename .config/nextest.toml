@@ -33,3 +33,9 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+[[profile.ci.overrides]]
+filter = 'test(=services::bench::harness_run::tests::materialize_and_grade_accept_the_fixed_task) | test(=services::bench::harness_run::tests::grader_rejects_an_unfixed_task) | (binary(it) & test(=bench::cli_reports_argument_errors))'
+platform = "cfg(target_os = \"macos\")"
+priority = 100
+threads-required = "num-cpus"
