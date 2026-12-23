@@ -161,7 +161,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/runner-race
         with:
-          mode: wait
+          mode: wait-exact
           groups: build ${{ matrix.asset }}
       - uses: actions/download-artifact@v8
         with:

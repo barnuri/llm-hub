@@ -589,6 +589,7 @@ impl<C: RepoCommands> Updater<C> {
         let client = http_client()?;
         let origin = reqwest::Url::parse(&self.latest_release_url).map_err(|e| e.to_string())?;
         let mut url = origin.clone();
+        let mut best: Option<Release> = None;
         for _ in 0..MAX_RELEASE_PAGES {
             let response = client
                 .get(url.clone())
@@ -598,28 +599,24 @@ impl<C: RepoCommands> Updater<C> {
                 .error_for_status()
                 .map_err(|e| e.to_string())?;
             let next = next_page(response.headers(), &origin);
-            let releases = response
+            let mut releases = response
                 .json::<Vec<Release>>()
                 .await
                 .map_err(|e| e.to_string())?;
-            let picked = select_release(
+            // Keep the best candidate of every page: an older-created release can hold a higher version.
+            releases.extend(best.take());
+            best = select_release(
                 self.level,
                 release_version(),
                 releases,
                 &expected_asset_name(),
             );
-            if picked
-                .as_ref()
-                .is_some_and(|r| release_version_tag(&r.tag_name) != release_version())
-            {
-                return Ok(picked);
-            }
             match next {
                 Some(next) => url = next,
-                None => return Ok(picked),
+                None => break,
             }
         }
-        Ok(None)
+        Ok(best)
     }
 
     async fn fetch_changes(&self, latest_tag: &str) -> ChangeInfo {
@@ -2160,6 +2157,100 @@ mod tests {
             "<http://evil.invalid/x>; rel=\"next\"".parse().unwrap(),
         );
         assert!(next_page(&headers, &origin).is_none());
+    }
+
+    #[tokio::test]
+    async fn release_listing_keeps_the_best_candidate_across_out_of_order_pages() {
+        let asset = |tag: &str| {
+            json!({"tag_name": tag, "assets": [{
+                "name": expected_asset_name(), "state": "uploaded", "size": 3,
+                "browser_download_url": "http://x/y",
+            }]})
+        };
+        let running = format!("v{}", release_version());
+        let server = MockServer::start().await;
+        let next = format!("<{}/page2>; rel=\"next\"", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", next.as_str())
+                    .set_body_json(json!([{"tag_name": "v900.0.0", "assets": []}, asset(&running), asset("v900.1.0")])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([asset("v900.2.0")])))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        let release = updater.fetch_latest().await.unwrap();
+
+        assert_eq!(release.map(|r| r.tag_name), Some("v900.2.0".to_string()));
+    }
+
+    #[tokio::test]
+    async fn release_listing_keeps_the_running_version_over_an_empty_page() {
+        let running = format!("v{}", release_version());
+        let server = MockServer::start().await;
+        let next = format!("<{}/page2>; rel=\"next\"", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", next.as_str())
+                    .set_body_json(json!([{"tag_name": running, "assets": []}])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        let release = updater.fetch_latest().await.unwrap();
+
+        assert_eq!(release.map(|r| r.tag_name), Some(running));
+    }
+
+    #[tokio::test]
+    async fn release_listing_scans_later_pages_when_the_first_row_is_eligible() {
+        let server = MockServer::start().await;
+        let next = format!("<{}/page2>; rel=\"next\"", server.uri());
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("link", next.as_str())
+                    .set_body_json(json!([{"tag_name": "v900.0.0", "assets": [{
+                        "name": expected_asset_name(), "state": "uploaded", "size": 3,
+                        "browser_download_url": "http://x/y",
+                    }]}])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!([{"tag_name": "v900.1.0", "assets": [{
+                    "name": expected_asset_name(), "state": "uploaded", "size": 3,
+                    "browser_download_url": "http://x/y",
+                }]}]),
+            ))
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let updater = release_updater(dir.path(), &server, unsupervised);
+
+        let release = updater.fetch_latest().await.unwrap();
+
+        assert_eq!(release.map(|r| r.tag_name), Some("v900.1.0".to_string()));
     }
 
     #[test]

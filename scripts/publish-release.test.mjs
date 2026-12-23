@@ -44,39 +44,62 @@ function fake({ release = null, tagSha = null, latest = "v1.0.0", annotated = nu
 const up = (f) => uploadAsset({ gh: f.gh, repo: R, tag: TAG, sha: SHA, file, attempts: 2 });
 const full = (over = {}) => ({ draft: false, prerelease: false, assets: ASSETS.map((name, id) => ({ name, state: "uploaded", size: 5, id, ...over })) });
 
-test("first ready binary creates the release with --latest=false", () => {
-  const f = fake();
-  assert.equal(up(f), "created");
-  assert.ok(f.st.calls.some((c) => c.startsWith("release create") && c.includes("--latest=false")));
+const PREP = () => ({ draft: false, prerelease: false, assets: [] });
+test("upload never creates a missing release", () => {
+  const f = fake({ tagSha: SHA });
+  assert.throws(() => up(f), /not prepared/);
+  assert.ok(!f.st.calls.some((c) => c.startsWith("release create")));
 });
-test("concurrent create loses the race and uploads instead", () => {
-  const f = fake({ hooks: { "release create": (st) => { st.release = { assets: [] }; return err("already exists"); } } });
+test("upload uploads to a prepared release", () => {
+  assert.equal(up(fake({ release: PREP(), tagSha: SHA })), "uploaded");
+});
+test("upload refuses draft, prerelease and mismatched or missing tag", () => {
+  assert.throws(() => up(fake({ release: { draft: true, assets: [] }, tagSha: SHA })), /draft or prerelease/);
+  assert.throws(() => up(fake({ release: { prerelease: true, assets: [] }, tagSha: SHA })), /draft or prerelease/);
+  assert.throws(() => up(fake({ release: PREP(), tagSha: "zzz" })), /resolves to zzz/);
+  assert.throws(() => up(fake({ release: PREP() })), /resolves to nothing/);
+});
+test("zero-size uploaded asset is replaced, not skipped", () => {
+  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "uploaded", size: 0, id: 5 }] }, tagSha: SHA });
+  assert.equal(up(f), "uploaded");
+  assert.ok(f.st.calls.some((c) => c.includes("-X DELETE") && c.endsWith("/5")));
+});
+test("fresh partial upload of another run is not deleted", () => {
+  const fresh = new Date().toISOString();
+  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "starter", size: 0, id: 4, updated_at: fresh }] }, tagSha: SHA });
+  assert.throws(() => up(f), /active/);
+  assert.ok(!f.st.calls.some((c) => c.includes("-X DELETE") || c.startsWith("release upload")));
+});
+test("old partial upload with a timestamp is recovered", () => {
+  const old = new Date(Date.now() - 3600e3).toISOString();
+  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "starter", size: 0, id: 4, updated_at: old }] }, tagSha: SHA });
   assert.equal(up(f), "uploaded");
 });
+test("final zero-size asset after failed upload is not a success", () => {
+  const f = fake({ release: PREP(), tagSha: SHA, hooks: { "release upload": (st) => {
+    st.release.assets = [{ name: "llm-hub-linux-x86_64", state: "uploaded", size: 0, id: 7 }]; return err("boom"); } } });
+  assert.throws(() => up(f), /failed: boom/);
+});
 test("duplicate winner skips with no clobber upload", () => {
-  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "uploaded", size: 3, id: 1 }] } });
+  const f = fake({ tagSha: SHA, release: { assets: [{ name: "llm-hub-linux-x86_64", state: "uploaded", size: 3, id: 1 }] } });
   assert.equal(up(f), "skipped");
   assert.ok(!f.st.calls.some((c) => c.startsWith("release upload") || c.includes("--clobber")));
 });
 test("partial upload is deleted then uploaded again", () => {
-  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "starter", size: 0, id: 4 }] } });
+  const f = fake({ release: { assets: [{ name: "llm-hub-linux-x86_64", state: "starter", size: 0, id: 4 }] }, tagSha: SHA });
   assert.equal(up(f), "uploaded");
   assert.ok(f.st.calls.some((c) => c.includes("-X DELETE") && c.endsWith("/4")));
 });
 test("upload failure retries, then a concurrent success counts", () => {
   let n = 0;
-  const f = fake({ release: { assets: [] }, hooks: { "release upload": (st) => {
+  const f = fake({ release: { assets: [] }, tagSha: SHA, hooks: { "release upload": (st) => {
     n++; st.release.assets = [{ name: "llm-hub-linux-x86_64", state: "uploaded", size: 3, id: 7 }]; return err("boom"); } } });
   assert.equal(up(f), "skipped");
   assert.equal(n, 1);
 });
 test("upload failure throws when nothing landed", () => {
-  const f = fake({ release: { assets: [] }, hooks: { "release upload": () => err("boom") } });
+  const f = fake({ release: { assets: [] }, tagSha: SHA, hooks: { "release upload": () => err("boom") } });
   assert.throws(() => up(f), /failed: boom/);
-});
-test("existing tag at another commit refuses; same commit creates", () => {
-  assert.throws(() => up(fake({ tagSha: "zzz" })), /exists at zzz/);
-  assert.equal(up(fake({ tagSha: SHA })), "created");
 });
 test("API errors other than 404 are not treated as missing", () => {
   const f = fake({ hooks: { "repos/o/r/releases/tags/v1.2.3": () => err("HTTP 502") } });
@@ -99,7 +122,7 @@ test("version order is numeric", () => {
 });
 test("main routes commands and rejects bad input", () => {
   const f = fake();
-  assert.equal(main(["upload", TAG, SHA, file], { GH_REPO: R }, f.gh), "created");
+  assert.equal(main(["upload", TAG, SHA, file], { GH_REPO: R }, fake({ release: PREP(), tagSha: SHA }).gh), "uploaded");
   assert.throws(() => main(["verify", TAG], { GH_REPO: R }, fake().gh), /lacks five/);
   assert.equal(main(["verify", TAG], { GH_REPO: R }, fake({ release: full() }).gh), "ok");
   assert.throws(() => main(["x", TAG], { GH_REPO: R }, f.gh), /unknown/);

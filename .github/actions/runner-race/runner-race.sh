@@ -3,7 +3,7 @@
 # A job name without " (<runner>)" is a group of one. Reusable-workflow prefixes ("test / ") are ignored.
 # The run-level list holds the latest execution of each job, so a re-run still sees an earlier winner.
 # state <group>: prints won, lost or pending. wait <prefix>...: exits 0 when every group that starts with a prefix won,
-# 1 when one lost (every runner finished without success).
+# 1 when one lost (every runner finished without success). wait-exact <group>: the same for one group, matched exactly.
 set -eu
 
 groups() {
@@ -21,11 +21,22 @@ groups() {
 }
 
 mode=${1:-}
-[ $# -ge 2 ] && shift || { echo "usage: runner-race.sh state <group> | wait <prefix>..." >&2; exit 2; }
+[ $# -ge 2 ] && shift || { echo "usage: runner-race.sh state <group> | wait <prefix>... | wait-exact <group>" >&2; exit 2; }
 case $mode in
   state)
     state=$(groups | awk -F '\t' -v group="$1" '$1 == group { print $2 }')
     echo "${state:-pending}"
+    ;;
+  wait-exact)
+    [ $# -eq 1 ] || { echo "wait-exact takes one group" >&2; exit 2; }
+    while :; do
+      state=$(groups | awk -F '\t' -v group="$1" '$1 == group { print $2 }')
+      case ${state:-pending} in
+        won) exit 0 ;;
+        lost) echo "::error::failed on every runner: $1"; exit 1 ;;
+      esac
+      sleep "${RUNNER_RACE_POLL_S:-15}"
+    done
     ;;
   wait)
     while :; do
@@ -46,7 +57,7 @@ case $mode in
     done
     ;;
   *)
-    echo "usage: runner-race.sh state <group> | wait <prefix>..." >&2
+    echo "usage: runner-race.sh state <group> | wait <prefix>... | wait-exact <group>" >&2
     exit 2
     ;;
 esac

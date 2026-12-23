@@ -71,6 +71,10 @@ jobs:
           if [ "$grew" -eq 0 ]; then
             exit 0
           fi
+          if [ "$grew" -ne 1 ]; then
+            echo "::error::The binary size check could not get a baseline (exit $grew). It fails closed."
+            exit 1
+          fi
           reason=$(printf '%s\n' "$PR_BODY" \
             | awk '/^## Binary size/ {on=1; next} /^## / {on=0} on' \
             | sed -e 's/<!--.*-->//g' -e '/<!--/,/-->/d' -e '/^|/d' -e '/^[[:space:]]*$/d')

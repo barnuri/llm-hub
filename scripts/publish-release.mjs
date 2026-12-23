@@ -3,7 +3,7 @@
 // prepare (R51): create the empty stable release before any asset and mark it Latest right then when its version is
 //   higher than the current Latest (--latest, else --latest=false). Reuses an existing release; verifies the tag commit.
 //   The workflow runs it under the short release-latest lock. A lookup error fails closed; only a 404 means no Latest.
-// upload: create the release with the first ready binary (--latest=false) or add one asset, never clobbering.
+// upload: add one asset to the prepared stable release, never clobbering and never creating the release.
 // verify: check five valid assets before the container job. It never edits Latest.
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
@@ -112,31 +112,46 @@ export function prepareRelease({ gh, repo, tag, sha }) {
   return result;
 }
 
-/** Add one asset. Returns "created", "uploaded" or "skipped". */
-export function uploadAsset({ gh, repo, tag, sha, file, attempts = 3 }) {
+const STALE_MS = 15 * 60 * 1000;
+const validAsset = (a, name) => a.name === name && a.state === "uploaded" && a.size > 0;
+/** A non-uploaded asset is stale when its age is unknown or over STALE_MS; a fresh one may be another run's active upload. */
+function staleUpload(a, now) {
+  const t = Date.parse(a.updated_at ?? a.created_at ?? "");
+  return Number.isNaN(t) || now - t > STALE_MS;
+}
+
+/** Add one asset to the prepared stable release. Never creates the release. Returns "uploaded" or "skipped". */
+export function uploadAsset({ gh, repo, tag, sha, file, attempts = 3, now = Date.now }) {
   const name = basename(file);
-  const size = statSync(file).size;
-  if (size === 0) throw new Error(`empty asset: ${name}`);
-  let rel = getRelease(gh, repo, tag);
-  if (!rel) {
-    checkTag(gh, repo, tag, sha);
-    const c = gh(["release", "create", tag, file, "--repo", repo, "--target", sha, "--title", tag, "--generate-notes", "--latest=false"]);
-    if (c.code === 0) return "created";
-    rel = getRelease(gh, repo, tag); // a concurrent run won the create
-    if (!rel) throw new Error(`create failed: ${c.stderr.trim()}`);
-  }
+  if (statSync(file).size === 0) throw new Error(`empty asset: ${name}`);
+  const check = (rel) => {
+    if (!rel) throw new Error(`release ${tag} is not prepared`);
+    if (rel.draft || rel.prerelease) throw new Error(`release ${tag} is a draft or prerelease`);
+    const at = resolveTag(gh, repo, tag);
+    if (at !== sha) throw new Error(`tag ${tag} resolves to ${at ?? "nothing"}, not ${sha}`);
+  };
   let last = "";
   for (let i = 0; i < attempts; i++) {
-    rel = getRelease(gh, repo, tag);
-    const have = (rel?.assets ?? []).find((a) => a.name === name);
-    if (have?.state === "uploaded") return "skipped"; // a duplicate winner or an earlier try already has it
-    if (have) gh(["api", "-X", "DELETE", `repos/${repo}/releases/assets/${have.id}`]); // partial upload
+    const rel = getRelease(gh, repo, tag);
+    check(rel);
+    const have = (rel.assets ?? []).find((a) => a.name === name);
+    if (have && validAsset(have, name)) return "skipped"; // a duplicate winner or an earlier try already has it
+    if (have) {
+      if (have.state === "uploaded" || staleUpload(have, now())) {
+        const d = gh(["api", "-X", "DELETE", `repos/${repo}/releases/assets/${have.id}`]); // empty or stale partial
+        if (d.code !== 0 && !notFound(d)) { last = d.stderr.trim(); continue; }
+      } else {
+        last = `another upload of ${name} is active`;
+        continue; // never delete a fresh upload
+      }
+    }
     const u = gh(["release", "upload", tag, file, "--repo", repo]);
     if (u.code === 0) return "uploaded";
     last = u.stderr.trim();
   }
   const fin = getRelease(gh, repo, tag);
-  if ((fin?.assets ?? []).some((a) => a.name === name && a.state === "uploaded")) return "skipped";
+  check(fin);
+  if ((fin.assets ?? []).some((a) => validAsset(a, name))) return "skipped";
   throw new Error(`upload of ${name} failed: ${last}`);
 }
 
