@@ -100,18 +100,17 @@ fn set_stream_key(body: &mut Value, session: Option<&str>) {
     if !unset {
         return;
     }
-    let Ok(bytes) = serde_json::to_vec(body) else {
-        return;
-    };
-    let Some(shape) = PromptShape::from_body(&bytes) else {
-        return;
-    };
-    let Some(stream) = shape
+    if let Some(key) = stream_prompt_key(body, session) {
+        set_prompt_key(body, &key);
+    }
+}
+
+/// Derive the key from the original chat shape before translation changes the system and tools.
+pub(crate) fn stream_prompt_key(body: &Value, session: Option<&str>) -> Option<String> {
+    let shape = PromptShape::from_value(body)?;
+    let stream = shape
         .stream_key
-        .filter(|_| shape.system_chars > 0 || shape.tool_count > 0)
-    else {
-        return;
-    };
+        .filter(|_| shape.system_chars > 0 || shape.tool_count > 0)?;
     let mut hasher = Sha256::new();
     hasher.update(session.unwrap_or_default().as_bytes());
     hasher.update([0]);
@@ -121,7 +120,7 @@ fn set_stream_key(body: &mut Value, session: Option<&str>) {
         let _ = write!(out, "{b:02x}");
         out
     });
-    set_prompt_key(body, &format!("hub-{hex}"));
+    Some(format!("hub-{hex}"))
 }
 
 fn set_prompt_key(body: &mut Value, key: &str) {

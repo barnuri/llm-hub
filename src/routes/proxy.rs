@@ -21,7 +21,7 @@ use crate::consts::{
     PROMPT_REFUSAL_MARGIN_PERCENT, SEND_RETRY_DELAY, SSE_KEEPALIVE_FRAME, USAGE_SCRAPE_TAIL_BYTES,
 };
 use crate::dependencies::state::AppState;
-use crate::ext::builtin::{AttemptNote, TokenLimitFallback};
+use crate::ext::builtin::{AttemptNote, CLIENT_SESSION, TokenLimitFallback};
 use crate::ext::{Api, AttemptTarget, ResponseFlow, ResponseTarget};
 use crate::routes::models::{COPILOT_AUTO_MODEL, advertised_bare_id};
 use crate::schemas::affinity_key::AffinityKey;
@@ -2751,6 +2751,14 @@ impl<'a> AttemptBodies<'a> {
         model_id: &ModelId,
     ) -> Result<Attempt<'_>, String> {
         let (responses_body, names) = responses_chat::chat_to_responses(chat)?;
+        let hint = match self.cache_hint(state, sent_id) {
+            _ if responses_body.get("prompt_cache_key").is_some() => None,
+            Some(CacheHint::StreamKey(session)) => {
+                prompt_cache::stream_prompt_key(chat, session.as_deref()).map(CacheHint::PromptKey)
+            }
+            Some(key @ CacheHint::PromptKey(_)) => Some(key),
+            _ => self.prompt_key_hint(state, sent_id),
+        };
         let include_usage = chat
             .pointer("/stream_options/include_usage")
             .and_then(Value::as_bool)
@@ -2758,13 +2766,7 @@ impl<'a> AttemptBodies<'a> {
         Ok(Attempt {
             path: UpstreamPath::Verbatim(RESPONSES_ENDPOINT),
             headers: &self.headers,
-            body: json_for_attempt(
-                &responses_body,
-                self.original,
-                sent_id,
-                &[],
-                self.prompt_key_hint(state, sent_id).as_ref(),
-            ),
+            body: json_for_attempt(&responses_body, self.original, sent_id, &[], hint.as_ref()),
             force_identity_encoding: true,
             route: RouteKind::OpenAi,
             plan: &self.passthrough_plan,
@@ -4038,6 +4040,7 @@ fn keep_warm_target(attempt: &Attempt<'_>) -> Option<PingTarget> {
         shape: ApiShape::from_upstream_path(path)?,
         path: path.to_owned(),
         beta: attempt.headers.get(HEADER_ANTHROPIC_BETA).cloned(),
+        client_session: attempt.headers.get(CLIENT_SESSION).cloned(),
     })
 }
 
@@ -4086,11 +4089,14 @@ pub(crate) async fn send_keep_warm_ping(state: &AppState, ping: PingPlan) {
         body,
         target,
     } = ping;
-    let headers = keep_warm_headers(
+    let mut headers = keep_warm_headers(
         target.shape,
         target.beta,
         is_copilot_profile(state, &model_id),
     );
+    if let Some(session) = target.client_session {
+        headers.insert(CLIENT_SESSION, session);
+    }
     let reply = send_internal(
         state,
         &model_id,
@@ -4101,9 +4107,32 @@ pub(crate) async fn send_keep_warm_ping(state: &AppState, ping: PingPlan) {
         Some(worker.clone()),
     )
     .await;
+    let reason = if !reply.ok {
+        Some(SkipReason::DroppedPingFailed)
+    } else if model_id.model.starts_with("azure/") && azure_ping_missed(&reply.body) {
+        Some(SkipReason::DroppedPingMiss)
+    } else {
+        None
+    };
     state
         .keep_warm()
-        .ping_finished(&worker, &stream_key, reply.ok, reply.cost_usd);
+        .ping_finished(&worker, &stream_key, reason, reply.cost_usd);
+}
+
+fn azure_ping_missed(body: &[u8]) -> bool {
+    let Ok(reply) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let usage = &reply["usage"];
+    [
+        ("input_tokens", "input_tokens_details"),
+        ("prompt_tokens", "prompt_tokens_details"),
+    ]
+    .iter()
+    .any(|&(input, details)| {
+        usage[input].as_u64().is_some_and(|n| n > 0)
+            && usage[details]["cached_tokens"].as_u64() == Some(0)
+    })
 }
 
 /// What one hub-initiated call returned.
@@ -8558,7 +8587,7 @@ mod tests {
             (
                 "llmgw/azure/gpt-6.3-astra-2026-12-11",
                 chat,
-                json!({"reasoning_effort": "high"}),
+                json!({"reasoning_effort": "high", "prompt_cache_key": "client-key"}),
                 Some("azure/gpt-6.3-astra-2026-12-11"),
             ),
             (
@@ -8626,6 +8655,16 @@ mod tests {
             assert_eq!(sent.url.path(), "/v1/responses", "{id}");
             let sent_body = sent.body_json::<Value>().unwrap();
             assert_eq!(sent_body["model"], model, "{id}");
+            if let Some(key) = extra.get("prompt_cache_key") {
+                assert_eq!(&sent_body["prompt_cache_key"], key);
+            } else if model.starts_with("azure/") {
+                assert!(
+                    sent_body["prompt_cache_key"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("hub-")
+                );
+            }
             assert_eq!(sent_body["tools"][0]["name"], "lookup");
             assert!(sent_body.get("messages").is_none());
             assert_eq!(sent_body["input"][1]["type"], "function_call");
@@ -8642,6 +8681,71 @@ mod tests {
             assert_eq!(call["function"]["arguments"], "{\"q\":1}");
             assert_eq!(reply["choices"][0]["finish_reason"], "tool_calls");
         }
+    }
+
+    #[tokio::test]
+    async fn azure_responses_ping_retires_a_cold_stream_and_records_success() {
+        use crate::services::keep_warm::CachedPrompt;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let upstream = MockServer::start().await;
+        Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "usage":{"input_tokens":4096,"input_tokens_details":{"cached_tokens":0},"output_tokens":1}
+            })))
+            .mount(&upstream).await;
+        let state = azure_state(&upstream);
+        let registry = state.keep_warm();
+        let now = Instant::now();
+        registry.touch_with(
+            ("worker".into(), "stream".into()),
+            br#"{"input":"hi","prompt_cache_key":"original"}"#,
+            &ModelId::parse("llmgw/azure/gpt-6.3-astra").unwrap(),
+            now,
+            CachedPrompt {
+                tokens: 4096,
+                card: crate::configs::PriceCard::default(),
+            },
+            PingTarget {
+                shape: ApiShape::Responses,
+                path: "/responses".into(),
+                beta: None,
+                client_session: Some(HeaderValue::from_static("stable")),
+            },
+        );
+        let plan = registry
+            .take_due(
+                now + crate::consts::KEEP_WARM_PING_INTERVAL,
+                Duration::from_mins(30),
+            )
+            .pop()
+            .unwrap();
+        send_keep_warm_ping(&state, plan).await;
+        let snapshot = registry.snapshot(Instant::now());
+        assert!(snapshot.history[0].ok);
+        assert!(snapshot.streams.is_empty());
+        assert_eq!(registry.skip_counts()["dropped_ping_miss"], 1);
+        let sent = upstream.received_requests().await.unwrap().pop().unwrap();
+        assert_eq!(sent.headers[CLIENT_SESSION], "stable");
+        assert_eq!(
+            sent.body_json::<Value>().unwrap()["prompt_cache_key"],
+            "original"
+        );
+    }
+
+    #[test]
+    fn azure_ping_requires_explicit_miss_evidence() {
+        assert!(azure_ping_missed(
+            br#"{"usage":{"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":0}}}"#
+        ));
+        assert!(!azure_ping_missed(
+            br#"{"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":90}}}"#
+        ));
+        assert!(!azure_ping_missed(br#"{"usage":{"input_tokens":100}}"#));
+        assert!(!azure_ping_missed(
+            br#"{"usage":{"input_tokens":0,"input_tokens_details":{"cached_tokens":0}}}"#
+        ));
+        assert!(!azure_ping_missed(b""));
     }
 
     #[tokio::test]
@@ -8683,11 +8787,12 @@ mod tests {
             &upstream,
             "llmgw/azure/gpt-6.3-astra",
             "/v1/chat/completions",
-            json!({"stream": true, "reasoning_effort": "medium"}),
+            json!({"stream": true, "reasoning_effort": "medium", "prompt_cache_key": "example-session"}),
         )
         .await;
 
         assert_eq!(sent.url.path(), "/v1/responses");
+        assert!(sent.headers.contains_key("x-client-session-id"));
         let sent_body = sent.body_json::<Value>().unwrap();
         assert_eq!(sent_body["model"], "azure/gpt-6.3-astra");
         assert_eq!(sent_body["stream"], true);

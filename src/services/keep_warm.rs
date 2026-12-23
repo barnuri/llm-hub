@@ -662,8 +662,14 @@ impl KeepWarm {
         plans
     }
 
-    /// Records a finished ping. A failed ping drops its stream until the next user request.
-    pub(crate) fn ping_finished(&self, worker: &str, stream_key: &str, ok: bool, cost_usd: f64) {
+    /// A failed ping or cache miss drops the stream unless a newer user request arrived.
+    pub(crate) fn ping_finished(
+        &self,
+        worker: &str,
+        stream_key: &str,
+        reason: Option<SkipReason>,
+        cost_usd: f64,
+    ) {
         let key = (worker.to_string(), stream_key.to_string());
         let mut state = self.lock();
         state.pings += 1;
@@ -685,11 +691,17 @@ impl KeepWarm {
             worker: key.0.clone(),
             stream: key.1.clone(),
             model,
-            ok,
+            ok: reason != Some(SkipReason::DroppedPingFailed),
             cost_usd,
         });
-        if !ok {
-            state.drop_stream(&key, SkipReason::DroppedPingFailed, None);
+        if let Some(reason) = reason
+            && state.streams.get(&key).is_some_and(|stream| {
+                stream
+                    .last_ping
+                    .is_some_and(|ping| stream.last_user <= ping)
+            })
+        {
+            state.drop_stream(&key, reason, None);
             Self::flush(state);
             return;
         }
@@ -1156,7 +1168,7 @@ mod tests {
 
         let ping_at = t0 + Duration::from_mins(4);
         assert_eq!(registry.take_due(ping_at, IDLE_CAP).len(), 1);
-        registry.ping_finished("w", "s", true, 0.0);
+        registry.ping_finished("w", "s", None, 0.0);
         assert!(registry.take_due(t0 + IDLE_CAP, IDLE_CAP).is_empty());
         assert!(keys(&registry).is_empty());
     }
@@ -1377,7 +1389,7 @@ mod tests {
         let t0 = Instant::now();
         registry.touch(key("w", "s"), &request_body(10), &model(), t0, 4096, None);
         let _ = registry.take_due(t0 + Duration::from_mins(4), IDLE_CAP);
-        registry.ping_finished("w", "s", true, 0.5);
+        registry.ping_finished("w", "s", None, 0.5);
 
         let snapshot = registry.snapshot(t0 + Duration::from_mins(5));
 
@@ -1399,7 +1411,7 @@ mod tests {
     fn the_history_keeps_only_the_newest_pings_and_lists_the_newest_first() {
         let registry = KeepWarm::default();
         for index in 0..KEEP_WARM_HISTORY + 3 {
-            registry.ping_finished("w", &index.to_string(), true, 0.0);
+            registry.ping_finished("w", &index.to_string(), None, 0.0);
         }
 
         let history = registry.snapshot(Instant::now()).history;
@@ -1431,6 +1443,26 @@ mod tests {
     }
 
     #[test]
+    fn cold_ping_keeps_a_newer_user_request_and_counts_the_cost() {
+        let registry = KeepWarm::default();
+        let now = Instant::now();
+        let ping = now + Duration::from_mins(4);
+        let touch =
+            |time| registry.touch(key("w", "s"), &request_body(10), &model(), time, 4096, None);
+        touch(now);
+        assert_eq!(registry.take_due(ping, IDLE_CAP).len(), 1);
+        touch(ping + Duration::from_secs(1));
+        registry.ping_finished("w", "s", Some(SkipReason::DroppedPingMiss), 0.25);
+        assert_eq!(registry.ping_totals(), (1, 0.25));
+        assert_eq!(
+            registry
+                .take_due(ping + Duration::from_mins(5), IDLE_CAP)
+                .len(),
+            1
+        );
+    }
+
+    #[test]
     fn failed_ping_drops_the_stream_and_counts_the_ping() {
         let registry = Arc::new(KeepWarm::default());
         let t0 = Instant::now();
@@ -1449,7 +1481,7 @@ mod tests {
             1
         );
 
-        registry.ping_finished("w", "s", false, 0.25);
+        registry.ping_finished("w", "s", Some(SkipReason::DroppedPingFailed), 0.25);
         assert!(keys(&registry).is_empty());
         assert_eq!(registry.ping_totals(), (1, 0.25));
     }
