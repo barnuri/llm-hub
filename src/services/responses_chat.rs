@@ -37,6 +37,9 @@ pub fn chat_to_responses(body: &Value) -> Result<(Value, NameMap), String> {
     if let Some(model) = body.get("model") {
         out.insert("model".into(), model.clone());
     }
+    if let Some(key) = body.get("prompt_cache_key").filter(|key| key.is_string()) {
+        out.insert("prompt_cache_key".into(), key.clone());
+    }
     let mut input = Vec::new();
     for message in body
         .get("messages")
@@ -651,6 +654,7 @@ mod tests {
     fn chat_request_translates_to_responses() {
         let (out, _names) = chat_to_responses(&json!({
             "model": "copilot/gpt-5.5",
+            "prompt_cache_key": "caller-key",
             "stream": false,
             "max_completion_tokens": 8,
             "reasoning_effort": "low",
@@ -679,6 +683,7 @@ mod tests {
             out,
             json!({
                 "model": "copilot/gpt-5.5",
+                "prompt_cache_key": "caller-key",
                 "stream": false,
                 "input": [
                     {"type": "message", "role": "developer",

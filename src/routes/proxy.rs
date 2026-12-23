@@ -2651,6 +2651,14 @@ impl<'a> AttemptBodies<'a> {
         model_id: &ModelId,
     ) -> Result<Attempt<'_>, String> {
         let (responses_body, names) = responses_chat::chat_to_responses(chat)?;
+        let hint = match self.cache_hint(state, sent_id) {
+            _ if responses_body.get("prompt_cache_key").is_some() => None,
+            Some(CacheHint::StreamKey(session)) => {
+                prompt_cache::stream_prompt_key(chat, session.as_deref()).map(CacheHint::PromptKey)
+            }
+            Some(key @ CacheHint::PromptKey(_)) => Some(key),
+            _ => self.prompt_key_hint(state, sent_id),
+        };
         let include_usage = chat
             .pointer("/stream_options/include_usage")
             .and_then(Value::as_bool)
@@ -2658,13 +2666,7 @@ impl<'a> AttemptBodies<'a> {
         Ok(Attempt {
             path: UpstreamPath::Verbatim(RESPONSES_ENDPOINT),
             headers: &self.headers,
-            body: json_for_attempt(
-                &responses_body,
-                self.original,
-                sent_id,
-                &[],
-                self.prompt_key_hint(state, sent_id).as_ref(),
-            ),
+            body: json_for_attempt(&responses_body, self.original, sent_id, &[], hint.as_ref()),
             force_identity_encoding: true,
             route: RouteKind::OpenAi,
             plan: &self.passthrough_plan,
@@ -8335,7 +8337,7 @@ mod tests {
             (
                 "llmgw/azure/gpt-6.3-astra-2026-12-11",
                 chat,
-                json!({"reasoning_effort": "high"}),
+                json!({"reasoning_effort": "high", "prompt_cache_key": "client-key"}),
                 Some("azure/gpt-6.3-astra-2026-12-11"),
             ),
             (
@@ -8403,6 +8405,16 @@ mod tests {
             assert_eq!(sent.url.path(), "/v1/responses", "{id}");
             let sent_body = sent.body_json::<Value>().unwrap();
             assert_eq!(sent_body["model"], model, "{id}");
+            if let Some(key) = extra.get("prompt_cache_key") {
+                assert_eq!(&sent_body["prompt_cache_key"], key);
+            } else if model.starts_with("azure/") {
+                assert!(
+                    sent_body["prompt_cache_key"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("hub-")
+                );
+            }
             assert_eq!(sent_body["tools"][0]["name"], "lookup");
             assert!(sent_body.get("messages").is_none());
             assert_eq!(sent_body["input"][1]["type"], "function_call");
