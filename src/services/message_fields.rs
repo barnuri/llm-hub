@@ -70,6 +70,28 @@ impl MessageFields {
         changed
     }
 
+    /// Removes the reasoning replay fields (`reasoning_opaque`, `reasoning_details`, `reasoning_text`,
+    /// `reasoning_content`, `reasoning`) of
+    /// every assistant message. Text and tool calls stay. Returns whether any field was removed.
+    pub fn strip_reasoning(body: &mut Value) -> bool {
+        let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
+            return false;
+        };
+        let mut removed = false;
+        for message in messages.iter_mut().filter_map(Value::as_object_mut) {
+            for key in [
+                "reasoning_opaque",
+                "reasoning_details",
+                "reasoning_text",
+                "reasoning_content",
+                "reasoning",
+            ] {
+                removed |= message.remove(key).is_some();
+            }
+        }
+        removed
+    }
+
     /// Remembers that `model` on `profile` refuses `field`.
     pub fn learn(&self, profile: &str, model: &str, field: &str) {
         if self.refused.insert(format!("{profile}/{model}/{field}")) {

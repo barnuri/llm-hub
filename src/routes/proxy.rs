@@ -2155,6 +2155,16 @@ async fn retry_without_refused_field(
             return sender.send(attempt.body.clone()).await;
         }
     }
+    // A thinking block bound to another conversation cannot be fixed: the history loses its
+    // reasoning fields and goes out once more.
+    if anthropic::request::is_invalid_thinking_signature(&raw) {
+        let mut body = serde_json::from_slice::<Value>(&attempt.body).ok();
+        let stripped = body.as_mut().is_some_and(MessageFields::strip_reasoning);
+        if let (true, Some(Ok(bytes))) = (stripped, body.map(|value| serde_json::to_vec(&value))) {
+            attempt.body = Bytes::from(bytes);
+            return sender.send(attempt.body.clone()).await;
+        }
+    }
     let stripped =
         MessageFields::refused_property(&String::from_utf8_lossy(&raw)).and_then(|field| {
             let mut body = serde_json::from_slice::<Value>(&attempt.body).ok()?;
@@ -8859,6 +8869,115 @@ mod tests {
             let blocks = last["messages"][1]["content"].as_array().unwrap();
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0]["type"], "text");
+        }
+
+        #[tokio::test]
+        async fn chat_invalid_thinking_signature_retries_once_without_reasoning_fields() {
+            let copilot = copilot().await;
+            let bad = r#"{"error":{"message":"messages.17.content.0: Invalid \u0060signature\u0060 in \u0060thinking\u0060 block. The block is bound to a different conversation."}}"#;
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .and(wiremock::matchers::body_string_contains("foreign"))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            Mock::given(method("POST"))
+                .and(path(UPSTREAM_CHAT_PATH))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(
+                    br#"{"id":"c","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#.as_slice(),
+                    "application/json",
+                ))
+                .mount(&copilot.upstream)
+                .await;
+            let body = json!({"model": format!("{PROFILE}/{TRANSLATED_ID}"), "stream": false, "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "yo", "reasoning_text": "t", "reasoning_opaque": "foreign", "reasoning_details": [{"x": 1}], "reasoning": "r", "reasoning_content": "c",
+                 "tool_calls": [{"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "a", "content": "r"}
+            ]});
+
+            let (status, _) = send(
+                &copilot,
+                &with_caller_version(client_headers()),
+                &body,
+                RouteKind::OpenAi,
+            )
+            .await;
+
+            assert_eq!(status, 200);
+            let sent = requests_to(&copilot, UPSTREAM_CHAT_PATH).await;
+            assert_eq!(sent.len(), 2);
+            let retried = sent_json(&sent[1]);
+            let assistant = &retried["messages"][1];
+            assert!(assistant.get("reasoning_opaque").is_none());
+            for key in [
+                "reasoning_text",
+                "reasoning_details",
+                "reasoning",
+                "reasoning_content",
+            ] {
+                assert!(assistant.get(key).is_none(), "{key}");
+            }
+            assert_eq!(assistant["content"], "yo");
+            assert_eq!(assistant["tool_calls"].as_array().unwrap().len(), 1);
+        }
+
+        #[tokio::test]
+        async fn chat_invalid_thinking_signature_without_reasoning_fields_passes_through_once() {
+            let copilot = copilot().await;
+            let bad = r#"{"error":{"message":"Invalid \u0060signature\u0060 in \u0060thinking\u0060 block."}}"#;
+            Mock::given(method("POST"))
+                .and(path(CHAT_ENDPOINT))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let body = json!({"model": format!("{PROFILE}/{TRANSLATED_ID}"), "stream": false, "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": null,
+                 "tool_calls": [{"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}
+            ]});
+            let (status, _) = send(
+                &copilot,
+                &with_caller_version(client_headers()),
+                &body,
+                RouteKind::OpenAi,
+            )
+            .await;
+            assert_eq!(status, 400);
+            assert_eq!(requests_to(&copilot, CHAT_ENDPOINT).await.len(), 1);
+        }
+
+        #[tokio::test]
+        async fn chat_invalid_thinking_signature_repeated_400_is_retried_once() {
+            let copilot = copilot().await;
+            let bad = r#"{"error":{"message":"Invalid \u0060signature\u0060 in \u0060thinking\u0060 block."}}"#;
+            Mock::given(method("POST"))
+                .and(path(CHAT_ENDPOINT))
+                .respond_with(
+                    ResponseTemplate::new(400).set_body_raw(bad.as_bytes(), "application/json"),
+                )
+                .mount(&copilot.upstream)
+                .await;
+            let body = json!({"model": format!("{PROFILE}/{TRANSLATED_ID}"), "stream": false, "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": null, "reasoning_opaque": "foreign",
+                 "tool_calls": [{"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}
+            ]});
+            let (status, _) = send(
+                &copilot,
+                &with_caller_version(client_headers()),
+                &body,
+                RouteKind::OpenAi,
+            )
+            .await;
+            assert_eq!(status, 400);
+            let sent = requests_to(&copilot, CHAT_ENDPOINT).await;
+            assert_eq!(sent.len(), 2);
+            assert!(sent_json(&sent[1])["messages"][1]["content"].is_null());
         }
 
         #[tokio::test]
