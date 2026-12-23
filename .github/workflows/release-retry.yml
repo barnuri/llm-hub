@@ -1,55 +1,65 @@
 name: release-retry
 
-# Re-runs the failed jobs of a master release run, so a merged change always gets a release.
-# - When a release run ends as failure or cancelled, this workflow re-runs its failed jobs at once.
-# - Every 30 minutes it checks the latest master release run too (a job timeout counts as cancelled,
-#   and a re-run can itself fail before this workflow sees it).
-# It stops after 5 attempts per run. A newer run replaces an older one, so only the latest run
-# is checked on the schedule.
+# Re-runs the failed jobs of a release, pr, pr-binary or size run, only for positive transient
+# infra evidence (runner acquisition annotation, network or registry outage). Policy and tests:
+# scripts/ci-retry-policy.mjs. Five attempts in total, backoff, latest SHA only, no retry of manual
+# cancels, unknowns or real test/build failures. The schedule re-checks the latest master release run.
 on:
   workflow_run:
-    workflows: [release]
+    workflows: [release, pr, pr-binary, size]
     types: [completed]
-    branches: [master]
   schedule:
     - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
   actions: write
-
-concurrency:
-  group: release-retry
-  cancel-in-progress: false
+  checks: read
+  contents: read
+  pull-requests: read
 
 jobs:
-  retry:
+  pick:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      id: ${{ steps.pick.outputs.id }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      MAX_ATTEMPTS: 5
     steps:
-      - name: Re-run the failed release run
+      - name: Pick the run
+        id: pick
+        env:
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          if [ "${{ github.event_name }}" = workflow_run ]; then
-            id="${{ github.event.workflow_run.id }}"
-            conclusion="${{ github.event.workflow_run.conclusion }}"
-            attempt="${{ github.event.workflow_run.run_attempt }}"
+          if [ -n "$EVENT_RUN_ID" ]; then
+            echo "id=$EVENT_RUN_ID" >> "$GITHUB_OUTPUT"
           else
-            read -r id conclusion attempt < <(gh run list --workflow release.yml --branch master --limit 1 \
-              --json databaseId,conclusion,attempt --jq '.[] | "\(.databaseId) \(.conclusion) \(.attempt)"')
+            id=$(gh run list --workflow release.yml --branch master --limit 1 --json databaseId --jq '.[0].databaseId')
+            echo "id=$id" >> "$GITHUB_OUTPUT"
           fi
-          echo "release run $id: conclusion=${conclusion:-running} attempt=$attempt"
-          case "$conclusion" in
-            failure|cancelled)
-              if [ "$attempt" -lt "$MAX_ATTEMPTS" ]; then
-                gh run rerun "$id" --failed
-                echo "re-run started"
-              else
-                echo "$MAX_ATTEMPTS attempts used, giving up"
-                exit 1
-              fi ;;
-            *) echo "nothing to retry" ;;
-          esac
+  retry:
+    needs: pick
+    if: needs.pick.outputs.id != ''
+    # Schedule and event runs for the same selected run id share one group.
+    concurrency:
+      group: release-retry-${{ needs.pick.outputs.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Trusted code only: the default branch, never the run's head.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/ci-retry-policy.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Apply the retry policy
+        env:
+          RUN_ID: ${{ needs.pick.outputs.id }}
+        run: node scripts/ci-retry-policy.mjs

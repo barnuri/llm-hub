@@ -1145,6 +1145,8 @@ mod tests {
         let path = dir.path().join("fallback.db");
         let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
         let minute = 60_000_u64;
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch("PRAGMA synchronous=OFF;").unwrap();
         let record = |ts_ms: u64, client: &str, key: &str, label: &str, write: u64| {
             let id = store
                 .record(&RequestOutcome {
@@ -1174,13 +1176,11 @@ mod tests {
                 })
                 .unwrap()
                 .unwrap();
-            rusqlite::Connection::open(&path)
-                .unwrap()
-                .execute(
-                    "UPDATE requests SET ts_ms = ?1 WHERE id = ?2",
-                    rusqlite::params![i64::try_from(ts_ms).unwrap(), id],
-                )
-                .unwrap();
+            raw.execute(
+                "UPDATE requests SET ts_ms = ?1 WHERE id = ?2",
+                rusqlite::params![i64::try_from(ts_ms).unwrap(), id],
+            )
+            .unwrap();
             let mut demo_shape = shape(true, 10);
             demo_shape.stream_key = Some(key.into());
             demo_shape.stream_label = Some(label.into());

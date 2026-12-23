@@ -32,6 +32,27 @@ jobs:
           base=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2 | cut -d. -f1-2)
           echo "version=${base}.$(git rev-list --count "${{ github.sha }}")" >> "$GITHUB_OUTPUT"
 
+  # R51: creates the empty release and marks it Latest right then when its version is the newest, before any asset.
+  # The short release-latest lock covers only this job, never a build, wait or upload. A late older run never regresses Latest.
+  prepare:
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-latest
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Create or reuse the empty release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.tag.outputs.version }}
+        run: node scripts/publish-release.mjs prepare "$TAG" "${{ github.sha }}"
+
   # One row per runner pool. Rows with the same asset race: the first success wins (.github/actions/runner-race).
   build:
     name: build ${{ matrix.asset }} (${{ matrix.runner }})
@@ -64,7 +85,8 @@ jobs:
             asset: llm-hub-windows-x86_64.exe
             exe: .exe
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    # Only the Intel x86_64 macOS build gets 40 minutes.
+    timeout-minutes: ${{ (matrix.runner == 'macos-15-intel' && matrix.target == 'x86_64-apple-darwin') && 40 || 20 }}
     permissions:
       contents: read
       actions: read
@@ -116,49 +138,59 @@ jobs:
           path: ${{ matrix.asset }}
           overwrite: true
 
-  # Waits in a step instead of needs, so a queued runner pool never holds the release once another pool built the asset.
-  release:
-    needs: tag
+  # One publish job per asset. It waits in a step for the first build of its own asset, so a slow duplicate
+  # builder or another platform never delays it. Build jobs hold no write permission: only this job writes.
+  # The tests do not gate the release: the PR already passed them before the merge.
+  publish:
+    name: publish ${{ matrix.asset }}
+    needs: [prepare, tag]
+    strategy:
+      fail-fast: false
+      matrix:
+        asset:
+          - llm-hub-linux-x86_64
+          - llm-hub-linux-aarch64
+          - llm-hub-macos-x86_64
+          - llm-hub-macos-aarch64
+          - llm-hub-windows-x86_64.exe
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # One release step at a time, so two runs cannot both read the old Latest and race to replace it.
-    concurrency:
-      group: release-latest
-      cancel-in-progress: false
     permissions:
       contents: write
       actions: read
     steps:
       - uses: actions/checkout@v7
-      # The tests do not gate the release: the PR already passed them before the merge, and a flaky
-      # post-merge test or a missing runner pool must not hold back a merged change. The test jobs
-      # still run and report on the commit.
-      - name: Wait for the first build of each asset
-        uses: ./.github/actions/runner-race
+      - uses: ./.github/actions/runner-race
         with:
-          mode: wait
-          groups: build
+          mode: wait-exact
+          groups: build ${{ matrix.asset }}
       - uses: actions/download-artifact@v8
         with:
-          pattern: 'llm-hub-*'
+          name: ${{ matrix.asset }}
           path: assets
-          merge-multiple: true
-      - env:
+      - name: Upload without clobber
+        env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: v${{ needs.tag.outputs.version }}
-        # The updater follows the Latest label. A release takes it when its version is higher than the
-        # current Latest: versions follow merge order (commit count), so a late run for an older commit
-        # never takes it, and a burst of merges no longer leaves Latest on an old release until the run
-        # for the newest master commit ends (or forever, when that run fails).
-        run: |
-          gh release create "$TAG" assets/* \
-            --repo "${{ github.repository }}" --target "${{ github.sha }}" \
-            --title "$TAG" --generate-notes --latest=false
-          current=$(gh api "repos/${{ github.repository }}/releases/latest" --jq .tag_name 2>/dev/null || echo v0.0.0)
-          newest=$(printf '%s\n%s\n' "${current#v}" "${TAG#v}" | sort -V | tail -1)
-          if [ "$newest" = "${TAG#v}" ] && [ "$current" != "$TAG" ]; then
-            gh release edit "$TAG" --repo "${{ github.repository }}" --latest
-          fi
+          ASSET: ${{ matrix.asset }}
+        run: node scripts/publish-release.mjs upload "$TAG" "${{ github.sha }}" "assets/$ASSET"
+
+  # No lock and no Latest edit here: it only checks the five assets before the container.
+  release:
+    needs: [tag, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify five assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.tag.outputs.version }}
+        run: node scripts/publish-release.mjs verify "$TAG"
 
   container:
     name: container (amd64, arm64)

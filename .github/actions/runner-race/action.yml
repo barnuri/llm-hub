@@ -2,13 +2,13 @@ name: Runner race
 description: >-
   Races one job over several runner pools. Matrix jobs named "<group> (<runner>)" form a group, and the first success
   wins. mode state tells a late job whether another runner already won. mode wait runs inside an existing job and
-  passes when every group that starts with one of the prefixes has a success. The job needs actions: read.
+  passes when every group that starts with one of the prefixes has a success. mode wait-exact passes when the one group named in groups has a success. The job needs actions: read.
 inputs:
   mode:
-    description: 'state or wait'
+    description: 'state, wait or wait-exact'
     required: true
   groups:
-    description: 'state: the group name. wait: space-separated group name prefixes'
+    description: 'state: the group name. wait: space-separated group name prefixes. wait-exact: one group name, exact match, spaces kept'
     required: true
 outputs:
   state:
@@ -27,6 +27,8 @@ runs:
       run: |
         if [ "$MODE" = state ]; then
           echo "state=$(sh "$SCRIPT" state "$GROUPS_INPUT")" >> "$GITHUB_OUTPUT"
+        elif [ "$MODE" = wait-exact ]; then
+          sh "$SCRIPT" wait-exact "$GROUPS_INPUT"
         else
           read -r -a prefixes <<< "$GROUPS_INPUT"
           sh "$SCRIPT" wait "${prefixes[@]}"
