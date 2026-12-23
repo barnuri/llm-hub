@@ -52,6 +52,14 @@ test("mixed cancellation: transient plus manual cancel does not retry", () => {
   assert.equal(d({ jobs: [job("a", "cancelled", [QUEUE]), job("b", "cancelled")] }).retry, false);
 });
 
+test("assertion text with a network keyword is deterministic and never retried", () => {
+  for (const n of ["assertion failed: expected ETIMEDOUT got ok", "panicked at 'got 503 Service Unavailable'",
+    "test proxy::retry ... FAILED: could not resolve host", "AssertionError: ECONNRESET"])
+    assert.equal(d({ jobs: [job("t", "failure", [n, "Process completed with exit code 101."])] }).retry, false, n);
+  assert.equal(d({ jobs: [job("t", "failure", ["ECONNRESET", "Process completed with exit code 1."])] }).retry, true);
+  assert.equal(d({ jobs: [job("t", "failure", [QUEUE, "assertion failed: x"])] }).retry, false);
+});
+
 const mock = (o = {}) => {
   const calls = [];
   const run = { id: 9, run_attempt: 1, head_sha: "a", status: "completed", conclusion: "failure", name: "pr", event: "pull_request",

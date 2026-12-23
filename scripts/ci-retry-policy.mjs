@@ -26,14 +26,27 @@ const NETWORK = [
   /tls handshake timeout/i,
 ];
 
+// Test, assertion and compiler output: a deterministic failure, even when it quotes a network word.
+const DETERMINISTIC = [
+  /assert/i, /panicked/i, /\bexpected\b/i, /\btest\b.*\bfail/i, /\bfailed\b.*\btest/i,
+  /\bFAILED\b/, /error(\[E\d+\]|: could not compile)/i, /\bnot ok\b/i, /AssertionError/i,
+];
+const isDeterministic = (n) => DETERMINISTIC.some((re) => re.test(n));
+// Companion text GitHub adds to any failed step.
+const GENERIC = /^process completed with exit code \d+\.?$/i;
+
 export const backoffSeconds = (attempt) => Math.min(60 * 2 ** (attempt - 1), 900);
 const matches = (list, notes) => notes.some((n) => list.some((re) => re.test(n)));
 const bad = (j) => j.conclusion === "failure" || j.conclusion === "cancelled" || j.conclusion === "timed_out";
 
 /** Positive transient evidence for one job, from its check-run annotation messages. */
 export function jobEvidence(job, notes) {
-  if (matches(RUNNER, notes)) return "runner-acquisition";
-  if (matches(NETWORK, notes)) return "network-or-registry";
+  // Mixed evidence: any assertion or compiler text in the job vetoes the retry.
+  if (notes.some(isDeterministic)) return null;
+  // Only a note that is not generic and is itself infra text counts, so one proof per job.
+  const own = notes.filter((n) => !GENERIC.test(n.trim()));
+  if (matches(RUNNER, own)) return "runner-acquisition";
+  if (matches(NETWORK, own)) return "network-or-registry";
   return null;
 }
 

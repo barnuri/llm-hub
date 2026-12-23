@@ -18,12 +18,34 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: release-retry-${{ github.event.workflow_run.id || 'schedule' }}
-  cancel-in-progress: false
-
 jobs:
+  pick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      id: ${{ steps.pick.outputs.id }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Pick the run
+        id: pick
+        env:
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          if [ -n "$EVENT_RUN_ID" ]; then
+            echo "id=$EVENT_RUN_ID" >> "$GITHUB_OUTPUT"
+          else
+            id=$(gh run list --workflow release.yml --branch master --limit 1 --json databaseId --jq '.[0].databaseId')
+            echo "id=$id" >> "$GITHUB_OUTPUT"
+          fi
   retry:
+    needs: pick
+    if: needs.pick.outputs.id != ''
+    # Schedule and event runs for the same selected run id share one group.
+    concurrency:
+      group: release-retry-${{ needs.pick.outputs.id }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -37,19 +59,7 @@ jobs:
           sparse-checkout: scripts/ci-retry-policy.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: Pick the run
-        id: pick
-        env:
-          EVENT_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: |
-          if [ -n "$EVENT_RUN_ID" ]; then
-            echo "id=$EVENT_RUN_ID" >> "$GITHUB_OUTPUT"
-          else
-            id=$(gh run list --workflow release.yml --branch master --limit 1 --json databaseId --jq '.[0].databaseId')
-            echo "id=$id" >> "$GITHUB_OUTPUT"
-          fi
       - name: Apply the retry policy
-        if: steps.pick.outputs.id != ''
         env:
-          RUN_ID: ${{ steps.pick.outputs.id }}
+          RUN_ID: ${{ needs.pick.outputs.id }}
         run: node scripts/ci-retry-policy.mjs

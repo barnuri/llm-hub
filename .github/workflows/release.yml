@@ -64,7 +64,8 @@ jobs:
             asset: llm-hub-windows-x86_64.exe
             exe: .exe
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    # Only the Intel x86_64 macOS build gets 40 minutes.
+    timeout-minutes: ${{ (matrix.runner == 'macos-15-intel' && matrix.target == 'x86_64-apple-darwin') && 40 || 20 }}
     permissions:
       contents: read
       actions: read
@@ -117,11 +118,29 @@ jobs:
           overwrite: true
 
   # Waits in a step instead of needs, so a queued runner pool never holds the release once another pool built the asset.
-  release:
+  # This job holds no lock: only the publish job below serializes.
+  wait-assets:
     needs: tag
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # One release step at a time, so two runs cannot both read the old Latest and race to replace it.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      # The tests do not gate the release: the PR already passed them before the merge, and a flaky
+      # post-merge test or a missing runner pool must not hold back a merged change.
+      - name: Wait for the first build of each asset
+        uses: ./.github/actions/runner-race
+        with:
+          mode: wait
+          groups: build
+
+  release:
+    needs: [tag, wait-assets]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One publish at a time, so two runs cannot both read the old Latest and race to replace it.
     concurrency:
       group: release-latest
       cancel-in-progress: false
@@ -129,20 +148,16 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v7
-      # The tests do not gate the release: the PR already passed them before the merge, and a flaky
-      # post-merge test or a missing runner pool must not hold back a merged change. The test jobs
-      # still run and report on the commit.
-      - name: Wait for the first build of each asset
-        uses: ./.github/actions/runner-race
-        with:
-          mode: wait
-          groups: build
       - uses: actions/download-artifact@v8
         with:
           pattern: 'llm-hub-*'
           path: assets
           merge-multiple: true
+      - name: Require all five assets
+        run: |
+          for f in llm-hub-linux-x86_64 llm-hub-linux-aarch64 llm-hub-macos-x86_64 llm-hub-macos-aarch64 llm-hub-windows-x86_64.exe; do
+            test -s "assets/$f" || { echo "missing asset: $f"; exit 1; }
+          done
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ needs.tag.outputs.version }}
