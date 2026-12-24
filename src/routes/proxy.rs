@@ -6514,6 +6514,28 @@ mod tests {
         assert!(super::parse_model_or_400(&config, "groq/llama-3").is_ok());
     }
 
+    #[test]
+    fn a_model_outside_its_profile_allowlist_is_not_found() {
+        let vars = std::collections::HashMap::from([
+            ("LLM_HUB_PROFILES".to_string(), "orfree".to_string()),
+            (
+                "LLM_HUB_ORFREE_BASE_URL".to_string(),
+                "https://openrouter.ai/api/v1".to_string(),
+            ),
+            ("LLM_HUB_ORFREE_MODELS".to_string(), "*:free".to_string()),
+        ]);
+        let config = crate::configs::HubConfig::from_map(&vars).unwrap();
+
+        for paid in [
+            "orfree/minimax/minimax-m2.5",
+            "orfree/anthropic/claude-opus-4.5",
+        ] {
+            let err = super::parse_model_or_400(&config, paid).unwrap_err();
+            assert!(matches!(err, AppError::NotFound(_)), "{err:?}");
+        }
+        assert!(super::parse_model_or_400(&config, "orfree/minimax/minimax-m2.5:free").is_ok());
+    }
+
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::time::Duration;
 

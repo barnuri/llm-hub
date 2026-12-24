@@ -10,7 +10,7 @@ pub struct ProfileConfig {
     pub extra_headers: Vec<(String, String)>,
     pub timeout_ms: Option<u64>,
     pub enabled: bool,
-    /// Static model list used only when the upstream exposes no /v1/models.
+    /// Static model list for an upstream with no /v1/models. A list with a `*` glob is an allowlist.
     pub static_models: Vec<String>,
     /// Default USD per 1M tokens for this profile (overridden by `model_prices`).
     pub pricing: crate::configs::TokenRates,
@@ -59,10 +59,25 @@ pub struct ProfileConfig {
 }
 
 impl ProfileConfig {
-    /// True when `model` (a bare id; a `[1m]` window alias is ignored) matches an `exclude_models` glob.
+    /// True when `model` (a bare id; a `[1m]` window alias is ignored) matches an `exclude_models`
+    /// glob, or falls outside a `static_models` allowlist (a list with at least one `*` glob).
     pub fn excludes_model(&self, model: &str) -> bool {
         let bare = crate::schemas::model_context::strip_window_suffix(model).0;
-        self.exclude_models
+        let excluded = self
+            .exclude_models
+            .iter()
+            .any(|glob| crate::utils::glob::glob_matches(glob, bare));
+        excluded || (self.has_model_allowlist() && !self.matches_static_model(bare))
+    }
+
+    /// True when `static_models` holds a glob, so it names every model the profile may route to.
+    /// A list of exact ids stays a fallback listing for an upstream with no `/v1/models`.
+    pub fn has_model_allowlist(&self) -> bool {
+        self.static_models.iter().any(|model| model.contains('*'))
+    }
+
+    fn matches_static_model(&self, bare: &str) -> bool {
+        self.static_models
             .iter()
             .any(|glob| crate::utils::glob::glob_matches(glob, bare))
     }
@@ -72,11 +87,7 @@ impl ProfileConfig {
     /// paid catalog next to the free models. A profile with none offers every model.
     pub fn offers_free_group_model(&self, model: &str) -> bool {
         let bare = crate::schemas::model_context::strip_window_suffix(model).0;
-        self.static_models.is_empty()
-            || self
-                .static_models
-                .iter()
-                .any(|glob| crate::utils::glob::glob_matches(glob, bare))
+        self.static_models.is_empty() || self.matches_static_model(bare)
     }
 
     /// Every upstream key of this profile in order: `api_key` first, then the extras.
@@ -158,6 +169,24 @@ mod tests {
         assert!(p.offers_free_group_model("kilo-auto/free"));
         assert!(p.offers_free_group_model("nvidia/nemotron:free[1m]"));
         assert!(!p.offers_free_group_model("anthropic/claude-opus-5.5"));
+    }
+
+    #[test]
+    fn a_glob_in_static_models_makes_it_an_enforced_allowlist() {
+        let mut p = profile("http://x");
+        p.static_models = vec!["gpt-4.1".into(), "claude-sonnet-4.5".into()];
+        assert!(!p.has_model_allowlist());
+        assert!(
+            !p.excludes_model("anything-else"),
+            "exact ids stay a fallback list"
+        );
+
+        p.static_models = vec!["kilo-auto/free".into(), "*:free".into()];
+        assert!(p.has_model_allowlist());
+        assert!(!p.excludes_model("kilo-auto/free"));
+        assert!(!p.excludes_model("minimax/minimax-m2.5:free[1m]"));
+        assert!(p.excludes_model("minimax/minimax-m2.5"));
+        assert!(p.excludes_model("anthropic/claude-opus-4.5"));
     }
 
     #[test]

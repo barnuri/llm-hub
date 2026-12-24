@@ -1036,6 +1036,17 @@ mod tests {
     }
 
     #[test]
+    fn a_glob_models_allowlist_rejects_every_other_model_of_the_profile() {
+        let mut vars = base_vars();
+        vars.insert("LLM_HUB_GROQ_MODELS".into(), "*-free".into());
+        let cfg = HubConfig::from_map(&vars).unwrap();
+
+        assert!(!cfg.excludes_qualified("groq/big-pickle-free"));
+        assert!(cfg.excludes_qualified("groq/claude-opus-4.5"));
+        assert!(!cfg.excludes_qualified("openai/claude-opus-4.5"));
+    }
+
+    #[test]
     fn exclude_models_default_to_empty() {
         let cfg = HubConfig::from_map(&base_vars()).unwrap();
 
