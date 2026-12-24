@@ -23,7 +23,9 @@ LLM_HUB_GROQ_API_KEY=gsk_...
 
 [.env.example](../.env.example) has a full example.
 
-If an upstream has no `/v1/models`, list its models in `LLM_HUB_<NAME>_MODELS`. An upstream that
+If an upstream has no `/v1/models`, list its models in `LLM_HUB_<NAME>_MODELS`. A list with a `*` glob
+(`*:free`, `*-free`) is an allowlist: the hub answers 404 for any other model of the profile, on
+every route, and Smart Auto and the groups never pick one. An upstream that
 does not answer contributes its static list, or nothing, and the hub logs a warning.
 
 ## Free provider presets
