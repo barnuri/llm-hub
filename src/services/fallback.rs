@@ -61,6 +61,15 @@ impl RetryPolicy {
         self
     }
 
+    /// A `hub/*` or `free/*` chain moves on when one model is closed to this key: 401 or 403 (sign
+    /// in required, model not in this plan) and 404 (model not found). Another candidate on
+    /// another provider or plan can still serve the request.
+    #[must_use]
+    pub fn with_model_access(mut self) -> RetryPolicy {
+        self.statuses.extend([401, 403, 404]);
+        self
+    }
+
     /// A `hub/*` or `free/*` chain always moves on after a 429: a client `Retry-On` override
     /// cannot send a rate limit to the client while another eligible model exists.
     #[must_use]
@@ -194,6 +203,19 @@ mod tests {
     fn a_free_group_retries_a_model_gone_404() {
         let policy = RetryPolicy::default().with_model_gone();
         assert!(policy.should_retry_status(404));
+        assert!(!policy.should_retry_status(400));
+    }
+
+    #[test]
+    fn a_hub_chain_moves_on_after_an_auth_or_not_found_status() {
+        let policy = RetryPolicy::default();
+        for status in [401, 403, 404] {
+            assert!(!policy.should_retry_status(status));
+        }
+        let policy = policy.with_model_access();
+        for status in [401, 403, 404] {
+            assert!(policy.should_retry_status(status));
+        }
         assert!(!policy.should_retry_status(400));
     }
 

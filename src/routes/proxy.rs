@@ -440,7 +440,7 @@ async fn attempt_loop_inner(
         RetryPolicy::from_headers(headers)
     };
     let retry_policy = if hub_chain {
-        retry_policy.with_rate_limit()
+        retry_policy.with_rate_limit().with_model_access()
     } else {
         retry_policy
     };
@@ -1001,6 +1001,11 @@ fn apply_cooldown_hint(
     }
 }
 
+/// Statuses that close one model to this key (sign in required, not in this plan, not found).
+const CLOSED_MODEL_STATUSES: [u16; 3] = [401, 403, 404];
+/// How long Smart Auto and the groups skip a model that answered a [`CLOSED_MODEL_STATUSES`] status.
+const CLOSED_MODEL_COOLDOWN: Duration = Duration::from_mins(30);
+
 /// Feeds one attempt's result into the model health record: an answer clears the model, a
 /// timeout, a transport error or a model-side status cools it. Request-side statuses change nothing.
 fn note_attempt_health(
@@ -1016,6 +1021,17 @@ fn note_attempt_health(
             let status = response.status().as_u16();
             if SUCCESS_STATUS_RANGE.contains(&status) {
                 // A success status only opens the answer; the terminal outcome decides health.
+            } else if CLOSED_MODEL_STATUSES.contains(&status) {
+                let reason = format!("HTTP {status}: model not available to this key");
+                let kind = FailureKind::Status(status);
+                health.record_failure_until(
+                    &model,
+                    endpoint,
+                    kind,
+                    CLOSED_MODEL_COOLDOWN,
+                    reason,
+                    now,
+                );
             } else if let Some(kind) = FailureKind::from_status(status) {
                 let hinted = matches!(status, 429 | 503)
                     .then(|| reset_after(response.headers(), unix_ms_now()))
@@ -7968,6 +7984,72 @@ mod tests {
             state.message_fields().learned("one", "m"),
             vec!["reasoning_details"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_401_in_a_free_or_hub_chain_falls_to_the_next_model_and_cools_the_first() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let closed = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+                "error": {"message": "You need to sign in to use this model"}
+            })))
+            .mount(&closed)
+            .await;
+        let good = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(chat_ok())
+            .mount(&good)
+            .await;
+        let config = HubConfig::from_map(&HashMap::from([
+            ("LLM_HUB_PROFILES".into(), "kilo,grq".into()),
+            (
+                "LLM_HUB_KILO_BASE_URL".into(),
+                format!("{}/v1", closed.uri()),
+            ),
+            ("LLM_HUB_KILO_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_KILO_API_KEY".into(), "k".into()),
+            ("LLM_HUB_GRQ_BASE_URL".into(), format!("{}/v1", good.uri())),
+            ("LLM_HUB_GRQ_PROVIDER".into(), "groq".into()),
+            ("LLM_HUB_GRQ_API_KEY".into(), "k".into()),
+        ]))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new_in(
+            config,
+            None,
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![
+            ModelDescriptor::for_test("kilo/m"),
+            ModelDescriptor::for_test("grq/m"),
+        ]);
+        let body = Bytes::from_static(
+            br#"{"model":"free/auto","messages":[{"role":"user","content":"hi"}]}"#,
+        );
+        let response = attempt_loop(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &HeaderMap::new(),
+            body,
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(!good.received_requests().await.unwrap().is_empty());
+        let view = state
+            .model_health()
+            .view("/v1/chat/completions", Instant::now());
+        assert!(!closed.received_requests().await.unwrap().is_empty());
+        assert!(view.cooled.contains("kilo/m"), "{:?}", view.cooled);
     }
 
     #[tokio::test]

@@ -10,7 +10,8 @@ pub struct ProfileConfig {
     pub extra_headers: Vec<(String, String)>,
     pub timeout_ms: Option<u64>,
     pub enabled: bool,
-    /// Static model list for an upstream with no /v1/models. A list with a `*` glob is an allowlist.
+    /// `LLM_HUB_<NAME>_MODELS`: a non-empty list is an allowlist (exact ids or `*` globs). It also
+    /// lists the models of an upstream with no /v1/models.
     pub static_models: Vec<String>,
     /// Default USD per 1M tokens for this profile (overridden by `model_prices`).
     pub pricing: crate::configs::TokenRates,
@@ -60,7 +61,7 @@ pub struct ProfileConfig {
 
 impl ProfileConfig {
     /// True when `model` (a bare id; a `[1m]` window alias is ignored) matches an `exclude_models`
-    /// glob, or falls outside a `static_models` allowlist (a list with at least one `*` glob).
+    /// glob, or falls outside a non-empty `static_models` allowlist.
     pub fn excludes_model(&self, model: &str) -> bool {
         let bare = crate::schemas::model_context::strip_window_suffix(model).0;
         let excluded = self
@@ -70,10 +71,10 @@ impl ProfileConfig {
         excluded || (self.has_model_allowlist() && !self.matches_static_model(bare))
     }
 
-    /// True when `static_models` holds a glob, so it names every model the profile may route to.
-    /// A list of exact ids stays a fallback listing for an upstream with no `/v1/models`.
+    /// True when `static_models` is set: it names every model the profile may route to, so a
+    /// provider such as Kilo cannot route to its paid catalog when `MODELS` lists exact free ids.
     pub fn has_model_allowlist(&self) -> bool {
-        self.static_models.iter().any(|model| model.contains('*'))
+        !self.static_models.is_empty()
     }
 
     fn matches_static_model(&self, bare: &str) -> bool {
@@ -172,13 +173,18 @@ mod tests {
     }
 
     #[test]
-    fn a_glob_in_static_models_makes_it_an_enforced_allowlist() {
+    fn static_models_are_an_enforced_allowlist() {
         let mut p = profile("http://x");
-        p.static_models = vec!["gpt-4.1".into(), "claude-sonnet-4.5".into()];
         assert!(!p.has_model_allowlist());
+        assert!(!p.excludes_model("anything"));
+
+        p.static_models = vec!["kilo-auto/free".into(), "nvidia/nemotron:free".into()];
+        assert!(p.has_model_allowlist());
+        assert!(!p.excludes_model("kilo-auto/free"));
+        assert!(!p.excludes_model("nvidia/nemotron:free[1m]"));
         assert!(
-            !p.excludes_model("anything-else"),
-            "exact ids stay a fallback list"
+            p.excludes_model("google/gemini-3-flash"),
+            "an exact-id list is an allowlist too"
         );
 
         p.static_models = vec!["kilo-auto/free".into(), "*:free".into()];
