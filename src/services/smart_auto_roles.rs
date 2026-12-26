@@ -425,7 +425,11 @@ mod tests {
         let roles = [
             vec![vec!["release".to_owned(), "notes".to_owned()]],
             vec![vec!["fix".to_owned()]],
-            vec![vec!["debug".to_owned(), "the".to_owned(), "docs".to_owned()]],
+            vec![vec![
+                "debug".to_owned(),
+                "the".to_owned(),
+                "docs".to_owned(),
+            ]],
         ];
         let find = |text: &str| {
             SmartAutoRoles::custom_cue(&signals(Some(text), false), &roles, Vec::as_slice)
