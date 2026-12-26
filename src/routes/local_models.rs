@@ -51,7 +51,7 @@ pub async fn hardware(
         .map_err(|message| {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": message })),
+                Json(json!({ "error": { "message": message, "type": "server_error" } })),
             )
         })
 }
