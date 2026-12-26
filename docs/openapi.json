@@ -2197,6 +2197,47 @@
         }
       }
     },
+    "/api/local/hardware": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Describe this machine for local models",
+        "operationId": "hardware",
+        "responses": {
+          "200": {
+            "description": "Memory, processor names, free disk and local profiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HardwareReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The RAM size is not detectable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/local/models/{profile}/{model}/engine": {
       "put": {
         "tags": [
@@ -6488,6 +6529,73 @@
               "null"
             ],
             "description": "A free provider name such as `zai`. Omit it to probe every keyed provider."
+          }
+        }
+      },
+      "HardwareReport": {
+        "type": "object",
+        "description": "The hardware of the hub's machine. Sizes are in GiB.",
+        "required": [
+          "ram_gb",
+          "vram_gb",
+          "unified",
+          "cpus",
+          "disk_path",
+          "mlx_supported",
+          "local_profiles"
+        ],
+        "properties": {
+          "cpu_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpus": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disk_free_gb": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double",
+            "description": "Free space of `disk_path`, `null` when unknown."
+          },
+          "disk_path": {
+            "type": "string",
+            "description": "The Hugging Face cache of the first local profile, else the default cache."
+          },
+          "gpu_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "local_profiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the `KIND=local` profiles."
+          },
+          "mlx_supported": {
+            "type": "boolean",
+            "description": "MLX runs only on macOS on Apple silicon."
+          },
+          "ram_gb": {
+            "type": "number",
+            "format": "double"
+          },
+          "unified": {
+            "type": "boolean",
+            "description": "The GPU shares RAM (Apple silicon)."
+          },
+          "vram_gb": {
+            "type": "number",
+            "format": "double",
+            "description": "Discrete GPU memory, 0 when there is none or the memory is unified."
           }
         }
       },

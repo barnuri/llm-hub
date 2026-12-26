@@ -10,7 +10,7 @@ llm-hub local recommend [--ram-gb N] [--vram-gb N] [--disk-gb N] [--cpus N] [--l
 
 | Flag | Meaning |
 |---|---|
-| `--ram-gb`, `--vram-gb`, `--cpus` | Override detection. RAM detection works on macOS and Linux, so pass `--ram-gb` on Windows. VRAM comes from `nvidia-smi`. Apple silicon counts as unified memory. |
+| `--ram-gb`, `--vram-gb`, `--cpus` | Override detection. RAM detection works on macOS, Linux and Windows. VRAM comes from `nvidia-smi`. Apple silicon counts as unified memory. |
 | `--disk-gb` | Free disk for model files. Omitted means no limit. 10 GB stays free. |
 | `--limit N` | Rows to show, default 10. |
 | `--all` | Include models too slow to use (under 3 tokens per second). |
@@ -33,3 +33,10 @@ How it works:
   coding-scored models.
 
 `GET /api/local/recommend` returns the same data. Query: `ram_gb`, `vram_gb`, `disk_gb`, `cpus`, `limit`.
+
+## Hardware of the hub's machine
+
+`GET /api/local/hardware` returns RAM, VRAM, unified memory, CPU count, CPU and GPU names, the free
+disk of the first local profile's Hugging Face cache (else the default cache), whether MLX is
+supported, and the names of the `KIND=local` profiles. The hub detects the hardware once per process
+and reads the free disk on every call. A name it cannot detect is `null`.

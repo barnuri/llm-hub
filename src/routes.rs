@@ -10,6 +10,7 @@ pub mod cutoffs;
 pub mod extensions;
 pub mod free;
 pub mod live;
+pub mod local_models;
 pub mod local_recommend;
 pub mod models;
 pub mod notifications;

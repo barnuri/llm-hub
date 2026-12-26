@@ -1,0 +1,33 @@
+.local-models {
+  display: grid;
+  gap: 12px;
+}
+
+.local-models .panel {
+  margin-top: 0;
+}
+
+.local-models-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.local-models-facts dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.local-models-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.local-models-error {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  margin: 0 0 8px;
+}
