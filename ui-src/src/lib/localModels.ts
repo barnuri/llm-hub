@@ -53,6 +53,7 @@ export function recommendPath(diskFreeGb: number | null): string {
 }
 
 const BYTES_PER_GB = 1e9;
+const BYTES_PER_MB = 1e6;
 
 export const LOCAL_ENV_HINT = "LLM_HUB_LOCAL_KIND=local\nLLM_HUB_LOCAL_REGISTRY=<path>";
 
@@ -72,6 +73,9 @@ export function hasRunningJob(jobs: readonly DownloadJob[]): boolean {
 }
 
 export function formatBytes(bytes: number | null): string {
+  if (bytes !== null && bytes < BYTES_PER_GB) {
+    return `${Math.round(bytes / BYTES_PER_MB)} MB`;
+  }
   return formatGb(bytes === null ? null : bytes / BYTES_PER_GB);
 }
 

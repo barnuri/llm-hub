@@ -63,6 +63,7 @@ describe("localModels", () => {
     expect(jobPercent({ done_bytes: 1, total_bytes: 3 })).toBe(33);
     expect(jobPercent({ done_bytes: 4, total_bytes: 3 })).toBe(100);
     expect(formatBytes(4_200_000_000)).toBe("4.2 GB");
+    expect(formatBytes(36_000_000)).toBe("36 MB");
     expect(formatBytes(null)).toBe("unknown");
   });
 
