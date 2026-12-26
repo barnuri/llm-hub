@@ -31,3 +31,87 @@
   padding: 6px 10px;
   margin: 0 0 8px;
 }
+
+.local-models-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.local-models-row .local-models-error {
+  flex-basis: 100%;
+}
+
+.local-models-grow {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-models-hint pre {
+  overflow-x: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: 12.5px var(--mono);
+}
+
+.local-models-repos,
+.local-models-jobs {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.local-models-repos {
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.local-models-repos li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.local-models-repos .btn {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.local-models-repos .btn[aria-pressed="true"],
+.local-models-files .btn[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.local-models-files {
+  max-height: 320px;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+
+.local-models-progress {
+  appearance: none;
+  height: 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--panel-2);
+}
+
+.local-models-progress::-webkit-progress-bar {
+  background: var(--panel-2);
+}
+
+.local-models-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.local-models-progress::-moz-progress-bar {
+  background: var(--accent);
+}

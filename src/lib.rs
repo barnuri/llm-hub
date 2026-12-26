@@ -774,6 +774,23 @@ fn free_router() -> OpenApiRouter<AppState> {
         ))
 }
 
+/// The hardware, suggestion and download routes of the Local Models page.
+fn local_router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(routes::local_recommend::recommend))
+        .routes(routes!(routes::local_models::hardware))
+        .routes(routes!(routes::local_models::hf_search))
+        .routes(routes!(routes::local_models::hf_files))
+        .routes(routes!(routes::local_models::set_hf_token))
+        .routes(routes!(
+            routes::local_models::list_downloads,
+            routes::local_models::start_download
+        ))
+        .routes(routes!(routes::local_models::pause_download))
+        .routes(routes!(routes::local_models::resume_download))
+        .routes(routes!(routes::local_models::cancel_download))
+}
+
 /// Every documented route, collected with its `#[utoipa::path]`. A route added here without
 /// that attribute does not compile. Raw `.route(...)` calls (wildcards) are checked by a test.
 fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
@@ -806,8 +823,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::set_local_model_engine))
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))
-        .routes(routes!(routes::local_recommend::recommend))
-        .routes(routes!(routes::local_models::hardware))
+        .merge(local_router())
         .routes(routes!(admin::delete_profile))
         .routes(routes!(admin::test_profile))
         .routes(routes!(claude_code::settings))

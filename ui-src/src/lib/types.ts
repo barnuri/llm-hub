@@ -841,3 +841,53 @@ export interface LocalRecommendation {
 export interface LocalRecommendResponse {
   readonly models: readonly LocalRecommendation[];
 }
+
+/** `GET /api/local/hf/search`. */
+export interface HfSearchResponse {
+  readonly repos: readonly HfRepo[];
+}
+
+export interface HfRepo {
+  readonly repo: string;
+  readonly downloads: number | null;
+  readonly likes: number | null;
+  /** Hugging Face sends `false`, or the gate kind as text. */
+  readonly gated: boolean | string | null;
+}
+
+/** `GET /api/local/hf/files`. A split model is one entry, named after its first shard. */
+export interface HfFilesResponse {
+  readonly commit: string;
+  readonly files: readonly HfFile[];
+}
+
+export interface HfFile {
+  readonly name: string;
+  readonly size_bytes: number | null;
+  readonly quant: string | null;
+  readonly shards: number | null;
+}
+
+export type DownloadState = "running" | "paused" | "done" | "failed";
+
+export interface DownloadJob {
+  readonly id: string;
+  readonly format: string;
+  readonly state: DownloadState;
+  readonly done_bytes: number;
+  readonly total_bytes: number | null;
+  readonly error: string | null;
+}
+
+export interface DownloadsResponse {
+  readonly jobs: readonly DownloadJob[];
+}
+
+export interface DownloadRequest {
+  readonly format: "gguf";
+  readonly profile: string;
+  readonly repo: string;
+  readonly file: string;
+  readonly id: string;
+  readonly ctx?: number;
+}

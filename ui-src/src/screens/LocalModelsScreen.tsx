@@ -3,13 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { api } from "../lib/api";
+import { errorText } from "../lib/format";
 import { fitBadge, formatGb, gpuMemoryLabel, recommendPath, speedBadge } from "../lib/localModels";
 import type { LocalHardware, LocalRecommendation, LocalRecommendResponse } from "../lib/types";
 import "../styles/screens/local-models.css";
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
+import { LocalDownloads, type SearchPrefill } from "./LocalDownloads";
 
 function HardwareFacts({ hardware }: { readonly hardware: LocalHardware }) {
   const facts: readonly (readonly [string, string])[] = [
@@ -31,7 +29,12 @@ function HardwareFacts({ hardware }: { readonly hardware: LocalHardware }) {
   );
 }
 
-function Suggestions({ models }: { readonly models: readonly LocalRecommendation[] }) {
+interface SuggestionsProps {
+  readonly models: readonly LocalRecommendation[];
+  readonly onDownload: (key: string) => void;
+}
+
+function Suggestions({ models, onDownload }: SuggestionsProps) {
   return (
     <div className="table-scroll">
       <table className="table">
@@ -43,6 +46,7 @@ function Suggestions({ models }: { readonly models: readonly LocalRecommendation
             <th>Fit</th>
             <th>Speed</th>
             <th className="num">Quality</th>
+            <th />
           </tr>
         </thead>
         <tbody>
@@ -72,6 +76,16 @@ function Suggestions({ models }: { readonly models: readonly LocalRecommendation
                   <span className="muted">~{Math.round(model.tokens_per_second)} tok/s</span>
                 </td>
                 <td className="num">{model.quality.toFixed(1)}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="btn small"
+                    aria-label={`Download ${model.key}`}
+                    onClick={() => onDownload(model.key)}
+                  >
+                    Download
+                  </button>
+                </td>
               </tr>
             );
           })}
@@ -86,6 +100,7 @@ export function LocalModelsScreen() {
   const [hardwareError, setHardwareError] = useState<string | null>(null);
   const [models, setModels] = useState<readonly LocalRecommendation[] | null>(null);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<SearchPrefill | null>(null);
 
   const load = useCallback(async () => {
     let diskFreeGb: number | null = null;
@@ -129,8 +144,11 @@ export function LocalModelsScreen() {
         ) : null}
         {models === null && !modelsError ? <p className="muted">Ranking models…</p> : null}
         {models !== null && models.length === 0 ? <p className="muted">No ranked model fits this machine.</p> : null}
-        {models !== null && models.length > 0 ? <Suggestions models={models} /> : null}
+        {models !== null && models.length > 0 ? (
+          <Suggestions models={models} onDownload={(term) => setPrefill({ term })} />
+        ) : null}
       </Panel>
+      <LocalDownloads profiles={hardware?.local_profiles ?? null} prefill={prefill} />
     </div>
   );
 }

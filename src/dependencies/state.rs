@@ -29,6 +29,7 @@ use crate::services::key_pool::KeyPool;
 use crate::services::keyring_credential_store::KeyringCredentialStore;
 use crate::services::listed_prices::ListedPrices;
 use crate::services::live_feed::LiveFeed;
+use crate::services::local_models::LocalModels;
 use crate::services::local_serving::pool::LocalPool;
 use crate::services::local_tuner::LocalTuner;
 use crate::services::managed_process::ProcessManager;
@@ -102,6 +103,8 @@ struct Inner {
     managed: Arc<ProcessManager>,
     /// The model processes of the `KIND=local` profiles.
     local_pool: Arc<LocalPool>,
+    /// The downloads of the Local Models page.
+    local_models: LocalModels,
     copilot_sessions: CopilotSessionCache,
     copilot_auto: CopilotAutoRouter,
     profile_usage: ProfileUsageCache,
@@ -259,6 +262,8 @@ impl AppState {
             .with_notifier(Arc::clone(&notifier));
         let timings = config.timings;
         let local_pool = Arc::new(LocalPool::new(&config, runtime.logs_dir()));
+        let vars = runtime.load_vars();
+        let local_models = LocalModels::new(&vars)?;
         let state = AppState(Arc::new(Inner {
             config: ArcSwap::from_pointee(config),
             clients: ArcSwap::from_pointee(clients),
@@ -288,6 +293,7 @@ impl AppState {
             update_schedule_notify: Arc::new(tokio::sync::Notify::new()),
             managed: Arc::new(ProcessManager::new(runtime.logs_dir(), timings)),
             local_pool,
+            local_models,
             copilot_sessions: CopilotSessionCache::new(Arc::clone(&credentials), Arc::clone(&gh)),
             copilot_auto: CopilotAutoRouter::with_limits(Arc::clone(&model_limits)),
             profile_usage: ProfileUsageCache::new(credentials, gh),
@@ -319,7 +325,7 @@ impl AppState {
             extensions_lock: Mutex::new(()),
             local_tuner: Arc::new(LocalTuner::default()),
             notifier,
-            apm: crate::services::apm::Sink::from_vars(&runtime.load_vars()),
+            apm: crate::services::apm::Sink::from_vars(&vars),
             runtime: Arc::new(runtime),
         }));
         state.refresh_api_key_hashes();
@@ -928,6 +934,11 @@ impl AppState {
 
     pub fn local_pool(&self) -> &Arc<LocalPool> {
         &self.0.local_pool
+    }
+
+    /// The downloads of the Local Models page.
+    pub(crate) fn local_models(&self) -> &LocalModels {
+        &self.0.local_models
     }
 
     pub fn copilot_sessions(&self) -> &CopilotSessionCache {
