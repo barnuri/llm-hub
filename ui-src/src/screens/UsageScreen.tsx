@@ -50,14 +50,32 @@ const QUOTA_DANGER_PCT = 5;
 const ERROR_STATUS = 400;
 const KPI_COUNT = 6;
 
-export type OverviewPeriod = "1d" | "7d";
+export type OverviewPeriod = "1d" | "7d" | "30d" | "all";
 
 type ChartView = "upstreams" | "models";
 
 const PERIOD_OPTIONS: readonly SegmentedOption<OverviewPeriod>[] = [
   { value: "1d", label: "24 h" },
   { value: "7d", label: "7 d" },
+  { value: "30d", label: "30 d" },
+  { value: "all", label: "All" },
 ];
+
+const PERIOD_LABELS: Readonly<Record<OverviewPeriod, string>> = {
+  "1d": "last 24 hours",
+  "7d": "last 7 days",
+  "30d": "last 30 days",
+  all: "all time",
+};
+
+/** The periods the screen does not load on every refresh. */
+type LongPeriod = Extract<OverviewPeriod, "30d" | "all">;
+
+interface LongWindow {
+  readonly period: LongPeriod;
+  readonly snapshot: StatsSnapshot;
+  readonly openErrors: number | null;
+}
 
 const VIEW_OPTIONS: readonly SegmentedOption<ChartView>[] = [
   { value: "upstreams", label: "Upstreams" },
@@ -83,7 +101,7 @@ function periodUsable(snapshot: StatsSnapshot | null, range: string): snapshot i
   return snapshot !== null && snapshot.filterable && snapshot.range === range;
 }
 
-function dailyTotals(series: readonly SeriesPoint[]): DailyTotals {
+function dailyTotals(series: readonly SeriesPoint[], maxDays = SPARK_DAYS): DailyTotals {
   const byDay = new Map<number, { requests: number; tokensIn: number; tokensOut: number; cost: number; cacheRead: number }>();
   for (const point of series) {
     const day = byDay.get(point.ts_ms) ?? { requests: 0, tokensIn: 0, tokensOut: 0, cost: 0, cacheRead: 0 };
@@ -94,7 +112,7 @@ function dailyTotals(series: readonly SeriesPoint[]): DailyTotals {
     day.cacheRead += point.cache_read_tokens;
     byDay.set(point.ts_ms, day);
   }
-  const days = [...byDay.entries()].sort(([left], [right]) => left - right).slice(-SPARK_DAYS);
+  const days = [...byDay.entries()].sort(([left], [right]) => left - right).slice(-maxDays);
   return {
     days: days.map(([ts]) => ts),
     requests: days.map(([, totals]) => totals.requests),
@@ -384,6 +402,7 @@ function rowKey(row: UsageRow): string {
 export function UsageScreen({ period }: UsageScreenProps) {
   const [today, setToday] = useState<StatsSnapshot | null>(null);
   const [week, setWeek] = useState<StatsSnapshot | null>(null);
+  const [longWindow, setLongWindow] = useState<LongWindow | null>(null);
   const [report, setReport] = useState<UsageReport | null>(null);
   const [copilot, setCopilot] = useState<CopilotUsageReport | null>(null);
   const [gateways, setGateways] = useState<readonly GatewayQuota[]>([]);
@@ -461,24 +480,52 @@ export function UsageScreen({ period }: UsageScreenProps) {
     };
   }, [tick]);
 
+  useEffect(() => {
+    if (period !== "30d" && period !== "all") {
+      return;
+    }
+    let cancelled = false;
+    void Promise.allSettled([
+      api<StatsSnapshot>(`/api/stats?range=${period}`),
+      api<ErrorsReport>(`/api/errors?range=${period}`),
+    ]).then(([stats, errors]) => {
+      if (!cancelled && stats.status === "fulfilled") {
+        const openCount = errors.status === "fulfilled" ? errors.value.open_errors : null;
+        setLongWindow({ period, snapshot: stats.value, openErrors: openCount });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [period, tick]);
+
   const weekReady = periodUsable(week, "7d");
   const todayReady = periodUsable(today, "1d");
-  const ranked = rankModels(weekReady ? week.models : (today?.models ?? []));
+  const longModels = longWindow?.period === period ? longWindow.snapshot.models : [];
+  const longRange = period === "30d" || period === "all";
+  const ranked = rankModels(longRange ? longModels : weekReady ? week.models : (today?.models ?? []));
+
+  // A long period ranks other models, so the default legend applies again.
+  useEffect(() => {
+    setLegendReady(false);
+  }, [longRange ? period : "short"]);
 
   useEffect(() => {
     if (legendReady || ranked.length === 0) {
       return;
     }
-    if (!todayReady && !weekReady) {
+    if (!longRange && !todayReady && !weekReady) {
       return;
     }
     setHidden(defaultHidden(ranked));
     setLegendReady(true);
-  }, [legendReady, ranked, todayReady, weekReady]);
+  }, [legendReady, longRange, ranked, todayReady, weekReady]);
 
   const isWeek = period === "7d";
-  const bucket: SeriesBucket = isWeek ? "day" : "hour";
-  const selected = isWeek ? week : today;
+  const isLong = period === "30d" || period === "all";
+  const bucket: SeriesBucket = period === "1d" ? "hour" : "day";
+  const long = longWindow?.period === period ? longWindow : null;
+  const selected = isLong ? (long?.snapshot ?? null) : isWeek ? week : today;
   const snapshot = periodUsable(selected, period) ? selected : null;
   const series = snapshot?.series;
   const stacks = useMemo(() => stackByUpstream(series ?? []), [series]);
@@ -510,7 +557,12 @@ export function UsageScreen({ period }: UsageScreenProps) {
     setQueryParam("range", value);
   };
 
-  const daily = dailyTotals(weekReady ? (week.series ?? []) : []);
+  const daily = isLong
+    ? dailyTotals(series ?? [], Number.MAX_SAFE_INTEGER)
+    : dailyTotals(weekReady ? (week.series ?? []) : []);
+  // A sparkline holds a week of bars, so long periods show none.
+  const spark = (values: number[]): number[] | undefined => (isLong ? undefined : values);
+  const periodOpenErrors = isLong ? long?.openErrors : openErrors ? (isWeek ? openErrors.week : openErrors.today) : null;
   const weekCacheRead = (week?.series ?? []).reduce((sum, point) => sum + point.cache_read_tokens, 0);
   const weekCacheInput = (week?.series ?? []).reduce((sum, point) => sum + point.tokens_in, 0);
   const weekCacheHitPct = weekCacheInput > 0 ? (weekCacheRead / weekCacheInput) * 100 : 0;
@@ -519,19 +571,19 @@ export function UsageScreen({ period }: UsageScreenProps) {
     if (values.length === 0) {
       return undefined;
     }
-    return isWeek ? `${format(sum(values) / values.length)} per day avg` : `${format(sum(values))} in 7 days`;
+    return period === "1d" ? `${format(sum(values))} in 7 days` : `${format(sum(values) / values.length)} per day avg`;
   };
   const quota = pickQuota(copilot);
   const requestsOn = showRequests || !showCost;
   const costOn = showCost || !showRequests;
-  const windowLabel = isWeek ? "last 7 days" : "last 24 hours";
+  const windowLabel = PERIOD_LABELS[period];
   const readout = view === "upstreams" ? hoverReadout(stacks, hoveredBar, bucket) : null;
 
   const pageHead = (
     <div className="page-head">
       <h1 className="page-title">Overview</h1>
       <span className="page-sub mono">
-        {isWeek ? "last 7 days" : "today"}
+        {period === "1d" ? "today" : windowLabel}
         {loadedAt ? ` · updated ${formatClock(loadedAt)}` : ""}
       </span>
       <span className="page-live">
@@ -564,17 +616,17 @@ export function UsageScreen({ period }: UsageScreenProps) {
             label="Requests"
             value={formatNumber(snapshot.overview.requests)}
             sub={weekSub(daily.requests, formatNumber)}
-            series={daily.requests}
+            series={spark(daily.requests)}
           />
           <KpiCard
             label="Errors"
-            value={formatNumber(openErrors ? (isWeek ? openErrors.week : openErrors.today) : snapshot.overview.errors)}
+            value={formatNumber(periodOpenErrors ?? snapshot.overview.errors)}
             sub={
               snapshot.overview.requests > 0
                 ? `${formatPct((snapshot.overview.errors / snapshot.overview.requests) * 100)} of requests failed (incl. solved)`
                 : "No requests yet"
             }
-            series={errorSeries}
+            series={spark(errorSeries)}
             tone="danger"
             onClick={() => navigate(`/errors?range=${period}`)}
           />
@@ -582,21 +634,21 @@ export function UsageScreen({ period }: UsageScreenProps) {
             label="Tokens in"
             value={formatNumber(snapshot.overview.tokens_in)}
             sub={weekSub(daily.tokensIn, formatNumber)}
-            series={daily.tokensIn}
+            series={spark(daily.tokensIn)}
             tone="info"
           />
           <KpiCard
             label="Tokens out"
             value={formatNumber(snapshot.overview.tokens_out)}
             sub={weekSub(daily.tokensOut, formatNumber)}
-            series={daily.tokensOut}
+            series={spark(daily.tokensOut)}
             tone="violet"
           />
           <KpiCard
             label="Cost"
             value={formatUsd(snapshot.overview.cost_usd)}
             sub={weekSub(daily.cost, formatUsd)}
-            series={daily.cost}
+            series={spark(daily.cost)}
             tone="cyan"
           />
           {quota ? (
@@ -614,8 +666,8 @@ export function UsageScreen({ period }: UsageScreenProps) {
           <KpiCard
             label="Cache hit"
             value={formatPct(snapshot.overview.cache_hit_rate_pct)}
-            sub={`${formatNumber(cacheToday?.big_misses ?? 0)} big misses today · ${formatPct(weekCacheHitPct)} in 7 days`}
-            series={daily.cacheHit}
+            sub={`${formatNumber(cacheToday?.big_misses ?? 0)} big misses today${isLong ? "" : ` · ${formatPct(weekCacheHitPct)} in 7 days`}`}
+            series={spark(daily.cacheHit)}
             seriesLabel="Cache hit rate, last 7 days"
             tone={cacheHitTone(snapshot.overview.cache_hit_rate_pct)}
           />
@@ -634,7 +686,7 @@ export function UsageScreen({ period }: UsageScreenProps) {
         </>
       ) : (
         <p className="note" role="status">
-          Day filters need persistence — totals for this window are not available.
+          {isLong && !long ? "Loading this window…" : "Day filters need persistence — totals for this window are not available."}
         </p>
       )}
 
@@ -666,8 +718,8 @@ export function UsageScreen({ period }: UsageScreenProps) {
                 />
                 <UsageTrendChart
                   key={period}
-                  title={isWeek ? "Last 7 days" : "Today"}
-                  hint={isWeek ? "Per day" : "Per hour"}
+                  title={period === "1d" ? "Today" : windowLabel.replace(/^./, (first) => first.toUpperCase())}
+                  hint={bucket === "day" ? "Per day" : "Per hour"}
                   bucket={bucket}
                   series={series ?? []}
                   ranked={ranked}

@@ -9,8 +9,12 @@ use crate::schemas::app_error::AppError;
 use crate::schemas::model_descriptor::ModelDescriptor;
 use crate::schemas::model_descriptor_snapshot::ModelDescriptorSnapshot;
 use crate::schemas::smart_auto_policy::SmartAutoPolicy;
-use crate::schemas::smart_auto_rules::{SmartAutoRules, SmartAutoRulesMode};
+use crate::schemas::smart_auto_role_tiers::role_from_name;
+use crate::schemas::smart_auto_rules::{CustomRole, SmartAutoRules, SmartAutoRulesMode};
+use crate::schemas::turn_signals::TurnSignals;
+use crate::schemas::work_role::WorkRole;
 use crate::services::smart_auto_pool::{RuleDecision, SmartAutoPool};
+use crate::services::smart_auto_roles::SmartAutoRoles;
 use crate::utils::atomic_write::write_atomically;
 
 /// The rules file, kept in the same directory as the store.
@@ -31,15 +35,42 @@ pub struct LoadedRules {
     pub source: RulesSource,
     pub rules: SmartAutoRules,
     policy: SmartAutoPolicy,
+    roles: Vec<LoadedRole>,
+}
+
+/// One rules role with its cues and restrictions built once at load time.
+#[derive(Debug, Clone)]
+struct LoadedRole {
+    name: String,
+    base: WorkRole,
+    use_profile_filters: Option<bool>,
+    cues: Vec<Vec<String>>,
+    policy: SmartAutoPolicy,
 }
 
 impl LoadedRules {
     fn new(source: RulesSource, rules: SmartAutoRules) -> Self {
         let policy = rules.to_policy();
+        let loaded = rules
+            .roles
+            .iter()
+            .map(|role| LoadedRole {
+                name: role.name.clone(),
+                base: role.base,
+                use_profile_filters: role.use_profile_filters,
+                cues: role
+                    .cues
+                    .iter()
+                    .filter_map(|cue| CustomRole::cue_words(cue))
+                    .collect(),
+                policy: SmartAutoRules::role_policy(role),
+            })
+            .collect();
         Self {
             source,
             rules,
             policy,
+            roles: loaded,
         }
     }
 
@@ -74,6 +105,74 @@ impl LoadedRules {
             _ => self.policy.clone(),
         };
         base.merge(selector).merge(request)
+    }
+
+    /// Adds the turn's rules role to `policy`, and returns whether profile filters apply to it.
+    /// A named role wins over cues. An override keeps only the role's allow, unless env owns the rules.
+    ///
+    /// # Errors
+    /// `BadRequest` when the caller names a role that the rules do not define.
+    pub fn apply_role(
+        &self,
+        mode: SmartAutoRulesMode,
+        mut policy: SmartAutoPolicy,
+        signals: &TurnSignals,
+    ) -> Result<(SmartAutoPolicy, bool), AppError> {
+        let mut cued = false;
+        let role = if let Some(name) = &policy.custom_role {
+            let found = self.role_named(name).ok_or_else(|| {
+                AppError::BadRequest(format!(
+                    "unknown role {name:?}: use planning, investigation, implementation, validation, conversation or a role from the Smart Auto rules"
+                ))
+            })?;
+            Some(found)
+        } else if let Some(hint) = policy.role {
+            self.role_named(hint.as_str())
+        } else if self.roles.is_empty() {
+            None
+        } else if let Some(index) =
+            SmartAutoRoles::custom_cue(signals, &self.roles, |role| role.cues.as_slice())
+        {
+            cued = true;
+            self.roles.get(index)
+        } else {
+            let turn = SmartAutoRoles::classify_user_text(signals, None);
+            self.role_named(turn.role.as_str())
+        };
+        let Some(role) = role else {
+            return Ok((policy, self.rules.use_profile_filters));
+        };
+        let layer = if mode == SmartAutoRulesMode::Override && !self.readonly() {
+            SmartAutoPolicy {
+                allow: role.policy.allow.clone(),
+                ..SmartAutoPolicy::default()
+            }
+        } else {
+            role.policy.clone()
+        };
+        policy = policy.merge(&layer);
+        if cued || policy.custom_role.is_some() {
+            policy.role = Some(role.base);
+            policy.role_cued = cued;
+        }
+        let filtered = role
+            .use_profile_filters
+            .unwrap_or(self.rules.use_profile_filters);
+        Ok((policy, filtered))
+    }
+
+    /// The role names the rules add, without the built-in ones they change.
+    pub fn custom_role_names(&self) -> impl Iterator<Item = (&str, WorkRole)> {
+        self.roles
+            .iter()
+            .filter(|role| role_from_name(&role.name).is_none())
+            .map(|role| (role.name.as_str(), role.base))
+    }
+
+    fn role_named(&self, name: &str) -> Option<&LoadedRole> {
+        self.roles
+            .iter()
+            .find(|role| role.name.eq_ignore_ascii_case(name))
     }
 }
 
@@ -234,6 +333,86 @@ mod tests {
             .into_iter()
             .map(|descriptor| descriptor.qualified_id.clone())
             .collect()
+    }
+
+    fn turn(text: &str) -> TurnSignals {
+        TurnSignals {
+            last_user_text: Some(text.to_owned()),
+            ..TurnSignals::for_test()
+        }
+    }
+
+    fn loaded(json: &str) -> LoadedRules {
+        LoadedRules::new(
+            RulesSource::File,
+            SmartAutoRules::from_json(json.as_bytes()).unwrap(),
+        )
+    }
+
+    const ROLES: &str = r#"{"roles":[
+        {"name":"docs","base":"implementation","cues":["changelog"],"exclude":["*big*"],"use_profile_filters":false},
+        {"name":"planning","base":"planning","exclude":["*small*"]}]}"#;
+
+    #[test]
+    fn a_role_is_selected_by_name_or_cue_and_layers_its_globs() {
+        let rules = loaded(ROLES);
+        let named = SmartAutoPolicy {
+            custom_role: Some("DOCS".into()),
+            ..SmartAutoPolicy::default()
+        };
+        let (policy, filtered) = rules
+            .apply_role(SmartAutoRulesMode::Merge, named, &turn("hi"))
+            .unwrap();
+        assert_eq!(policy.role, Some(WorkRole::Implementation));
+        assert!(policy.exclude.contains("*big*") && !policy.role_cued);
+        assert!(!filtered);
+
+        let (policy, filtered) = rules
+            .apply_role(
+                SmartAutoRulesMode::Merge,
+                SmartAutoPolicy::default(),
+                &turn("update the changelog"),
+            )
+            .unwrap();
+        assert!(policy.role_cued && !filtered);
+        assert_eq!(policy.role, Some(WorkRole::Implementation));
+    }
+
+    #[test]
+    fn a_built_in_override_applies_to_a_classified_turn_and_an_override_mode_drops_its_excludes() {
+        let rules = loaded(ROLES);
+        let (policy, filtered) = rules
+            .apply_role(
+                SmartAutoRulesMode::Merge,
+                SmartAutoPolicy::default(),
+                &turn("plan the cache"),
+            )
+            .unwrap();
+        assert!(policy.exclude.contains("*small*") && filtered);
+        assert_eq!(policy.role, None);
+        let (policy, _) = rules
+            .apply_role(
+                SmartAutoRulesMode::Override,
+                SmartAutoPolicy::default(),
+                &turn("plan the cache"),
+            )
+            .unwrap();
+        assert!(policy.exclude.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_role_name_is_a_bad_request_and_names_are_listed() {
+        let rules = loaded(ROLES);
+        let named = SmartAutoPolicy {
+            custom_role: Some("nope".into()),
+            ..SmartAutoPolicy::default()
+        };
+        let result = rules.apply_role(SmartAutoRulesMode::Merge, named, &turn("hi"));
+        assert!(matches!(result, Err(AppError::BadRequest(_))));
+        assert_eq!(
+            rules.custom_role_names().collect::<Vec<_>>(),
+            vec![("docs", WorkRole::Implementation)]
+        );
     }
 
     fn request_include(glob: &str) -> SmartAutoPolicy {

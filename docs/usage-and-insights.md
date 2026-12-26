@@ -8,6 +8,17 @@ Each request records its client from the User-Agent (plus a marker for Copilot C
 `x-initiator` header). The hub classifies it as `claude-code`, `claude-code-headless`,
 `claude-agent-sdk`, `copilot-cli`, `opencode`, `cursor`, and others.
 
+## Which failures count
+
+Stats count only the failures the client saw. Two kinds of failed row are left out of request
+counts, error counts, success rates, failure streaks, token totals and session figures:
+
+- an attempt the hub retried on a fallback,
+- an entitlement failure: no balance, no package, or a spent free plan.
+
+The store still keeps these rows, and the **Errors** page lists them. The local tuner's advice and
+compaction detection also still read them.
+
 ## Insights
 
 The **Insights** tab ranks models by what happened through the hub: success rate, current

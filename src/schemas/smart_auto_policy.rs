@@ -29,8 +29,14 @@ pub struct SmartAutoPolicy {
     pub min_input_tokens: Option<u64>,
     /// The minimum output capacity, in tokens.
     pub min_output_tokens: Option<u64>,
-    /// The kind of work the caller says it does; it never widens the pool.
+    /// The kind of work the caller says it does; only a role the rules define changes the pool.
     pub role: Option<WorkRole>,
+    /// The name of a rules-defined role the caller asks for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_role: Option<String>,
+    /// The hub set `role` from a custom role's cue word, not from the caller.
+    #[serde(skip)]
+    pub role_cued: bool,
 }
 
 impl SmartAutoPolicy {
@@ -66,6 +72,12 @@ impl SmartAutoPolicy {
                 .extend(globs.iter().cloned());
         }
         profile_exclude.retain(|_, globs| !globs.is_empty());
+        // A later layer that names any role replaces both role fields.
+        let (role, custom_role) = if later.role.is_some() || later.custom_role.is_some() {
+            (later.role, later.custom_role.clone())
+        } else {
+            (self.role, self.custom_role.clone())
+        };
         SmartAutoPolicy {
             tier: self.tier.or(later.tier),
             include,
@@ -76,7 +88,9 @@ impl SmartAutoPolicy {
             min_context_tokens: self.min_context_tokens.max(later.min_context_tokens),
             min_input_tokens: self.min_input_tokens.max(later.min_input_tokens),
             min_output_tokens: self.min_output_tokens.max(later.min_output_tokens),
-            role: later.role.or(self.role),
+            role,
+            custom_role,
+            role_cued: self.role_cued || later.role_cued,
         }
     }
 
@@ -144,6 +158,8 @@ pub(crate) mod tests {
                 min_input_tokens: Some(200_000),
                 min_output_tokens: Some(32_000),
                 role: Some(WorkRole::Planning),
+                custom_role: None,
+                role_cued: false,
             }
         }
     }

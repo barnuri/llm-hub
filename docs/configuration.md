@@ -133,7 +133,7 @@ See [Notifications](notifications.md). The hub builds the sinks at startup, so a
 | `LLM_HUB_BUDGET_MONTHLY_USD` | none | Monthly spend budget in USD for all profiles together, against the hub's measured cost. A number above 0. Needs `LLM_HUB_PERSISTENT=true`. |
 | `LLM_HUB_<NAME>_BUDGET_MONTHLY_USD` | none | Monthly spend budget in USD for one profile. A number above 0. Env-only: a profile save on the Profiles page keeps it. |
 
-The Stats page has a Prompt cache panel for the last hour or 24 hours. It shows hit rate, big misses, estimated miss cost, miss causes and top worker sessions. A big miss is a successful non-ping row with at least 100,000 input tokens and cache reads below half of input. It excludes keep-warm pings from every total.
+The Stats page has a Prompt cache panel for the last hour, 24 hours, 7 days, 30 days or all stored requests. It shows hit rate, big misses, estimated miss cost, miss causes and top worker sessions. A big miss is a successful non-ping row with at least 100,000 input tokens and cache reads below half of input. It excludes keep-warm pings from every total.
 
 The cache watch runs every five minutes over the last hour. `cache_miss_burst` warns once per worker per hour when that worker reaches the miss count or miss-cost threshold. `cache_hit_low` warns once per hub-wide hour when hit rate is below the percentage with at least the minimum successful requests. Both rules use the existing notification inbox, mutes and desktop/webhook/command sinks.
 

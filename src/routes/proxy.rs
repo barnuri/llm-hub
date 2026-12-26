@@ -398,9 +398,11 @@ async fn attempt_loop_inner(
         };
 
     let mut chain: Vec<ModelId> = vec![primary_id];
+    // Only a Smart Auto pool with the profile filters off may add a filtered model.
+    let admits_filtered = smart.as_ref().is_some_and(|plan| plan.admits_filtered);
     for fallback in fallbacks {
-        if let Some(id) =
-            ModelId::parse(&fallback).filter(|id| !config.excludes_qualified(&id.qualified()))
+        if let Some(id) = ModelId::parse(&fallback)
+            .filter(|id| admits_filtered || !config.excludes_qualified(&id.qualified()))
         {
             chain.push(id);
         }
@@ -1137,6 +1139,8 @@ struct SmartAutoPlan {
     review: Option<ReviewGraph>,
     /// The latest user text, which reviewers read as the task.
     task: Option<String>,
+    /// The pool ignored the profile filters, so its fallbacks skip them too.
+    admits_filtered: bool,
 }
 
 /// What a successful routed answer commits to affinity.
@@ -1182,7 +1186,7 @@ impl SmartAutoPlan {
         if model_id.qualified() == self.model {
             return self.effort;
         }
-        let snapshot = state.model_descriptors();
+        let snapshot = state.all_model_descriptors();
         let levels = snapshot
             .for_model(&model_id.profile, &model_id.model)?
             .effort_levels
@@ -1242,7 +1246,6 @@ fn resolve_hub(
     };
     let caller = SmartAutoHeaders::from_headers(headers)?;
     let rules = state.smart_auto_rules().current();
-    let policy = hub_policy(config, &rules, &selector, &caller);
     let endpoint = match bodies.route {
         RouteKind::OpenAi => bare_path(bodies.upstream_path),
         RouteKind::Anthropic => MESSAGES_ENDPOINT,
@@ -1255,7 +1258,14 @@ fn resolve_hub(
         claude_code_session_id(headers),
     );
     let profiles = concrete_profile_filter(headers);
-    let snapshot = state.model_descriptors();
+    let (policy, use_profile_filters) = rules.apply_role(
+        caller.rules_mode.unwrap_or_default(),
+        hub_policy(config, &rules, &selector, &caller),
+        &signals,
+    )?;
+    // The free-agent selectors keep the filters: `MODELS` is what keeps paid models out of them.
+    let use_profile_filters = use_profile_filters || selector.free_agent;
+    let snapshot = state.smart_auto_descriptors(use_profile_filters);
     let mut pool = SmartAutoPool::eligible_for(
         &snapshot,
         &policy,
@@ -1422,6 +1432,7 @@ fn resolve_hub(
         template,
         review,
         task: signals.last_user_text.clone(),
+        admits_filtered: !use_profile_filters,
     };
     // The explicit chain first, then the next best models of the same pool: a pick that hangs
     // or fails is answered by another model inside this request, not by an error.
@@ -1906,7 +1917,7 @@ fn refusal(
             ))
         });
     }
-    let snapshot = state.model_descriptors();
+    let snapshot = state.all_model_descriptors();
     let descriptor = snapshot.for_model(&model_id.profile, &model_id.model);
     let upstream = upstream_key(state, model_id);
     // With media fallback on, the attempt turns images into text, so the model may still serve.
@@ -2028,7 +2039,7 @@ fn declared_window(
     let is_copilot = config
         .profile(&id.profile)
         .is_some_and(|found| found.copilot.is_some());
-    let snapshot = state.model_descriptors();
+    let snapshot = state.all_model_descriptors();
     let descriptor = snapshot.for_model(&id.profile, &id.model);
     let upstream = upstream_key(state, &id);
     let known = known_prompt_limit(state, &id, is_copilot, &upstream, descriptor);
@@ -2069,7 +2080,7 @@ fn observe_accepted_prompt(
         return;
     }
     let upstream = upstream_key(state, model_id);
-    let snapshot = state.model_descriptors();
+    let snapshot = state.all_model_descriptors();
     let floor = snapshot
         .for_model(&model_id.profile, &model_id.model)
         .and_then(descriptor_ceiling);
@@ -2184,7 +2195,7 @@ async fn learn_refused_endpoint(
 fn known_output_cap(state: &AppState, model_id: &ModelId) -> Option<u64> {
     let upstream = upstream_key(state, model_id);
     let listed = state
-        .model_descriptors()
+        .all_model_descriptors()
         .for_model(&model_id.profile, &model_id.model)
         .and_then(|found| {
             [&found.output, &found.context]
@@ -2389,7 +2400,7 @@ async fn resend_as_text(
 
 /// Whether `model_id` cannot read images: its descriptor reports no vision, or it refused one before.
 pub(crate) fn refuses_images(state: &AppState, model_id: &ModelId) -> bool {
-    let snapshot = state.model_descriptors();
+    let snapshot = state.all_model_descriptors();
     snapshot
         .for_model(&model_id.profile, &model_id.model)
         .and_then(|found| found.vision)
@@ -7034,6 +7045,7 @@ mod tests {
             user_pin: false,
             review: None,
             task: None,
+            admits_filtered: false,
             template: SelectionEvent::new(
                 SelectionStage::Solver,
                 SelectionState::Selected,
@@ -7080,6 +7092,7 @@ mod tests {
             user_pin: true,
             review: None,
             task: None,
+            admits_filtered: false,
             template: SelectionEvent::new(
                 SelectionStage::Solver,
                 SelectionState::Selected,
@@ -14445,6 +14458,64 @@ mod attempt_identity_tests {
             RouteKind::OpenAi,
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn smart_auto_reaches_a_profile_excluded_model_only_with_the_filters_off() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "big"})))
+            .respond_with(chat_ok())
+            .mount(&upstream)
+            .await;
+        let (state, _dir) = two_key_state(
+            &upstream.uri(),
+            &["key-a"],
+            &[("LLM_HUB_GEM_EXCLUDE_MODELS", "big")],
+        );
+        state.set_model_descriptors(vec![
+            ModelDescriptor::for_test("gem/m"),
+            ModelDescriptor::for_test("gem/big"),
+        ]);
+        let send = |model: &str| {
+            let body = serde_json::json!({
+                "model": model,
+                "messages": [{"role": "user", "content": "hi"}]
+            });
+            let state = state.clone();
+            async move {
+                attempt_loop(
+                    &state,
+                    Method::POST,
+                    "/v1/chat/completions",
+                    &HeaderMap::new(),
+                    Bytes::from(body.to_string()),
+                    RouteKind::OpenAi,
+                )
+                .await
+            }
+        };
+
+        state
+            .smart_auto_rules()
+            .replace(br#"{"include":["gem/big"]}"#)
+            .unwrap();
+        assert!(send("hub/smart-auto-fast").await.is_err());
+        state
+            .smart_auto_rules()
+            .replace(br#"{"include":["gem/big"],"use_profile_filters":false}"#)
+            .unwrap();
+        let response = send("hub/smart-auto-fast").await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(
+            send("gem/big").await.is_err(),
+            "direct requests stay filtered"
+        );
+        assert_eq!(upstream.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]

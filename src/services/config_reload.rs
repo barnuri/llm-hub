@@ -27,7 +27,7 @@ pub fn reload(state: &AppState) -> Result<ReloadKind, String> {
     state.swap_config(next)?;
     state.clear_model_cache();
     // Re-applies `exclude_models` to the descriptors Smart Auto reads before the next refresh.
-    state.set_model_descriptors(state.model_descriptors().iter().cloned().collect());
+    state.set_model_descriptors(state.all_model_descriptors().iter().cloned().collect());
     Ok(ReloadKind::Hot)
 }
 

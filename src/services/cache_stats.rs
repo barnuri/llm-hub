@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::routes::admin::since_for_range;
 use crate::schemas::notification::{
     Notification, NotificationKind, NotificationSeverity, NotificationStatus,
 };
@@ -76,14 +77,13 @@ impl CacheStats {
         now_ms: u64,
         range: &str,
     ) -> Result<Self, String> {
-        let window_ms = match range {
-            "1h" => HOUR_MS,
-            "1d" => 24 * HOUR_MS,
-            _ => return Err("cache range must be 1h or 1d".to_owned()),
+        let since_ms = match range {
+            "1h" => Some(now_ms.saturating_sub(HOUR_MS)),
+            "1d" | "7d" | "30d" | "all" => since_for_range(range, now_ms).ok().flatten(),
+            _ => return Err("cache range must be 1h, 1d, 7d, 30d or all".to_owned()),
         };
-        let since_ms = now_ms.saturating_sub(window_ms);
         let rows = store.filtered_outcomes(&StatsFilter {
-            since_ms: Some(since_ms),
+            since_ms,
             profile: None,
             model: None,
             routed_by_prefix: None,
@@ -113,6 +113,7 @@ pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> Cach
     let hit_rate_pct = pct(cache_read, uncached + cache_read);
 
     let mut previous: HashMap<String, &RequestOutcome> = HashMap::new();
+    let pings = ping_times(rows);
     let mut by_cause: HashMap<CacheMissCause, CacheCauseStats> = HashMap::new();
     let mut by_worker: HashMap<String, CacheTopSession> = HashMap::new();
     let mut worker_in: HashMap<String, u64> = HashMap::new();
@@ -131,7 +132,7 @@ pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> Cach
 
         let prompt_tokens = uncached_input_for(row) + row.cache_read_tokens;
         if prompt_tokens >= BIG_MISS_INPUT_TOKENS && row.cache_read_tokens * 2 < prompt_tokens {
-            let cause = cause_for(row, previous.get(&worker).copied(), rows);
+            let cause = cause_for(row, previous.get(&worker).copied(), &pings);
             let usd = miss_usd(row, book);
             misses += 1;
             total_miss_usd += usd;
@@ -183,10 +184,30 @@ pub fn analyze(rows: &[RequestOutcome], book: &PricingBook, range: &str) -> Cach
     }
 }
 
+/// Sorted keep-warm ping times per worker, so a long range does not rescan every row per miss.
+type PingTimes<'a> = HashMap<Option<&'a str>, Vec<u64>>;
+
+fn ping_times(rows: &[RequestOutcome]) -> PingTimes<'_> {
+    let mut pings = PingTimes::new();
+    for row in rows
+        .iter()
+        .filter(|row| is_keep_warm(row.client.as_deref()))
+    {
+        pings
+            .entry(row.worker.as_deref())
+            .or_default()
+            .push(row.ts_ms);
+    }
+    for times in pings.values_mut() {
+        times.sort_unstable();
+    }
+    pings
+}
+
 fn cause_for(
     row: &RequestOutcome,
     previous: Option<&RequestOutcome>,
-    rows: &[RequestOutcome],
+    pings: &PingTimes<'_>,
 ) -> CacheMissCause {
     let Some(previous) = previous else {
         return CacheMissCause::First;
@@ -199,18 +220,11 @@ fn cause_for(
     }
     let gap = row.ts_ms.saturating_sub(previous.ts_ms);
     if gap > GAP_MS {
-        let worker = row.worker.as_deref().unwrap_or("");
-        let ping_before = rows.iter().any(|candidate| {
-            is_keep_warm(candidate.client.as_deref())
-                && candidate.worker.as_deref()
-                    == (if worker.is_empty() {
-                        None
-                    } else {
-                        Some(worker)
-                    })
-                && candidate.ts_ms >= previous.ts_ms
-                && candidate.ts_ms <= row.ts_ms
-                && candidate.ts_ms >= row.ts_ms.saturating_sub(GAP_MS)
+        let from = previous.ts_ms.max(row.ts_ms.saturating_sub(GAP_MS));
+        let worker = row.worker.as_deref().filter(|worker| !worker.is_empty());
+        let ping_before = pings.get(&worker).is_some_and(|times| {
+            let first = times.partition_point(|ts| *ts < from);
+            times.get(first).is_some_and(|ts| *ts <= row.ts_ms)
         });
         return if ping_before {
             CacheMissCause::IdleOverTtl
@@ -322,8 +336,10 @@ fn pct(read: u64, input: u64) -> f64 {
     if input == 0 {
         0.0
     } else {
-        let ratio = f64::from(u32::try_from(read).unwrap_or(u32::MAX))
-            / f64::from(u32::try_from(input).unwrap_or(u32::MAX));
+        // Long ranges pass u32::MAX tokens, so scale both sides down before the lossless cast.
+        let shift = u32::BITS.saturating_sub(input.leading_zeros());
+        let ratio = f64::from(u32::try_from(read >> shift).unwrap_or(u32::MAX))
+            / f64::from(u32::try_from(input >> shift).unwrap_or(u32::MAX));
         ratio * 100.0
     }
 }
@@ -420,23 +436,24 @@ mod tests {
             row(0, "prefix", "demo/a", 200_000, 0, Some("claude")),
             row(minute, "prefix", "demo/a", 120_000, 0, Some("claude")),
         ];
-        assert_eq!(cause_for(&rows[0], None, &rows), CacheMissCause::First);
+        let pings = ping_times(&rows);
+        assert_eq!(cause_for(&rows[0], None, &pings), CacheMissCause::First);
         let switch_previous = row(minute, "switch", "demo/a", 120_000, 0, Some("claude"));
         let switch = row(minute * 2, "switch", "demo/b", 120_000, 0, Some("claude"));
         assert_eq!(
-            cause_for(&switch, Some(&switch_previous), &rows),
+            cause_for(&switch, Some(&switch_previous), &pings),
             CacheMissCause::ModelSwitch
         );
         let shrink_previous = row(minute, "shrink", "demo/a", 200_000, 0, Some("claude"));
         let shrink = row(minute * 2, "shrink", "demo/a", 100_000, 0, Some("claude"));
         assert_eq!(
-            cause_for(&shrink, Some(&shrink_previous), &rows),
+            cause_for(&shrink, Some(&shrink_previous), &pings),
             CacheMissCause::PromptShrank
         );
         let idle_previous = row(0, "idle-no", "demo/a", 120_000, 0, Some("claude"));
         let idle = row(minute * 10, "idle-no", "demo/a", 120_000, 0, Some("claude"));
         assert_eq!(
-            cause_for(&idle, Some(&idle_previous), &rows),
+            cause_for(&idle, Some(&idle_previous), &pings),
             CacheMissCause::IdleNoPing
         );
         let ttl_previous = row(0, "idle-ttl", "demo/a", 120_000, 0, Some("claude"));
@@ -449,13 +466,13 @@ mod tests {
             Some("claude"),
         );
         assert_eq!(
-            cause_for(&ttl, Some(&ttl_previous), &rows),
+            cause_for(&ttl, Some(&ttl_previous), &pings),
             CacheMissCause::IdleOverTtl
         );
         let prefix_previous = row(0, "prefix", "demo/a", 120_000, 0, Some("claude"));
         let prefix = row(minute, "prefix", "demo/a", 120_000, 0, Some("claude"));
         assert_eq!(
-            cause_for(&prefix, Some(&prefix_previous), &rows),
+            cause_for(&prefix, Some(&prefix_previous), &pings),
             CacheMissCause::PrefixChanged
         );
     }
@@ -631,6 +648,44 @@ mod tests {
         let day = CacheStats::read(&store, &PricingBook::default(), now, "1d").unwrap();
         assert_eq!(hour.requests, 0);
         assert_eq!(day.requests, 1);
+    }
+
+    #[test]
+    fn long_ranges_widen_the_window_and_unknown_ranges_fail() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache-long.db");
+        let store = Store::open("sqlite", path.to_str()).unwrap();
+        let day = 24 * HOUR_MS;
+        let now = 100 * day;
+        for age_days in [3, 20, 60] {
+            store
+                .record(&row(0, "worker-a", "demo/model", 10, 0, Some("claude")))
+                .unwrap();
+            if let Store::Sqlite(connection) = &store {
+                let ts = i64::try_from(now - age_days * day).unwrap();
+                connection
+                    .lock()
+                    .unwrap()
+                    .execute(
+                        "UPDATE requests SET ts_ms = ?1 WHERE id = (SELECT MAX(id) FROM requests)",
+                        [ts],
+                    )
+                    .unwrap();
+            }
+        }
+        let read = |range| CacheStats::read(&store, &PricingBook::default(), now, range);
+        assert_eq!(read("1d").unwrap().requests, 0);
+        assert_eq!(read("7d").unwrap().requests, 1);
+        assert_eq!(read("30d").unwrap().requests, 2);
+        assert_eq!(read("all").unwrap().requests, 3);
+        assert!(read("today").is_err());
+    }
+
+    #[test]
+    fn hit_rate_stays_correct_past_u32_tokens() {
+        let billion = 1_000_000_000;
+        assert!((pct(5 * billion, 10 * billion) - 50.0).abs() < 0.001);
+        assert!((pct(1, 4) - 25.0).abs() < f64::EPSILON);
     }
 
     #[test]

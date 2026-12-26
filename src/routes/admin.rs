@@ -1636,10 +1636,13 @@ fn model_costs(
     native_sources: &HashMap<String, Option<String>>,
 ) -> insights::ModelCosts {
     let mut costs = insights::ModelCosts::new();
-    for outcome in outcomes
-        .iter()
-        .filter(|outcome| !crate::services::harness::is_keep_warm(outcome.client.as_deref()))
-    {
+    for outcome in outcomes.iter().filter(|outcome| {
+        !crate::services::harness::is_keep_warm(outcome.client.as_deref())
+            && !crate::services::error_class::is_hidden_failure(
+                outcome.status,
+                outcome.error.as_deref(),
+            )
+    }) {
         let entry = costs
             .entry(outcome.model_key.clone())
             .or_insert_with(|| ModelCost {

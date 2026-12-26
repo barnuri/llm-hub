@@ -204,8 +204,10 @@ export interface CacheTopSession {
   readonly hit_rate_pct: number;
 }
 
+export type CacheRange = "1h" | "1d" | "7d" | "30d" | "all";
+
 export interface CacheStats {
-  readonly range: "1h" | "1d";
+  readonly range: CacheRange;
   readonly hit_rate_pct: number;
   readonly requests: number;
   readonly big_misses: number;
@@ -630,6 +632,23 @@ export interface SmartAutoRules extends SmartAutoGlobs {
   /** Global globs that let a model in even when an exclude or include list would keep it out. */
   readonly allow: readonly string[];
   readonly profiles: Readonly<Record<string, SmartAutoGlobs>>;
+  /** True keeps each profile's `MODELS` and `EXCLUDE_MODELS` filters in the Smart Auto pool. */
+  readonly use_profile_filters: boolean;
+  /** Custom roles, and changes to built-in roles. */
+  readonly roles: readonly SmartAutoRole[];
+}
+
+/** The built-in work roles that a rules role scores as. */
+export type SmartAutoBaseRole = "planning" | "investigation" | "implementation" | "validation" | "conversation";
+
+/** One rules role. A name equal to a built-in role changes that role. */
+export interface SmartAutoRole extends SmartAutoGlobs {
+  readonly name: string;
+  readonly base: SmartAutoBaseRole;
+  /** Unset follows the top-level `use_profile_filters`. */
+  readonly use_profile_filters?: boolean | undefined;
+  readonly cues: readonly string[];
+  readonly allow: readonly string[];
 }
 
 export type SmartAutoRulesSource = "file" | "env" | "none";

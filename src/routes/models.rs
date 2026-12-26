@@ -193,7 +193,7 @@ pub async fn refresh_profile_models(state: &AppState, profile: &ProfileConfig) {
         data.splice(at..at, fresh);
     }
     let mut descriptors: Vec<ModelDescriptor> = state
-        .model_descriptors()
+        .all_model_descriptors()
         .iter()
         .filter(|d| d.profile != profile.name)
         .cloned()
@@ -269,10 +269,11 @@ pub async fn refresh_models(state: &AppState) -> Value {
         &copilot_profiles,
         &state.copilot_descriptions().snapshot(),
     );
+    let rules = state.smart_auto_rules().current();
     merged.extend(smart_auto_entries(
         &state.config(),
-        &state.model_descriptors(),
-        &state.smart_auto_rules().current(),
+        &state.smart_auto_descriptors(rules.rules.use_profile_filters),
+        &rules,
     ));
     merged.extend(free_entries(&state.config()));
     let payload = json!({ "object": "list", "data": merged });

@@ -16,6 +16,8 @@ pub enum RoleReason {
     ImplementationCue,
     /// The earliest cue in the user text is a validation word.
     ValidationCue,
+    /// The earliest cue in the user text belongs to a rules-defined role.
+    CustomCue,
     /// The text holds no cue but references a plan, a tasks file or a skill.
     PlanMarker,
     /// The turn carries no user text.

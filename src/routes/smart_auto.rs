@@ -39,7 +39,7 @@ use crate::schemas::smart_auto_decision::SmartAutoDecision;
 use crate::schemas::smart_auto_headers::SmartAutoHeaders;
 use crate::schemas::smart_auto_policy::SmartAutoPolicy;
 use crate::schemas::smart_auto_role_tiers::{ROLE_TIER_DEFAULTS, role_from_name};
-use crate::schemas::smart_auto_rules::SmartAutoRules;
+use crate::schemas::smart_auto_rules::{CustomRole, SmartAutoRules};
 use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::turn_signals::TurnSignals;
 use crate::services::extension_phases;
@@ -644,7 +644,8 @@ pub async fn put_rules(State(state): State<AppState>, body: Bytes) -> Response {
 #[utoipa::path(get, path = "/api/smart-auto/rules/effect", tag = "smart-auto", summary = "Effect of the rules per model", responses((status = 200, description = "Each model with eligible, reason and matched glob", body = Object), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
 pub async fn rules_effect(State(state): State<AppState>) -> Response {
     let rules = state.smart_auto_rules().current();
-    let rows = rule_effects(&state.model_descriptors(), rules.policy());
+    let snapshot = state.smart_auto_descriptors(rules.rules.use_profile_filters);
+    let rows = rule_effects(&snapshot, rules.policy());
     Json(EffectBody { rows }).into_response()
 }
 
@@ -735,8 +736,8 @@ struct TierRow {
 struct TiersReply {
     default_tier: &'static str,
     tiers: Vec<TierRow>,
-    roles: Vec<&'static str>,
-    role_tier_defaults: BTreeMap<&'static str, &'static str>,
+    roles: Vec<String>,
+    role_tier_defaults: BTreeMap<String, &'static str>,
 }
 
 /// The client route a dry run resolves for when no pin exists; affinity keys include it.
@@ -769,12 +770,14 @@ fn resolve_caller(body: &mut ResolveBody) -> Result<SmartAutoHeaders, AppError> 
         Some(name) => SmartAutoTier::from_name(&name)
             .ok_or_else(|| AppError::BadRequest(format!("unknown tier {name:?}")))?,
     };
-    let role = non_empty(body.role.take())
-        .map(|name| {
-            role_from_name(&name)
-                .ok_or_else(|| AppError::BadRequest(format!("unknown role {name:?}")))
-        })
-        .transpose()?;
+    let (role, custom_role) = match non_empty(body.role.take()) {
+        None => (None, None),
+        Some(name) => match role_from_name(&name) {
+            Some(role) => (Some(role), None),
+            None if CustomRole::valid_name(&name) => (None, Some(name)),
+            None => return Err(AppError::BadRequest(format!("unknown role {name:?}"))),
+        },
+    };
     let globs = |list: Vec<String>| -> BTreeSet<String> {
         list.into_iter().filter(|glob| !glob.is_empty()).collect()
     };
@@ -790,6 +793,7 @@ fn resolve_caller(body: &mut ResolveBody) -> Result<SmartAutoHeaders, AppError> 
             exclude: globs(std::mem::take(&mut body.exclude)),
             min_context_tokens: body.min_context,
             role,
+            custom_role,
             ..SmartAutoPolicy::default()
         },
         worker: non_empty(body.worker.take()),
@@ -809,7 +813,6 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
     let config = state.config();
     let selector = tier_selector(&config.smart_auto_presets, tier)?;
     let rules = state.smart_auto_rules().current();
-    let policy = hub_policy(&config, &rules, &selector, &caller);
     let text = non_empty(body.text);
     let signals = TurnSignals {
         estimated_prompt_tokens: 0,
@@ -822,6 +825,11 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
         prompt_cache_key: None,
         content_key: None,
     };
+    let (policy, use_profile_filters) = rules.apply_role(
+        caller.rules_mode.unwrap_or_default(),
+        hub_policy(&config, &rules, &selector, &caller),
+        &signals,
+    )?;
     let now = Instant::now();
     let affinity = state.smart_auto_affinity();
     let pinned = PIN_ENDPOINTS
@@ -838,7 +846,7 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
             AffinityKey::new(&signals, &caller, &policy, RESOLVE_ENDPOINT),
         ),
     };
-    let snapshot = state.model_descriptors();
+    let snapshot = state.smart_auto_descriptors(use_profile_filters);
     let mut pool = SmartAutoPool::eligible(&snapshot, &policy, endpoint, 0);
     pool.retain(|descriptor| {
         let Some((profile, _)) = descriptor.qualified_id.split_once('/') else {
@@ -922,7 +930,7 @@ fn resolve_dry_run(state: &AppState, mut body: ResolveBody) -> Result<ResolveRep
 pub async fn tiers(State(state): State<AppState>) -> Response {
     let config = state.config();
     let rules = state.smart_auto_rules().current();
-    let snapshot = state.model_descriptors();
+    let snapshot = state.smart_auto_descriptors(rules.rules.use_profile_filters);
     let mut rows = Vec::with_capacity(SmartAutoTier::ALL.len());
     for tier in SmartAutoTier::ALL {
         let selector = match tier_selector(&config.smart_auto_presets, tier) {
@@ -945,11 +953,18 @@ pub async fn tiers(State(state): State<AppState>) -> Response {
         tiers: rows,
         roles: ROLE_TIER_DEFAULTS
             .iter()
-            .map(|(role, _)| role.as_str())
+            .map(|(role, _)| role.as_str().to_owned())
+            .chain(rules.custom_role_names().map(|(name, _)| name.to_owned()))
             .collect(),
         role_tier_defaults: ROLE_TIER_DEFAULTS
             .iter()
-            .map(|(role, tier)| (role.as_str(), tier.as_str()))
+            .map(|(role, tier)| (role.as_str().to_owned(), tier.as_str()))
+            .chain(rules.custom_role_names().filter_map(|(name, base)| {
+                ROLE_TIER_DEFAULTS
+                    .iter()
+                    .find(|(role, _)| *role == base)
+                    .map(|(_, tier)| (name.to_owned(), tier.as_str()))
+            }))
             .collect(),
     })
     .into_response()

@@ -2,22 +2,42 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+pub mod custom_role;
 pub mod profile_rules;
 pub mod smart_auto_rules_mode;
 
 use crate::schemas::smart_auto_policy::SmartAutoPolicy;
+use crate::schemas::smart_auto_role_tiers::role_from_name;
+pub use custom_role::CustomRole;
 pub use profile_rules::ProfileRules;
 pub use smart_auto_rules_mode::SmartAutoRulesMode;
 
 /// The user-editable Smart Auto rules: global allow, exclude and include globs, and per-profile ones.
 /// Globs match the qualified `<profile>/<model>` id and the bare model id.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct SmartAutoRules {
     pub include: Vec<String>,
     pub exclude: Vec<String>,
     pub allow: Vec<String>,
     pub profiles: BTreeMap<String, ProfileRules>,
+    /// True keeps each profile's `MODELS` and `EXCLUDE_MODELS` filters in the Smart Auto pool.
+    pub use_profile_filters: bool,
+    /// Custom roles, and changes to built-in roles.
+    pub roles: Vec<CustomRole>,
+}
+
+impl Default for SmartAutoRules {
+    fn default() -> Self {
+        Self {
+            include: Vec::new(),
+            exclude: Vec::new(),
+            allow: Vec::new(),
+            profiles: BTreeMap::new(),
+            use_profile_filters: true,
+            roles: Vec::new(),
+        }
+    }
 }
 
 impl SmartAutoRules {
@@ -44,7 +64,57 @@ impl SmartAutoRules {
             Self::check_globs(&format!("profiles.{profile}.include"), &rules.include)?;
             Self::check_globs(&format!("profiles.{profile}.exclude"), &rules.exclude)?;
         }
+        self.check_roles()
+    }
+
+    fn check_roles(&self) -> Result<(), String> {
+        let mut names = BTreeSet::new();
+        for role in &self.roles {
+            let name = &role.name;
+            if !CustomRole::valid_name(name) {
+                return Err(format!(
+                    "roles name {name:?} is invalid: use 1 to 64 ASCII letters, digits, '-' or '_'"
+                ));
+            }
+            if !names.insert(name.to_ascii_lowercase()) {
+                return Err(format!("roles name {name:?} is used more than once"));
+            }
+            if let Some(builtin) = role_from_name(name)
+                && builtin != role.base
+            {
+                return Err(format!(
+                    "roles.{name} changes a built-in role, so its base must be {}",
+                    builtin.as_str()
+                ));
+            }
+            if let Some(cue) = role
+                .cues
+                .iter()
+                .find(|cue| CustomRole::cue_words(cue).is_none())
+            {
+                return Err(format!(
+                    "roles.{name} cue {cue:?} is invalid: use 1 to 3 words of letters, digits and inner . / - _"
+                ));
+            }
+            Self::check_globs(&format!("roles.{name}.include"), &role.include)?;
+            Self::check_globs(&format!("roles.{name}.exclude"), &role.exclude)?;
+            Self::check_globs(&format!("roles.{name}.allow"), &role.allow)?;
+        }
         Ok(())
+    }
+
+    /// The restrictions one role adds on top of the global rules.
+    #[must_use]
+    pub fn role_policy(role: &CustomRole) -> SmartAutoPolicy {
+        let mut policy = SmartAutoPolicy {
+            exclude: Self::globs(&role.exclude),
+            allow: Self::globs(&role.allow),
+            ..SmartAutoPolicy::default()
+        };
+        if !role.include.is_empty() {
+            policy.include.push(Self::globs(&role.include));
+        }
+        policy
     }
 
     /// The policy these rules add. Empty lists add no restriction.
@@ -179,6 +249,53 @@ mod tests {
             SmartAutoRules::from_json(br#"{"include":["copilot/*"],"exclude":["*x*"]}"#).unwrap();
         assert!(rules.allow.is_empty());
         assert!(rules.to_policy().allow.is_empty());
+    }
+
+    #[test]
+    fn profile_filters_default_on_and_roles_parse() {
+        let rules = SmartAutoRules::from_json(b"{}").unwrap();
+        assert!(rules.use_profile_filters);
+        assert!(rules.roles.is_empty());
+        let rules = SmartAutoRules::from_json(
+            br#"{"use_profile_filters":false,"roles":[{"name":"docs","base":"implementation",
+                "cues":["release notes"],"include":["a/*"],"exclude":["*x*"],"allow":["a/x"]}]}"#,
+        )
+        .unwrap();
+        assert!(!rules.use_profile_filters);
+        let policy = SmartAutoRules::role_policy(&rules.roles[0]);
+        assert_eq!(policy.include.len(), 1);
+        assert_eq!(policy.exclude.len(), 1);
+        assert_eq!(policy.allow.len(), 1);
+    }
+
+    #[test]
+    fn invalid_roles_are_rejected() {
+        for (json, needle) in [
+            (r#"{"roles":[{"name":"a b","base":"planning"}]}"#, "invalid"),
+            (
+                r#"{"roles":[{"name":"docs","base":"planning"},{"name":"DOCS","base":"planning"}]}"#,
+                "more than once",
+            ),
+            (
+                r#"{"roles":[{"name":"Planning","base":"validation"}]}"#,
+                "base must be planning",
+            ),
+            (
+                r#"{"roles":[{"name":"docs","base":"planning","cues":["!"]}]}"#,
+                "cue",
+            ),
+            (
+                r#"{"roles":[{"name":"docs","base":"planning","exclude":[""]}]}"#,
+                "roles.docs.exclude",
+            ),
+            (
+                r#"{"roles":[{"name":"docs","base":"coding"}]}"#,
+                "invalid rules JSON",
+            ),
+        ] {
+            let error = SmartAutoRules::from_json(json.as_bytes()).unwrap_err();
+            assert!(error.contains(needle), "{json}: {error}");
+        }
     }
 
     #[test]

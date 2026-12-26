@@ -66,6 +66,8 @@ struct Inner {
     model_cache: ArcSwap<Option<Arc<CachedModels>>>,
     /// Rebuilt with the model list on every refresh, never per request.
     model_descriptors: ArcSwap<ModelDescriptorSnapshot>,
+    /// `model_descriptors` plus the models their profile filters drop.
+    all_model_descriptors: ArcSwap<ModelDescriptorSnapshot>,
     model_usage: ArcSwap<HashMap<String, u64>>,
     /// Verified solver passes and fails per model id, refreshed with the usage counts.
     model_verdicts: ArcSwap<HashMap<String, (u32, u32)>>,
@@ -266,6 +268,7 @@ impl AppState {
             api_key_hashes: ArcSwap::from_pointee(HashSet::new()),
             model_cache: ArcSwap::from_pointee(None),
             model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
+            all_model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
             model_usage: ArcSwap::from_pointee(HashMap::new()),
             model_verdicts: ArcSwap::from_pointee(HashMap::new()),
             task_model_scores: ArcSwap::from_pointee(HashMap::new()),
@@ -538,12 +541,33 @@ impl AppState {
         self.0.model_descriptors.load_full()
     }
 
+    /// The descriptors of the last refresh, including the models profile filters drop.
+    pub fn all_model_descriptors(&self) -> Arc<ModelDescriptorSnapshot> {
+        self.0.all_model_descriptors.load_full()
+    }
+
+    /// The pool Smart Auto selects from, with or without the profile filters.
+    pub fn smart_auto_descriptors(
+        &self,
+        use_profile_filters: bool,
+    ) -> Arc<ModelDescriptorSnapshot> {
+        if use_profile_filters {
+            self.model_descriptors()
+        } else {
+            self.all_model_descriptors()
+        }
+    }
+
     /// Swaps in the descriptors a model refresh built, and the cost scores they price to.
     /// Readers keep the snapshot they loaded.
-    /// A model its profile excludes (`exclude_models`) is dropped, so no pool sees it.
-    pub fn set_model_descriptors(&self, mut descriptors: Vec<ModelDescriptor>) {
+    /// A model its profile filters out is kept only for Smart Auto with `use_profile_filters` off.
+    pub fn set_model_descriptors(&self, descriptors: Vec<ModelDescriptor>) {
         let config = self.config();
-        descriptors.retain(|descriptor| !config.excludes_qualified(&descriptor.qualified_id));
+        let kept: Vec<ModelDescriptor> = descriptors
+            .iter()
+            .filter(|descriptor| !config.excludes_qualified(&descriptor.qualified_id))
+            .cloned()
+            .collect();
         let book = self.pricing_book();
         let ids = || {
             descriptors
@@ -554,9 +578,15 @@ impl AppState {
         self.0.model_costs.store(Arc::new(costs));
         let prices = SmartAutoLive::price_cards(&book, ids());
         self.0.model_prices.store(Arc::new(prices));
-        self.0
-            .model_descriptors
-            .store(Arc::new(ModelDescriptorSnapshot::new(descriptors)));
+        let dropped = kept.len() < descriptors.len();
+        let all = Arc::new(ModelDescriptorSnapshot::new(descriptors));
+        let filtered = if dropped {
+            Arc::new(ModelDescriptorSnapshot::new(kept))
+        } else {
+            Arc::clone(&all)
+        };
+        self.0.all_model_descriptors.store(all);
+        self.0.model_descriptors.store(filtered);
     }
 
     /// Cost score (0 dearest, 10 free) of each priced model.

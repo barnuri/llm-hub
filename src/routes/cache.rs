@@ -141,7 +141,7 @@ mod tests {
         let result = list(
             State(state),
             Query(CacheQuery {
-                range: Some("7d".to_owned()),
+                range: Some("90d".to_owned()),
             }),
         )
         .await;

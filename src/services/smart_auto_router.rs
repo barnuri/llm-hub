@@ -199,7 +199,7 @@ impl SmartAutoRouter {
         let directive = Self::directive(signals);
         let outcome = match &directive {
             Some(ModelDirective::Model(names)) => {
-                let turn = SmartAutoRoles::classify_user_text(signals, policy.role);
+                let turn = Self::turn(signals, policy);
                 if let Some(model) = Self::directed(pool, names, tier, turn, usage, live) {
                     return Some(Choice {
                         directive: Some(DirectiveOutcome::Applied),
@@ -227,6 +227,15 @@ impl SmartAutoRouter {
         )?;
         choice.directive = outcome;
         Some(choice)
+    }
+
+    /// The role of the turn, naming a custom cue as the reason when one set the role.
+    fn turn(signals: &TurnSignals, policy: &SmartAutoPolicy) -> RoleDecision {
+        let mut turn = SmartAutoRoles::classify_user_text(signals, policy.role);
+        if policy.role_cued {
+            turn.reason = RoleReason::CustomCue;
+        }
+        turn
     }
 
     /// The model directive of a user turn. A tool continuation carries no new user text.
@@ -296,7 +305,7 @@ impl SmartAutoRouter {
         let (pinned, pinned_role, pinned_plan_backed, affinity, key) = match pin {
             Ok(found) => found,
             Err(miss) => {
-                let turn = SmartAutoRoles::classify_user_text(signals, policy.role);
+                let turn = Self::turn(signals, policy);
                 let incumbent = Self::incumbent(pool, anchor, turn.role, now);
                 let (model, reason) = Self::pick(
                     pool,
@@ -335,7 +344,7 @@ impl SmartAutoRouter {
                 ..Choice::routed(pinned, turn, RouteReason::ToolContinuationReplay, None)
             });
         }
-        let turn = SmartAutoRoles::classify_user_text(signals, policy.role);
+        let turn = Self::turn(signals, policy);
         if user_pin {
             return Some(Choice {
                 user_pin,

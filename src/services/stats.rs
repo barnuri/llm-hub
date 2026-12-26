@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::consts::{STATS_MAX_MODEL_KEYS, STATS_OVERFLOW_KEY};
 use crate::schemas::keep_warm_summary::KeepWarmSummary;
+use crate::services::error_class::is_hidden_failure;
 use crate::services::harness::is_keep_warm;
 use crate::services::pricing::{split_cached_input, split_cached_input_for};
 
@@ -166,6 +167,9 @@ pub struct RequestOutcome {
 
 impl StatsRegistry {
     pub fn record(&self, outcome: &RequestOutcome) {
+        if is_hidden_failure(outcome.status, outcome.error.as_deref()) {
+            return;
+        }
         record_into(&self.by_profile, &outcome.profile, outcome, usize::MAX);
         record_into(
             &self.by_model,
@@ -240,7 +244,11 @@ pub fn series_from_outcomes(
     if bucket_ms == 0 {
         return Vec::new();
     }
-    let models: BTreeSet<String> = outcomes.iter().map(|row| row.model_key.clone()).collect();
+    let counted: Vec<&RequestOutcome> = outcomes
+        .iter()
+        .filter(|row| !is_hidden_failure(row.status, row.error.as_deref()))
+        .collect();
+    let models: BTreeSet<String> = counted.iter().map(|row| row.model_key.clone()).collect();
     if models.is_empty() {
         return Vec::new();
     }
@@ -264,7 +272,7 @@ pub fn series_from_outcomes(
             break;
         }
     }
-    for outcome in outcomes {
+    for outcome in counted {
         if outcome.ts_ms < since_ms || outcome.ts_ms > until_ms {
             continue;
         }
@@ -704,6 +712,32 @@ mod tests {
         assert_eq!(series[0].requests, 0);
         assert_eq!(series[1].ts_ms, hour * 2);
         assert_eq!(series[1].requests, 1);
+    }
+
+    #[test]
+    fn failures_the_client_did_not_see_are_not_counted() {
+        let registry = StatsRegistry::default();
+        let mut rows = Vec::new();
+        for (model, error) in [
+            ("p/recovered", "HTTP 429; retried on the next fallback"),
+            ("p/broke", "Insufficient balance"),
+            ("p/real", "boom"),
+        ] {
+            let mut row = outcome("p", model, 429);
+            row.error = Some(error.into());
+            registry.record(&row);
+            rows.push(row);
+        }
+
+        let snapshot = registry.snapshot("live", false);
+        assert_eq!(snapshot.overview.requests, 1);
+        assert_eq!(snapshot.overview.errors, 1);
+        assert_eq!(snapshot.overview.tokens_in, 10);
+        assert_eq!(snapshot.models.len(), 1);
+        assert_eq!(snapshot.models[0].key, "p/real");
+        let series = series_from_outcomes(&rows, SERIES_HOUR_MS, 0, 0);
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].requests, 1);
     }
 
     #[test]

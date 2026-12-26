@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::schemas::hub_selector::HubSelector;
 use crate::schemas::smart_auto_headers::SmartAutoHeaders;
 use crate::schemas::smart_auto_policy::SmartAutoPolicy;
+use crate::schemas::smart_auto_rules::CustomRole;
 use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::work_role::WorkRole;
 
@@ -98,6 +99,9 @@ impl SmartAutoFlags {
         if let Some(role) = policy.role {
             headers.push((SmartAutoHeaders::ROLE, role.as_str().to_string()));
         }
+        if let Some(name) = &policy.custom_role {
+            headers.push((SmartAutoHeaders::ROLE, name.clone()));
+        }
         headers
     }
 
@@ -151,7 +155,17 @@ impl SmartAutoFlags {
                 Ok(())
             }
             Self::ROLE_FLAG => {
-                Self::set_once(flag, &mut self.policy.role, Self::parse_role(flag, value)?)
+                if self.policy.role.is_some() || self.policy.custom_role.is_some() {
+                    return Err(format!("{flag} is given more than once"));
+                }
+                match Self::parse_role(flag, value) {
+                    Ok(role) => self.policy.role = Some(role),
+                    Err(_) if CustomRole::valid_name(value) => {
+                        self.policy.custom_role = Some(value.to_string());
+                    }
+                    Err(error) => return Err(error),
+                }
+                Ok(())
             }
             _ => Err(format!(
                 "unknown flag {flag}: use {}, {}, {}, {}, {} or {}",
@@ -319,7 +333,7 @@ mod tests {
         let cases: [&[&str]; 7] = [
             &["--smart-auto-tier=max"],
             &["--smart-auto-min-context=1g"],
-            &["--smart-auto-role=coding"],
+            &["--smart-auto-role=not a role"],
             &["--smart-auto-include=copilot/*,"],
             &["--smart-auto-tier"],
             &["--smart-auto-bogus=x"],

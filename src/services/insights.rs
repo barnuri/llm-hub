@@ -25,6 +25,7 @@ use crate::schemas::insights::solver_verdict::SolverVerdict;
 use crate::schemas::insights::use_case_pick::UseCasePick;
 use crate::schemas::model_context::{max_input_tokens_from_item, strip_window_suffix};
 use crate::schemas::work_role::WorkRole;
+use crate::services::error_class::is_hidden_failure;
 use crate::services::harness::{classify, is_keep_warm};
 use crate::services::smart_auto_suitability::SmartAutoSuitability;
 use crate::services::stats::{RequestOutcome, tokens_per_sec, uncached_input_for};
@@ -102,7 +103,10 @@ pub fn build_report_priced(
 ) -> InsightsReport {
     let calls: Vec<&RequestOutcome> = outcomes
         .iter()
-        .filter(|outcome| !is_keep_warm(outcome.client.as_deref()))
+        .filter(|outcome| {
+            !is_keep_warm(outcome.client.as_deref())
+                && !is_hidden_failure(outcome.status, outcome.error.as_deref())
+        })
         .collect();
     let mut by_model: HashMap<&str, Vec<&RequestOutcome>> = HashMap::new();
     for &outcome in &calls {
@@ -427,7 +431,10 @@ struct ReasonTally {
 
 fn failure_reasons(outcomes: &[RequestOutcome]) -> Vec<FailureReason> {
     let mut tallies: HashMap<String, ReasonTally> = HashMap::new();
-    for call in outcomes.iter().filter(|call| !is_success(call)) {
+    for call in outcomes
+        .iter()
+        .filter(|call| !is_success(call) && !is_hidden_failure(call.status, call.error.as_deref()))
+    {
         let tally = tallies.entry(failure_reason(call)).or_default();
         tally.count += 1;
         tally.models.insert(call.model_key.clone());
@@ -1260,6 +1267,35 @@ mod tests {
             generated_ms,
             &ModelEvidence::default(),
         )
+    }
+
+    #[test]
+    fn failures_the_client_did_not_see_are_not_counted() {
+        let mut calls = vec![ok("p/m", 10, 100)];
+        for error in [
+            "HTTP 429; retried on the next fallback",
+            "Insufficient balance",
+            "boom",
+        ] {
+            let mut failed = call("p/m", 429, 10, 100);
+            failed.error = Some(error.into());
+            calls.push(failed);
+        }
+
+        let report = build_report_priced(
+            &calls,
+            &HashMap::new(),
+            "1d",
+            1,
+            NOW_MS,
+            &ModelEvidence::default(),
+        );
+
+        let model = &report.models[0];
+        assert_eq!((model.requests, model.errors), (2, 1));
+        assert_eq!(model.consecutive_failures, 1);
+        assert!((model.success_rate_pct - 50.0).abs() < 1e-9);
+        assert_eq!(failure_reasons(&calls).len(), 1);
     }
 
     #[test]

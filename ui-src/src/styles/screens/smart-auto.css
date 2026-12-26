@@ -120,6 +120,28 @@
   margin: 8px 0 0;
 }
 
+.smart-auto-rules-filters,
+.smart-auto-roles {
+  margin-bottom: 20px;
+}
+
+.smart-auto-rules-filters .smart-auto-rules-hint {
+  margin: 4px 0 0;
+}
+
+.smart-auto-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.smart-auto-role-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 14px;
+}
+
 .smart-auto-globs {
   min-width: 0;
 }

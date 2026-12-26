@@ -1,8 +1,10 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Checkbox } from "../components/Checkbox";
 import { CostOverTimePanel } from "../components/CostOverTimePanel";
 import { Segmented, type SegmentedOption } from "../components/Segmented";
 import { SmartAutoFeaturesPanel } from "../components/SmartAutoFeaturesPanel";
+import { SmartAutoRolesEditor } from "../components/SmartAutoRolesEditor";
 import { KpiCard } from "../components/KpiCard";
 import { ModelHealthPanel } from "../components/ModelHealthPanel";
 import { ModelName } from "../components/ModelName";
@@ -415,19 +417,46 @@ function cleanRules(rules: SmartAutoRules): SmartAutoRules {
   for (const [name, globs] of Object.entries(rules.profiles)) {
     profiles[name] = cleanGlobs(globs);
   }
-  return { ...cleanGlobs(rules), allow: cleanGlobList(rules.allow), profiles };
+  const roles = rules.roles.map((role) => ({
+    ...role,
+    ...cleanGlobs(role),
+    name: role.name.trim(),
+    allow: cleanGlobList(role.allow),
+    cues: cleanGlobList(role.cues),
+  }));
+  return {
+    ...cleanGlobs(rules),
+    allow: cleanGlobList(rules.allow),
+    profiles,
+    use_profile_filters: rules.use_profile_filters,
+    roles,
+  };
 }
 
-/** Rules as the hub returned them; a missing `allow` from the server reads as an empty list. */
+/** Rules as the hub returned them; missing fields from the server read as their defaults. */
 function fromServer(rules: SmartAutoRules): SmartAutoRules {
-  return { ...rules, allow: rules.allow ?? [] };
+  return {
+    ...rules,
+    allow: rules.allow ?? [],
+    use_profile_filters: rules.use_profile_filters ?? true,
+    roles: rules.roles ?? [],
+  };
 }
 
 /** A stable text form of the cleaned rules, so the draft can be compared with the saved copy. */
 function serializeRules(rules: SmartAutoRules): string {
   const clean = cleanRules(rules);
   const profiles = Object.entries(clean.profiles).sort(([a], [b]) => a.localeCompare(b));
-  return JSON.stringify([clean.include, clean.exclude, clean.allow, profiles]);
+  const roles = clean.roles.map((role) => [
+    role.name,
+    role.base,
+    role.use_profile_filters ?? null,
+    role.cues,
+    role.include,
+    role.exclude,
+    role.allow,
+  ]);
+  return JSON.stringify([clean.include, clean.exclude, clean.allow, profiles, clean.use_profile_filters, roles]);
 }
 
 /** `globs` with one of its two lists replaced. */
@@ -678,10 +707,11 @@ interface GlobListProps {
   readonly globs: readonly string[];
   readonly disabled: boolean;
   readonly onChange: (globs: readonly string[]) => void;
+  readonly placeholder?: string | undefined;
 }
 
 /** Glob chips, each with its own remove button, and a field that adds one on Enter or Add. */
-function GlobList({ label, globs, disabled, onChange }: GlobListProps) {
+function GlobList({ label, globs, disabled, onChange, placeholder = "copilot/claude-*" }: GlobListProps) {
   const [draft, setDraft] = useState("");
 
   const add = (event: FormEvent<HTMLFormElement>) => {
@@ -719,7 +749,7 @@ function GlobList({ label, globs, disabled, onChange }: GlobListProps) {
         <input
           className="input"
           aria-label={`Add to ${label}`}
-          placeholder="copilot/claude-*"
+          placeholder={placeholder}
           value={draft}
           disabled={disabled}
           onChange={(event) => setDraft(event.target.value)}
@@ -978,6 +1008,27 @@ function SmartAutoRulesPanel({
             />
           </div>
         </div>
+
+        <div className="smart-auto-rules-filters">
+          <Checkbox
+            label="Apply each profile's MODELS and EXCLUDE_MODELS filters to Smart Auto"
+            checked={draft.use_profile_filters}
+            disabled={locked}
+            onChange={(checked) => edit({ ...draft, use_profile_filters: checked })}
+          />
+          <p className="dim smart-auto-rules-hint">
+            When off, Smart Auto can also pick models that these filters drop. Direct requests stay filtered.
+          </p>
+        </div>
+
+        <SmartAutoRolesEditor
+          roles={draft.roles}
+          disabled={locked}
+          renderGlobs={(label, globs, onChange, placeholder) => (
+            <GlobList label={label} globs={globs} disabled={locked} placeholder={placeholder} onChange={onChange} />
+          )}
+          onChange={(roles) => edit({ ...draft, roles })}
+        />
 
         <h3 className="smart-auto-rules-heading">Per profile</h3>
         <form className="smart-auto-rules-form" onSubmit={addProfile}>
