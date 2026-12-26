@@ -63,9 +63,9 @@ jobs:
           shared-key: lint
           cache-on-failure: true
       - run: scripts/check.sh fast
-      - run: bash -n scripts/auto-reinstall.sh && sh -n .github/actions/runner-race/runner-race.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs scripts/fetch-benchmarks.test.mjs
+      - run: bash -n scripts/auto-reinstall.sh && sh -n .github/actions/runner-race/runner-race.sh && node --test scripts/auto-reinstall.test.mjs scripts/cache-savings.test.mjs scripts/fetch-benchmarks.test.mjs scripts/runner-race.test.mjs
 
-  # One row per runner pool. Rows with the same group race: the first success wins (.github/actions/runner-race).
+  # One row per runner pool. Rows with the same group race (.github/actions/runner-race).
   coverage:
     name: coverage (${{ matrix.runner }})
     needs: changes
@@ -113,6 +113,7 @@ jobs:
         run: |
           jq -r '"Total line coverage: \(.data[0].totals.lines.percent | floor)%"' target/coverage.json >> "$GITHUB_STEP_SUMMARY" || true
 
+  # The first runner to start runs the tests. A later one of the same group stops at once.
   test:
     name: test-${{ matrix.os }} (${{ matrix.runner }})
     needs: changes
@@ -134,21 +135,25 @@ jobs:
       - id: race
         uses: ./.github/actions/runner-race
         with:
-          mode: state
-          groups: test-${{ matrix.os }}
-      - if: steps.race.outputs.state != 'won'
+          mode: start
+          groups: test-${{ matrix.os }} (${{ matrix.runner }})
+      # pr-ok finds a yielded job by this step name (runner-race.sh), so its green result never counts.
+      - name: Yield to the first runner
+        if: steps.race.outputs.state == 'yield'
+        run: echo "Another runner started first"
+      - if: steps.race.outputs.state != 'yield'
         run: rustup toolchain install
-      - if: steps.race.outputs.state != 'won'
+      - if: steps.race.outputs.state != 'yield'
         uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - if: steps.race.outputs.state != 'won'
+      - if: steps.race.outputs.state != 'yield'
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'Cargo.toml') }}
           shared-key: test-${{ matrix.runner }}
           cache-on-failure: true
-      - if: steps.race.outputs.state != 'won'
+      - if: steps.race.outputs.state != 'yield'
         run: cargo nextest run --all-targets --no-fail-fast
 
   ui:
