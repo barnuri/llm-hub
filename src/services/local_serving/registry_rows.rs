@@ -2,11 +2,19 @@
 //! registry and finds each model's GGUF file on disk.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::services::local_tuner::registry::row_id;
 
 const MIN_COLS: usize = 5;
 const GGUF_EXTENSION: &str = "gguf";
+
+/// Serializes the read-modify-write edits of this process.
+fn edit_lock() -> MutexGuard<'static, ()> {
+    static EDITS: Mutex<()> = Mutex::new(());
+    // The guarded data is on disk, so a poisoned lock is still usable.
+    EDITS.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The inference engine that serves a registry row.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -120,13 +128,11 @@ pub fn read(path: &Path) -> std::io::Result<Vec<RegistryRow>> {
 ///
 /// Returns an error when the registry cannot be read or written, or the model row is unknown.
 pub fn set_engine(path: &Path, id: &str, engine: Engine) -> Result<(), String> {
+    let _edit = edit_lock();
     let target =
         std::fs::canonicalize(path).map_err(|err| format!("cannot read registry: {err}"))?;
     let original =
         std::fs::read_to_string(&target).map_err(|err| format!("cannot read registry: {err}"))?;
-    let permissions = std::fs::metadata(&target)
-        .map_err(|err| format!("cannot inspect registry: {err}"))?
-        .permissions();
     let mut out = String::with_capacity(original.len() + 16);
     let mut found = false;
     for line in original.split_inclusive('\n') {
@@ -155,9 +161,46 @@ pub fn set_engine(path: &Path, id: &str, engine: Engine) -> Result<(), String> {
         return Err(format!("unknown model {id:?}"));
     }
     if out != original {
-        crate::utils::atomic_write::write_atomically(&target, out.as_bytes())
-            .map_err(|err| format!("cannot write registry: {err}"))?;
-        std::fs::set_permissions(&target, permissions)
+        rewrite(&target, &out)?;
+    }
+    Ok(())
+}
+
+/// Appends `row` and creates a missing registry. The same row a second time changes nothing.
+///
+/// # Errors
+///
+/// Returns an error when the registry cannot be read or written, or another row has the id.
+pub fn append_row(path: &Path, row: &str) -> Result<(), String> {
+    let _edit = edit_lock();
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut text = match std::fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("cannot read registry: {err}")),
+    };
+    if let Some(line) = text.lines().find(|line| row_id(line) == row_id(row)) {
+        return if line == row {
+            Ok(())
+        } else {
+            Err(format!("the registry already has the id {:?}", row_id(row)))
+        };
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(row);
+    text.push('\n');
+    rewrite(&target, &text)
+}
+
+/// Replaces the registry through an atomic rename and keeps its permissions.
+fn rewrite(target: &Path, text: &str) -> Result<(), String> {
+    let permissions = std::fs::metadata(target).map(|found| found.permissions());
+    crate::utils::atomic_write::write_atomically(target, text.as_bytes())
+        .map_err(|err| format!("cannot write registry: {err}"))?;
+    if let Ok(permissions) = permissions {
+        std::fs::set_permissions(target, permissions)
             .map_err(|err| format!("cannot preserve registry permissions: {err}"))?;
     }
     Ok(())
@@ -199,7 +242,7 @@ pub fn resolve_model_file(
 }
 
 /// Returns `<snapshot>/<file>` of the first snapshot by name that holds the file.
-fn find_in_snapshots(snapshots: &Path, file: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_snapshots(snapshots: &Path, file: &str) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(snapshots)
         .ok()?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
@@ -337,6 +380,22 @@ mod tests {
         let err = set_engine(&path, "missing", Engine::Llama).unwrap_err();
 
         assert_eq!(err, "unknown model \"missing\"");
+    }
+
+    #[test]
+    fn append_row_creates_the_file_once_and_refuses_another_row_of_the_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.registry");
+        append_row(&path, "a|o/r|a.gguf|1|2||").unwrap();
+        std::fs::write(&path, "# keep\na|o/r|a.gguf|1|2||").unwrap();
+        append_row(&path, "b|o/r|b.gguf|1|2||").unwrap();
+        append_row(&path, "b|o/r|b.gguf|1|2||").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# keep\na|o/r|a.gguf|1|2||\nb|o/r|b.gguf|1|2||\n"
+        );
+        assert!(append_row(&path, "a|o/r|other.gguf|1|2||").is_err());
+        assert!(append_row(dir.path(), "c|o/r|c.gguf|1|2||").is_err());
     }
 
     #[test]

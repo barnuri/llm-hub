@@ -2166,6 +2166,356 @@
         }
       }
     },
+    "/api/local/downloads": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List model downloads",
+        "operationId": "list_downloads",
+        "responses": {
+          "200": {
+            "description": "Jobs in start order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Download a model",
+        "operationId": "start_download",
+        "requestBody": {
+          "description": "A GGUF model of a repository",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only, or the repository needs a token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The id or a file is taken.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hugging Face failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Too little disk space.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/downloads/{id}": {
+      "delete": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Cancel a download",
+        "operationId": "cancel_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Model id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Dropped; unfinished downloads lose their files"
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A partial file could not be removed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/downloads/{id}/pause": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Pause a download",
+        "operationId": "pause_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Model id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/downloads/{id}/resume": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Resume a download",
+        "operationId": "resume_download",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Model id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The job is not paused or failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Too little disk space.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/local/gate": {
       "get": {
         "tags": [
@@ -2227,6 +2577,215 @@
           },
           "500": {
             "description": "The RAM size is not detectable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/hf/files": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "List the GGUF models of a repository",
+        "operationId": "hf_files",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Models, a split one as one entry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FilesReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The repository needs a token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hugging Face failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/hf/search": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Search Hugging Face repositories",
+        "operationId": "hf_search",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "format",
+            "in": "path",
+            "description": "`gguf` (default) or `mlx`.",
+            "required": true,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Repositories by downloads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Hugging Face failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/local/hf/token": {
+      "put": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Keep a Hugging Face token in memory",
+        "operationId": "set_hf_token",
+        "requestBody": {
+          "description": "The token; empty clears it",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Kept until the hub restarts"
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid hub key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Config is read-only (LLM_HUB_CONFIG_READONLY=true).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6308,6 +6867,81 @@
           "ui"
         ]
       },
+      "DownloadReport": {
+        "type": "object",
+        "description": "One download job.",
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/JobView"
+          }
+        }
+      },
+      "DownloadRequest": {
+        "type": "object",
+        "description": "A download the page asks for.",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "ctx": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The listed file name, the first shard of a split model."
+          },
+          "format": {
+            "type": "string",
+            "description": "Only `gguf` for now."
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The model id of the new registry row."
+          },
+          "profile": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `KIND=local` profile whose registry gets the model."
+          },
+          "repo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "DownloadsReport": {
+        "type": "object",
+        "description": "The download jobs.",
+        "required": [
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobView"
+            }
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Error envelope the hub returns on a failed `/api/*` or `/v1/*` call.",
@@ -6433,6 +7067,25 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          }
+        }
+      },
+      "FilesReport": {
+        "type": "object",
+        "description": "The GGUF models of a repository at one commit.",
+        "required": [
+          "commit",
+          "files"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HfFile"
             }
           }
         }
@@ -6599,6 +7252,72 @@
           }
         }
       },
+      "HfFile": {
+        "type": "object",
+        "description": "One downloadable model of a repository. A split model is one entry, named after its first shard.",
+        "required": [
+          "name",
+          "shards"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "quant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shards": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The total size of all shards, `null` when Hugging Face does not report it.",
+            "minimum": 0
+          }
+        }
+      },
+      "HfRepo": {
+        "type": "object",
+        "description": "One repository of a search result.",
+        "required": [
+          "repo",
+          "gated"
+        ],
+        "properties": {
+          "downloads": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "gated": {
+            "type": "object",
+            "description": "`false`, or the gate kind as text."
+          },
+          "likes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
+          },
+          "repo": {
+            "type": "string"
+          }
+        }
+      },
       "HiddenModel": {
         "type": "object",
         "description": "A model the hub hides, with the reason.",
@@ -6673,6 +7392,57 @@
         "properties": {
           "model": {
             "type": "string"
+          }
+        }
+      },
+      "JobState": {
+        "type": "string",
+        "description": "Where a job stands.",
+        "enum": [
+          "running",
+          "paused",
+          "done",
+          "failed"
+        ]
+      },
+      "JobView": {
+        "type": "object",
+        "description": "What the job list shows.",
+        "required": [
+          "id",
+          "format",
+          "state",
+          "done_bytes"
+        ],
+        "properties": {
+          "done_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "format": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`null` while the size of a file is unknown.",
+            "minimum": 0
           }
         }
       },
@@ -7518,6 +8288,21 @@
           }
         }
       },
+      "SearchReport": {
+        "type": "object",
+        "description": "The repositories of a search.",
+        "required": [
+          "repos"
+        ],
+        "properties": {
+          "repos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HfRepo"
+            }
+          }
+        }
+      },
       "SetLocalEngineInput": {
         "type": "object",
         "required": [
@@ -7627,6 +8412,18 @@
           }
         },
         "additionalProperties": false
+      },
+      "TokenInput": {
+        "type": "object",
+        "description": "The Hugging Face token of the page.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        }
       },
       "TokenUsageSource": {
         "type": "string",

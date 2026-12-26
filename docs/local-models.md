@@ -43,6 +43,28 @@ Use `LLM_HUB_<NAME>_UNGATED_MODELS` for a comma-separated list of mistral.rs mod
 without a passed gate. Set `LLM_HUB_<NAME>_ALLOW_UNGATED=true` to allow every `mistralrs` row without
 a passed gate. Both overrides bypass this startup check for a model that has not passed the gate.
 
+## Downloading models
+
+The Local Models page downloads GGUF models from Hugging Face into a `KIND=local` profile.
+
+- Files go to `<HF_CACHE>/models--<org>--<repo>/snapshots/<commit>/`. A split model is one download
+  of all its shards. The hub writes `<file>.part`, resumes it with a range request and checks the
+  SHA-256 of an LFS file.
+- After the last file the hub appends `id|repo|file|size_gb|ctx|quant|` to the profile's registry,
+  records the model in `<HF_CACHE>/llm-hub-downloads.json` and reloads the registry. `ctx` is 8192
+  when the request gives none.
+- The hub refuses an id that the registry or `<MODELS_DIR>/<id>.gguf` already uses.
+- The pool uses the first snapshot by name that holds the file. When an earlier snapshot holds the
+  same files (same sizes, then same SHA-256), the hub reuses them. When a size differs or a shard is
+  missing there, the hub refuses the download. A different SHA-256 fails the job.
+- A download needs the missing bytes plus 10 GB of free disk.
+- The token is the one typed on the page, else `HF_TOKEN`, else the file `HF_TOKEN_PATH`,
+  `$HF_HOME/token` or `~/.cache/huggingface/token`. The hub keeps a typed token in memory only.
+- `HF_ENDPOINT` replaces `https://huggingface.co`. The hub sends the token to that address.
+- Jobs live in memory. A restart forgets them; start the same download again to continue from the
+  `.part` files. A download started again after a restart does not record the shards that were
+  already complete in the manifest.
+
 ## A stream stalls but a plain request answers
 
 **Symptom.** The client shows no reply. The hub logs

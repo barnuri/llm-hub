@@ -34,6 +34,12 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | POST | `/api/fallbacks` | Set the default fallback chain. See [Fallbacks](fallbacks-and-transforms.md#fallbacks). | key |
 | POST | `/api/local/models/{profile}/{model}/gate` | Run one local model gate in the background. Body: optional `engine` (`llama` or `mistralrs`; defaults to the registry engine). Returns 202, or 409 while that model is running or gated. | key |
 | GET | `/api/local/hardware` | CPU, GPU, RAM, free disk and local profiles of the hub machine. | key |
+| GET | `/api/local/hf/search` | Hugging Face repositories. Query `q`, `format` (`gguf` or `mlx`). | key |
+| GET | `/api/local/hf/files` | GGUF models of `repo`, a split model as one entry. | key |
+| PUT | `/api/local/hf/token` | Keep a Hugging Face token in memory. Body: `token`; empty clears it. | key |
+| GET, POST | `/api/local/downloads` | List or start a model download. See [Downloading models](local-models.md#downloading-models). | key |
+| POST | `/api/local/downloads/{id}/pause`, `/resume` | Pause or resume a download. | key |
+| DELETE | `/api/local/downloads/{id}` | Cancel a download and remove its partial files. | key |
 | GET | `/api/local/recommend` | Local models that fit a machine, ranked. Query `ram_gb`, `vram_gb`, `disk_gb`, `cpus`, `limit`. See [Local recommender](local-recommend.md). | key |
 | GET | `/api/local/gate` | Latest gate records from the tuner map, keyed by `profile/model/engine`. | key |
 | GET | `/api/claude-code/settings` | `claude --settings` JSON with a picker entry for every hub model. | key |
@@ -84,7 +90,8 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 `POST /api/profiles`, `POST /api/providers`, `DELETE /api/profiles/{name}`, `POST /api/fallbacks`,
 `POST /api/update/install`, `POST /api/update/auto` and `POST /api/update/schedule` fail while
 `LLM_HUB_CONFIG_READONLY=true`. The `/api/update/auto` and `/api/update/schedule` writes also fail
-when their process environment variables are set.
+when their process environment variables are set. `PUT /api/local/hf/token` and every
+`POST` and `DELETE` under `/api/local/downloads` also fail then.
 
 ## Outcome reports
 
