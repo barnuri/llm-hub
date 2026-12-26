@@ -354,6 +354,8 @@ async fn fetch_profile_models(
         state
             .listed_prices()
             .replace_profile(&profile.name, &listed_prices::from_listing(&usable));
+        let named = unlisted_named_models(profile, &usable);
+        let usable: Vec<&Value> = usable.iter().copied().chain(named.iter()).collect();
         return Ok(describe_and_rewrite(profile, &usable, None));
     }
     state.update_copilot_catalog(
@@ -362,6 +364,24 @@ async fn fetch_profile_models(
         upstream_catalog(profile, &usable),
     );
     Ok(copilot_models(state, profile, &usable))
+}
+
+/// The named models of a profile whose listing holds none of them, as Z.ai omits its free Flash
+/// ids from `/models`. A listing that holds any named model is trusted, so retired ids stay out.
+fn unlisted_named_models(profile: &ProfileConfig, listed: &[&Value]) -> Vec<Value> {
+    let any_listed = listed
+        .iter()
+        .filter_map(|item| item.get("id").and_then(Value::as_str))
+        .any(|id| !profile.excludes_model(id));
+    if !profile.has_model_allowlist() || any_listed {
+        return Vec::new();
+    }
+    profile
+        .static_models
+        .iter()
+        .filter(|id| !id.contains('*'))
+        .map(|id| json!({ "id": id }))
+        .collect()
 }
 
 async fn fetch_peer_models(
@@ -2020,6 +2040,19 @@ mod tests {
             local: None,
             tuner: crate::configs::local_tuner_config::LocalTunerConfig::default(),
         }
+    }
+
+    #[test]
+    fn named_models_are_listed_when_the_upstream_lists_none_of_them() {
+        let zai = profile("zai", &["glm-4.7-flash", "*-free"]);
+        let paid = json!({ "id": "glm-5.3" });
+        let named = json!({ "id": "glm-4.7-flash" });
+
+        let added = unlisted_named_models(&zai, &[&paid]);
+
+        assert_eq!(added, vec![named.clone()]);
+        assert!(unlisted_named_models(&zai, &[&paid, &named]).is_empty());
+        assert!(unlisted_named_models(&profile("groq", &[]), &[&paid]).is_empty());
     }
 
     fn chat_model(qualified_id: &str, input: u64, output: Option<u64>) -> ModelDescriptor {
