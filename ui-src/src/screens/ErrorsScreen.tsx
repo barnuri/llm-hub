@@ -26,6 +26,7 @@ const VIEWS: readonly SegmentedOption<ErrorsView>[] = [
 const RANGES: readonly SegmentedOption<ErrorsRange>[] = [
   { value: "1d", label: "Today" },
   { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
   { value: "all", label: "All" },
 ];
 

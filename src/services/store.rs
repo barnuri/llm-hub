@@ -23,6 +23,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::consts::{ERROR_STATUS_MIN, KEEP_WARM_CLIENT};
+use crate::services::error_class::{counted_sql, is_hidden_failure};
 use crate::services::error_signature::ErrorTally;
 use crate::services::harness::is_keep_warm;
 use crate::services::model_limits::{LimitSource, ModelLimit};
@@ -124,6 +125,9 @@ struct Totals {
     tokens_out: u64,
     cache_read_tokens: u64,
     cache_write_tokens: u64,
+    /// Failures counted in `requests` and `errors` that the client never saw. Usage totals subtract them.
+    #[serde(default)]
+    hidden_failures: u64,
 }
 
 /// Optional filters for store-backed stats aggregation.
@@ -174,7 +178,10 @@ pub(crate) fn group_tier_role(
     verdicts: &HashMap<String, String>,
 ) -> Vec<TierRoleRow> {
     let mut groups: BTreeMap<(&str, &str), TierRoleAcc> = BTreeMap::new();
-    for request in requests {
+    for request in requests
+        .iter()
+        .filter(|request| !is_hidden_failure(request.status, request.error.as_deref()))
+    {
         let Some(tier) = request.routed_by.as_deref().and_then(smart_auto_tier) else {
             continue;
         };
@@ -559,6 +566,9 @@ impl Store {
                     if row.status >= ERROR_STATUS_MIN {
                         guard.state.totals.errors += 1;
                     }
+                    if is_hidden_failure(row.status, row.error.as_deref()) {
+                        guard.state.totals.hidden_failures += 1;
+                    }
                 }
                 guard.state.totals.tokens_in += row.tokens_in;
                 guard.state.totals.tokens_out += row.tokens_out;
@@ -688,8 +698,9 @@ impl Store {
                                     COALESCE(SUM(CASE WHEN {NOT_KEEP_WARM} AND status >= 400 THEN 1 ELSE 0 END), 0),
                                     COALESCE(SUM(CASE WHEN source != 'peer' OR source IS NULL THEN tokens_in ELSE 0 END), 0),
                             COALESCE(SUM(CASE WHEN source != 'peer' OR source IS NULL THEN tokens_out ELSE 0 END), 0)
-                             FROM requests",
-                            NOT_KEEP_WARM = Self::not_keep_warm_sql()
+                             FROM requests WHERE {COUNTED}",
+                            NOT_KEEP_WARM = Self::not_keep_warm_sql(),
+                            COUNTED = counted_sql()
                         ),
                         [],
                         |r| {
@@ -729,8 +740,8 @@ impl Store {
                 let guard = store.lock().map_err(|_| "json store lock poisoned")?;
                 let totals = guard.state.totals.clone();
                 Ok(UsageReport {
-                    total_requests: totals.requests,
-                    total_errors: totals.errors,
+                    total_requests: totals.requests.saturating_sub(totals.hidden_failures),
+                    total_errors: totals.errors.saturating_sub(totals.hidden_failures),
                     total_tokens_in: totals.tokens_in,
                     total_tokens_out: totals.tokens_out,
                     recent: guard
@@ -1014,8 +1025,9 @@ impl Store {
                 let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
                 let mut stmt = guard
                     .prepare(&format!(
-                        "SELECT model, COUNT(*) FROM requests WHERE ts_ms >= ? AND {} GROUP BY model",
-                        Self::not_keep_warm_sql()
+                        "SELECT model, COUNT(*) FROM requests WHERE ts_ms >= ? AND {} AND {} GROUP BY model",
+                        Self::not_keep_warm_sql(),
+                        counted_sql()
                     ))
                     .map_err(|error| error.to_string())?;
                 let rows = stmt
@@ -1029,12 +1041,11 @@ impl Store {
             Store::Json(store) => {
                 let guard = store.lock().map_err(|_| "json store lock poisoned")?;
                 let mut counts = HashMap::new();
-                for row in guard
-                    .state
-                    .recent
-                    .iter()
-                    .filter(|row| row.ts_ms >= since_ms && !is_keep_warm_row(row))
-                {
+                for row in guard.state.recent.iter().filter(|row| {
+                    row.ts_ms >= since_ms
+                        && !is_keep_warm_row(row)
+                        && !is_hidden_failure(row.status, row.error.as_deref())
+                }) {
                     *counts.entry(row.model.clone()).or_insert(0) += 1;
                 }
                 Ok(counts)
@@ -3463,6 +3474,34 @@ mod tests {
         let json = std::fs::read_to_string(path).unwrap();
 
         assert!(!json.contains("cache_uncached_input_tokens"));
+    }
+
+    #[test]
+    fn usage_and_model_counts_skip_failures_the_client_did_not_see() {
+        for kind in ["sqlite", "json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("hidden");
+            let store = Store::open(kind, Some(path.to_str().unwrap())).unwrap();
+            let mut outcome = sample_outcome();
+            outcome.status = 429;
+            for error in [
+                "HTTP 429; retried on the next fallback",
+                "Insufficient balance",
+                "boom",
+            ] {
+                outcome.error = Some(error.into());
+                store.record(&outcome).unwrap();
+            }
+
+            let usage = store.usage().unwrap();
+            assert_eq!((usage.total_requests, usage.total_errors), (1, 1), "{kind}");
+            assert_eq!(
+                store.model_request_counts(0).unwrap(),
+                HashMap::from([("openai/gpt-4o".into(), 1)]),
+                "{kind}"
+            );
+            assert_eq!(store.errors(None).unwrap().0, 3, "{kind}");
+        }
     }
 
     #[test]

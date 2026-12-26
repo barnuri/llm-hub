@@ -66,8 +66,8 @@ flowchart TD
 The steps:
 
 1. **Headers.** Every `x-llm-hub-smart-auto-*` header is read, then removed. No upstream sees it. The table is in [Headers](#headers).
-2. **Rules layer.** If `LLM_HUB_SMART_AUTO_RULES` is set, its JSON is the only rules layer. The saved file is ignored. Otherwise the layer is `smart-auto-rules.json`, in the store's directory. No file means no rules. Rules have `include`, `exclude`, and per-profile `profiles.<name>.include` and `exclude`. All are globs over `<profile>/<model>` or the bare model id.
-3. **Merge.** Rules, then the selector's policy, then the headers. `merge` only tightens. Excludes add up. Include lists stack, so a model must match one glob in each list. Minimums take the larger value. `role` takes the request's value. The tier comes from the selector, unless the `x-llm-hub-smart-auto-tier` header names one: the header wins.
+2. **Rules layer.** If `LLM_HUB_SMART_AUTO_RULES` is set, its JSON is the only rules layer. The saved file is ignored. Otherwise the layer is `smart-auto-rules.json`, in the store's directory. No file means no rules. Rules have `include`, `exclude`, and per-profile `profiles.<name>.include` and `exclude`. All are globs over `<profile>/<model>` or the bare model id. Rules can also define [roles](#rules-roles) and turn off the [profile filters](#profile-filters).
+3. **Merge.** Rules, then the selector's policy, then the headers. `merge` only tightens. Excludes add up. Include lists stack, so a model must match one glob in each list. Minimums take the larger value. `role` takes the request's value. A [rules role](#rules-roles) then adds its lists. The tier comes from the selector, unless the `x-llm-hub-smart-auto-tier` header names one: the header wins.
    - `x-llm-hub-smart-auto-rules: override` swaps the saved include, exclude and profile rules for the request's include and exclude. It works only when no env rules are set.
 4. **Eligible pool.** The pool is the set of models allowed for this request. A model must pass each check, in order:
    1. It is a concrete chat model. Speech models, `hub/*` ids and Copilot Auto aliases (`auto`, `auto-fast`, ...) never count.
@@ -97,7 +97,7 @@ The steps:
 | `x-llm-hub-smart-auto-min-context` | Tokens, such as `1m` or `200k` | Minimum total context. `1m` is 1,000,000. |
 | `x-llm-hub-smart-auto-min-input` | Tokens | Minimum prompt size. |
 | `x-llm-hub-smart-auto-min-output` | Tokens, such as `32k` | Minimum output size. |
-| `x-llm-hub-smart-auto-role` | `planning`, `investigation`, `implementation`, `validation` or `conversation` | The role of the request. Beats every text rule and a preset's role. |
+| `x-llm-hub-smart-auto-role` | `planning`, `investigation`, `implementation`, `validation`, `conversation` or a [rules role](#rules-roles) name | The role of the request. Beats every text rule and a preset's role. A name the rules do not define returns 400. |
 | `x-llm-hub-smart-auto-rules` | `merge` (default) or `override` | Whether the request's include and exclude narrow or replace the saved rules. |
 | `x-llm-hub-smart-auto-worker` | An identity, up to 256 characters | Limits the kept model and history to one worker, such as `<run>/<node>/<attempt>`. |
 | `x-llm-hub-smart-auto-parent` | An identity | Groups workers under one workflow in history. |
@@ -107,7 +107,7 @@ Response headers on a Smart Auto answer:
 
 - `x-llm-hub-model`: the model that served the answer, after any check.
 - `x-llm-hub-attempts`: each attempt and its status.
-- `x-llm-hub-smart-auto-tier` and `x-llm-hub-smart-auto-role`.
+- `x-llm-hub-smart-auto-tier` and `x-llm-hub-smart-auto-role`. For a rules role, the role header and history name its base role.
 - `x-llm-hub-smart-auto-reason`: `fresh`, `pinned`, `incumbent`, `role_switch`, `tool_continuation_replay`, `user_directive`, `user_pinned` or `exploration`.
 - `x-llm-hub-smart-auto-effort`: missing when the model publishes no levels.
 
@@ -136,6 +136,34 @@ The role comes from the latest real user text. System reminders are removed. Ins
 - A plan marker is `plan.md`, `tasks.md`, `agent-spec/`, a `<command-name>` tag, or a leading lowercase `/skill` token. A marker makes the turn **plan-backed**. A plan word in the system prompt does not count.
 - The caller's `role` header or a preset's role beats every rule. It still sets plan-backed from the text.
 - A tool continuation (a tool result with no new user text) keeps the kept role and plan flag.
+
+### Rules roles
+
+The rules document can define roles in `roles`:
+
+```json
+{"roles": [
+  {"name": "docs-writer", "base": "implementation", "cues": ["changelog", "release notes"],
+   "include": ["copilot/*"], "exclude": ["*mini*"], "allow": [], "use_profile_filters": false}
+]}
+```
+
+- `name` is 1 to 64 ASCII letters, digits, `-` or `_`, unique without regard to case.
+- `base` is a built-in role. The request scores, keeps its model, gets checked and picks effort as that role. History records the base role.
+- `include`, `exclude` and `allow` add to the global rules for this role. A model must match one `include` glob when the list is not empty. A model that matches `allow` skips the exclude and include lists.
+- A name equal to a built-in role changes that role. Its `base` must be the same role. It applies when the caller names that role, or when the text classifies as it.
+- A request selects a role with the `x-llm-hub-smart-auto-role` header, the `--smart-auto-role` flag, the `role` field of a resolve call, or a cue word. A named role wins over cues. A preset's role also counts as named.
+- A cue is 1 to 3 words of letters and digits, with inner `.`, `/`, `-` or `_`, matched without regard to case. The earliest cue in the latest user text wins. A custom cue wins a tie with a built-in cue. Between two custom roles, the one listed first wins a tie. `role_reason` is then `custom_cue`.
+- In `override` mode, with no env rules, only the role's `allow` applies. Its `include` and `exclude` are dropped.
+- A role's lists are part of the kept-model key. A turn that changes to a role with other lists does not reuse the earlier kept model.
+
+### Profile filters
+
+`use_profile_filters` defaults to `true`: Smart Auto never picks a model that the profile's `MODELS` or `EXCLUDE_MODELS` settings drop. Set it to `false` in the rules, or in one role, to let Smart Auto and its fallbacks use those models too. A role's value wins over the top-level one.
+
+- Direct requests for a dropped model stay filtered.
+- `hub/free-agent*` selectors always keep the filters.
+- The `hub/*` model listing, `/api/smart-auto/tiers` and `/api/smart-auto/rules/effect` follow the top-level value only.
 
 ### Newer version wins
 
@@ -266,13 +294,13 @@ If a check runs out of budget, times out or returns a bad verdict, the draft is 
   - `PUT /api/smart-auto/rules`: checks the JSON, saves it atomically and makes it active. Refused when env rules own the rules.
   - `GET /api/smart-auto/rules/effect`: each known model's outcome under the current rules, with the reason and the glob that decided it.
   - `POST /api/smart-auto/resolve`: a dry run. It builds the same pool and policy as a `hub/smart-auto-<tier>` turn on `/v1/messages` and returns the pick. It makes no upstream call and writes no affinity, history or decisions. Body fields, all optional: `tier` (default `balance`), `role`, `worker`, `session`, `parent`, `policy_handle`, `include` and `exclude` (glob lists), `min_context` (tokens), `profiles` and `text`. `profiles` is comma-separated, the same filter as the `x-llm-hub-profiles` header. `text` is user text for role classification. `parent` and `policy_handle` match the `x-llm-hub-smart-auto-parent` and `x-llm-hub-smart-auto-policy` headers; send them when the turn sent them, because the pin key includes them. With `worker` or `session`, the dry run reports a kept pin, whichever client route set it (`/v1/messages`, chat completions or Responses). When more than one route holds a pin, the most recently used one wins, and the dry run uses that route's pool. A pin the filters leave out is not dropped. Reply: `{"model", "tier", "role", "plan_backed", "effort", "reason", "pinned", "alternatives", "why"}`, where `alternatives` holds up to 4 other eligible models, best first. `text` is also read for a [model directive](#model-directives). An unknown tier or role returns 400. An empty pool returns 409.
-  - `GET /api/smart-auto/tiers`: `{"default_tier", "tiers": [{"name", "selector", "pool"}], "roles", "role_tier_defaults"}`. `pool` lists the models eligible for the tier under the current rules. `role_tier_defaults` maps each role to a suggested tier for clients. The hub does not apply it.
+  - `GET /api/smart-auto/tiers`: `{"default_tier", "tiers": [{"name", "selector", "pool"}], "roles", "role_tier_defaults"}`. `pool` lists the models eligible for the tier under the current rules. `roles` lists the built-in roles and then the custom [rules role](#rules-roles) names. `role_tier_defaults` maps each role to a suggested tier for clients; a custom role gets its base role's tier. The hub does not apply it.
 
 ### Privacy and storage
 
 An event holds salted scope keys and metadata: selector, tier, role, stage, model, state, reason, effort, status, latency and token counts. A solver event also holds `affinity_scope` (which part formed the affinity key: `session_header`, `prompt_cache_key`, `content_hash` or `worker_header`) and, on a `fresh` or `exploration` route, `pin_miss` (why no kept model applied: `no_key`, `no_pin`, `idle_expired` or `left_pool`). Both are codes, never raw values. A solver `selected` event also holds `why`, the selection reason:
 
-- `role_reason`: the rule that set the role, such as `planning_cue`, `plan_marker`, `caller_hint`, `kept_role` (a tool continuation) or `no_cue`.
+- `role_reason`: the rule that set the role, such as `planning_cue`, `plan_marker`, `caller_hint`, `custom_cue`, `kept_role` (a tool continuation) or `no_cue`.
 - `directive`: `applied`, `cleared` or `no_match` when the text held a [model directive](#model-directives).
 - `score`: the chosen model's `quality`, `cost` and `speed` (0 to 10), the `penalty` for errors and quota, `capable`, the `total` the router ranks by, `sourced` (a leaderboard scored the model) and `outcomes` (the verified outcomes blended into the quality).
 - `runners_up`: the 3 best other pool models with their totals, best first.

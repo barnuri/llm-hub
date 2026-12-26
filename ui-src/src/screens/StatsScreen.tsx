@@ -10,7 +10,7 @@ import { Select } from "../components/Select";
 import { StatsTable } from "../components/StatsTable";
 import { api } from "../lib/api";
 import { formatMs, formatNumber, formatPct, formatTps, formatUsd } from "../lib/format";
-import type { CacheStats, SeriesPoint, StatsOverview, StatsRange, StatsSnapshot } from "../lib/types";
+import type { CacheRange, CacheStats, SeriesPoint, StatsOverview, StatsRange, StatsSnapshot } from "../lib/types";
 import "../styles/screens/stats.css";
 
 interface StatsScreenProps {
@@ -26,6 +26,14 @@ const PERCENT = 100;
 const LIVE_RANGE: SegmentedOption<StatsRange> = { value: "live", label: "Live" };
 const RANGES: readonly SegmentedOption<StatsRange>[] = [
   LIVE_RANGE,
+  { value: "1d", label: "24 h" },
+  { value: "7d", label: "7 days" },
+  { value: "30d", label: "30 days" },
+  { value: "all", label: "All time" },
+];
+
+const CACHE_RANGES: readonly SegmentedOption<CacheRange>[] = [
+  { value: "1h", label: "1 hour" },
   { value: "1d", label: "24 h" },
   { value: "7d", label: "7 days" },
   { value: "30d", label: "30 days" },
@@ -130,7 +138,7 @@ export function StatsScreen({ onError }: StatsScreenProps) {
   const [range, setRange] = useState<StatsRange>("live");
   const [profile, setProfile] = useState("");
   const [model, setModel] = useState("");
-  const [cacheRange, setCacheRange] = useState<"1h" | "1d">("1h");
+  const [cacheRange, setCacheRange] = useState<CacheRange>("1h");
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
 
   useEffect(() => {
@@ -231,7 +239,7 @@ export function StatsScreen({ onError }: StatsScreenProps) {
       <Panel title="Prompt cache" sub="Successful requests; keep-warm pings excluded">
         <Segmented
           label="Prompt cache range"
-          options={[{ value: "1h", label: "1 hour" }, { value: "1d", label: "24 hours" }]}
+          options={CACHE_RANGES}
           value={cacheRange}
           onChange={setCacheRange}
         />

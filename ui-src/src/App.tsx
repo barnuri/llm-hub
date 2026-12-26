@@ -76,7 +76,7 @@ const DEFAULT_PAGE: Page = PAGES[0] ?? { id: "overview", label: "Overview" };
 const ROUTE_ALIASES: Readonly<Record<string, string>> = { usage: "overview", settings: "keys" };
 
 function overviewPeriod(requested: string | null): OverviewPeriod {
-  return requested === "7d" ? "7d" : "1d";
+  return requested === "7d" || requested === "30d" || requested === "all" ? requested : "1d";
 }
 
 interface ModelsResponse {

@@ -144,12 +144,52 @@ impl SmartAutoRoles {
         for word in Self::words(text) {
             recent.rotate_left(1);
             recent[Self::LONGEST_PHRASE - 1] = word;
-            let cue = Self::CUES.iter().find(|cue| {
-                cue.words.contains(&word)
-                    || cue.phrases.iter().any(|phrase| recent.ends_with(phrase))
-            });
+            let cue = Self::builtin_cue(word, &recent);
             if cue.is_some() {
                 return cue;
+            }
+        }
+        None
+    }
+
+    /// The built-in cue that ends at `word`.
+    fn builtin_cue(word: &str, recent: &[&str]) -> Option<&'static Cue> {
+        Self::CUES.iter().find(|cue| {
+            cue.words.contains(&word) || cue.phrases.iter().any(|phrase| recent.ends_with(phrase))
+        })
+    }
+
+    /// The index of the role whose cue comes first in the latest user text, before any built-in cue.
+    /// A custom cue wins a tie with a built-in cue, and the first listed role wins between customs.
+    pub(crate) fn custom_cue<'a, T>(
+        signals: &TurnSignals,
+        roles: &'a [T],
+        cues: impl Fn(&'a T) -> &'a [Vec<String>],
+    ) -> Option<usize> {
+        if roles.iter().all(|role| cues(role).is_empty()) {
+            return None;
+        }
+        let text = Self::visible_text(signals.last_user_text.as_deref()?);
+        let mut recent: [&str; Self::LONGEST_PHRASE] = [""; Self::LONGEST_PHRASE];
+        for word in Self::words(&text) {
+            recent.rotate_left(1);
+            recent[Self::LONGEST_PHRASE - 1] = word;
+            let ends_with = |phrase: &Vec<String>| {
+                recent.len().checked_sub(phrase.len()).is_some_and(|start| {
+                    recent[start..]
+                        .iter()
+                        .zip(phrase)
+                        .all(|(seen, wanted)| *seen == wanted.as_str())
+                })
+            };
+            let found = roles
+                .iter()
+                .position(|role| cues(role).iter().any(ends_with));
+            if found.is_some() {
+                return found;
+            }
+            if Self::builtin_cue(word, &recent).is_some() {
+                return None;
             }
         }
         None
@@ -362,6 +402,21 @@ mod tests {
         ] {
             assert_eq!(classify(text).role, role, "{text}");
         }
+    }
+
+    #[test]
+    fn custom_cues_win_ties_and_lose_to_an_earlier_built_in_cue() {
+        let roles = [
+            vec![vec!["release".to_owned(), "notes".to_owned()]],
+            vec![vec!["fix".to_owned()]],
+        ];
+        let find = |text: &str| {
+            SmartAutoRoles::custom_cue(&signals(Some(text), false), &roles, Vec::as_slice)
+        };
+        assert_eq!(find("Release notes please, then fix it"), Some(0));
+        assert_eq!(find("fix the bug"), Some(1));
+        assert_eq!(find("review the release notes"), None);
+        assert_eq!(find("hello"), None);
     }
 
     #[test]

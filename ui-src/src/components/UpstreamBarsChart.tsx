@@ -1,5 +1,5 @@
 import { formatNumber } from "../lib/format";
-import { formatBucket, type SeriesBucket, type UpstreamStacks } from "../lib/series";
+import { formatAxisLabel, formatBucket, type SeriesBucket, showsAxisLabel, type UpstreamStacks } from "../lib/series";
 
 const VIEW_WIDTH = 640;
 const VIEW_HEIGHT = 220;
@@ -8,7 +8,6 @@ const INNER_WIDTH = VIEW_WIDTH - PAD.left - PAD.right;
 const INNER_HEIGHT = VIEW_HEIGHT - PAD.top - PAD.bottom;
 const TICK_COUNT = 4;
 const BAR_FILL_RATIO = 0.62;
-const HOUR_LABEL_STEP = 4;
 const NICE_STEPS: readonly number[] = [1, 2, 5, 10];
 
 function niceStep(rawStep: number): number {
@@ -39,7 +38,6 @@ export function UpstreamBarsChart({ stacks, bucket, hovered, onHover }: Upstream
   const slot = INNER_WIDTH / buckets.length;
   const barWidth = slot * BAR_FILL_RATIO;
   const yFor = (value: number): number => PAD.top + INNER_HEIGHT * (1 - value / axisMax);
-  const labelEvery = bucket === "hour" ? HOUR_LABEL_STEP : 1;
 
   return (
     <div className="upstream-chart">
@@ -101,7 +99,7 @@ export function UpstreamBarsChart({ stacks, bucket, hovered, onHover }: Upstream
         })}
 
         {buckets.map((entry, index) =>
-          index % labelEvery === 0 || index === buckets.length - 1 ? (
+          showsAxisLabel(index, buckets.length, bucket) ? (
             <text
               key={entry.ts}
               className="upstream-chart-xlabel"
@@ -109,7 +107,7 @@ export function UpstreamBarsChart({ stacks, bucket, hovered, onHover }: Upstream
               y={VIEW_HEIGHT - 6}
               textAnchor="middle"
             >
-              {formatBucket(entry.ts, bucket)}
+              {formatAxisLabel(entry.ts, buckets.length, bucket)}
             </text>
           ) : null,
         )}

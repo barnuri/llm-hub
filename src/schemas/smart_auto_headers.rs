@@ -4,7 +4,7 @@ use axum::http::{HeaderMap, HeaderValue};
 
 use crate::schemas::app_error::AppError;
 use crate::schemas::smart_auto_policy::SmartAutoPolicy;
-use crate::schemas::smart_auto_rules::SmartAutoRulesMode;
+use crate::schemas::smart_auto_rules::{CustomRole, SmartAutoRulesMode};
 use crate::schemas::smart_auto_tier::SmartAutoTier;
 use crate::schemas::work_role::WorkRole;
 
@@ -112,7 +112,20 @@ impl SmartAutoHeaders {
                 Self::parse_token_count(name, text)?,
             ),
             Self::ROLE => {
-                Self::set_once(name, &mut self.policy.role, Self::parse_role(name, text)?)
+                if self.policy.role.is_some() || self.policy.custom_role.is_some() {
+                    return Err(AppError::BadRequest(format!(
+                        "header {name} occurs more than once"
+                    )));
+                }
+                // A name that is not built in must be a rules role; routing checks that it exists.
+                match Self::parse_role(name, text) {
+                    Ok(role) => self.policy.role = Some(role),
+                    Err(_) if CustomRole::valid_name(text) => {
+                        self.policy.custom_role = Some(text.to_string());
+                    }
+                    Err(error) => return Err(error),
+                }
+                Ok(())
             }
             Self::WORKER => {
                 Self::set_once(name, &mut self.worker, Self::parse_identity(name, text)?)
@@ -380,7 +393,7 @@ mod tests {
             [(SmartAutoHeaders::MIN_OUTPUT, "-1")],
             [(SmartAutoHeaders::TIER, "max")],
             [(SmartAutoHeaders::TIER, "smart-auto-balance")],
-            [(SmartAutoHeaders::ROLE, "coding")],
+            [(SmartAutoHeaders::ROLE, "not a role")],
             [(SmartAutoHeaders::INCLUDE, "copilot/*,,openai/*")],
             [(SmartAutoHeaders::EXCLUDE, " ")],
             [(SmartAutoHeaders::WORKER, "")],

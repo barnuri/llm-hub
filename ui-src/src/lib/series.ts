@@ -1,4 +1,4 @@
-import { formatHourMinute, formatWeekdayDay } from "./format";
+import { formatDate, formatHourMinute, formatWeekdayDay } from "./format";
 import type { SeriesPoint } from "./types";
 
 export type SeriesBucket = "hour" | "day";
@@ -32,6 +32,24 @@ export function formatBucket(tsMs: number, bucket: SeriesBucket): string {
     return formatHourMinute(tsMs);
   }
   return formatWeekdayDay(tsMs);
+}
+
+const HOUR_LABEL_STEP = 4;
+const MAX_AXIS_LABELS = 8;
+const MAX_WEEKDAY_BUCKETS = 14;
+
+/** Whether the x axis labels bucket `index` of `count`, so long ranges do not overlap. */
+export function showsAxisLabel(index: number, count: number, bucket: SeriesBucket): boolean {
+  const step = Math.max(bucket === "hour" ? HOUR_LABEL_STEP : 1, Math.ceil(count / MAX_AXIS_LABELS));
+  if (index === count - 1) {
+    return true;
+  }
+  return index % step === 0 && (step <= HOUR_LABEL_STEP || count - 1 - index >= step / 2);
+}
+
+/** Axis text: a long day range shows dates, because weekday names repeat. */
+export function formatAxisLabel(tsMs: number, count: number, bucket: SeriesBucket): string {
+  return bucket === "day" && count > MAX_WEEKDAY_BUCKETS ? formatDate(tsMs) : formatBucket(tsMs, bucket);
 }
 
 export function uniqueTimes(series: readonly SeriesPoint[]): number[] {

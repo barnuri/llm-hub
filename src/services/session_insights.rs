@@ -18,6 +18,7 @@ use crate::schemas::session_skill_body::SessionSkillBody;
 use crate::schemas::session_stream_type::SessionStreamType;
 use crate::schemas::session_summary::SessionSummary;
 use crate::schemas::session_tool_result::SessionToolResult;
+use crate::services::error_class::counted_sql;
 use crate::services::harness::is_keep_warm;
 use crate::services::keep_warm::{KeepWarm, WarmRequest};
 use crate::services::pricing::{PricingBook, split_cached_input};
@@ -160,7 +161,7 @@ fn load_requests(
         return Err("session insights need the sqlite store".into());
     };
     let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT r.ts_ms, r.model, r.status, r.tokens_in, r.tokens_out, r.cache_read_tokens,
                 r.cache_write_tokens, r.client, r.worker,
                 s.messages, s.turn_start, s.system_chars, s.tool_count, s.tool_bytes,
@@ -168,7 +169,8 @@ fn load_requests(
                 s.skills_listing_chars, s.claude_md_chars, s.image_count, s.project, s.request_id,
                 s.stream_key, r.routed_by, s.tool_result_bytes, s.skill_body_chars,
                 r.fallback_session, s.stream_label
-         FROM requests r LEFT JOIN request_shapes s ON s.request_id = r.id WHERE 1=1",
+         FROM requests r LEFT JOIN request_shapes s ON s.request_id = r.id WHERE {}",
+        counted_sql()
     );
     let mut params: Vec<rusqlite::types::Value> = Vec::new();
     if let Some(since) = since_ms {
@@ -1274,6 +1276,12 @@ mod tests {
             .unwrap();
         store.record(&outcome(Some("demo-worker"), 0)).unwrap();
         store.record(&outcome(None, 500)).unwrap();
+        let mut hidden = outcome(Some("demo-worker"), 0);
+        hidden.status = 429;
+        hidden.error = Some("HTTP 429; retried on the next fallback".into());
+        store.record(&hidden).unwrap();
+        hidden.error = Some("Insufficient balance".into());
+        store.record(&hidden).unwrap();
         let mut demo_shape = shape(true, 400);
         demo_shape.project = Some("demo-project".into());
         demo_shape.stream_key = Some("demo-stream".into());

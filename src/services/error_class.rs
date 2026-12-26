@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use crate::consts::ERROR_STATUS_MIN;
+
 /// The text `record_failure` stores for an attempt the hub retried on a fallback.
 const FALLBACK_MARK: &str = "retried on the next fallback";
 /// Phrases of a hard entitlement failure: no balance, no package, a spent free plan.
@@ -50,6 +52,24 @@ pub fn classify(error: Option<&str>, _status: u16) -> ErrorClass {
     } else {
         ErrorClass::Real
     }
+}
+
+/// True for a failed row the client did not see, so stats leave it out of every count.
+/// The Errors page still lists it.
+#[must_use]
+pub fn is_hidden_failure(status: u16, error: Option<&str>) -> bool {
+    status >= ERROR_STATUS_MIN && classify(error, status) != ErrorClass::Real
+}
+
+/// [`is_hidden_failure`] negated, as a `SQLite` condition over the `status` and `error` columns of `requests`.
+#[must_use]
+pub fn counted_sql() -> String {
+    let hidden = std::iter::once(FALLBACK_MARK)
+        .chain(ENTITLEMENT_PHRASES)
+        .map(|phrase| format!("instr(lower(COALESCE(error, '')), '{phrase}') > 0"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    format!("NOT (status >= {ERROR_STATUS_MIN} AND ({hidden}))")
 }
 
 /// True when `text` is mostly not text: an encoded body stored as lossy UTF-8.
@@ -113,6 +133,29 @@ mod tests {
         );
         assert_eq!(class("Request too large for model `m`"), ErrorClass::Real);
         assert_eq!(classify(None, 500), ErrorClass::Real);
+    }
+
+    #[test]
+    fn the_sql_condition_agrees_with_the_rust_check() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let sql = format!(
+            "SELECT {} FROM (SELECT ?1 AS status, ?2 AS error)",
+            counted_sql()
+        );
+        for (status, error) in [
+            (429, Some("HTTP 429; Retried On The Next Fallback")),
+            (402, Some("Insufficient Balance")),
+            (429, Some("insufficient_quota")),
+            (429, Some("insufficientXquota")),
+            (429, Some("rate limit reached")),
+            (500, None),
+            (200, Some("insufficient balance")),
+        ] {
+            let counted: bool = conn
+                .query_row(&sql, rusqlite::params![status, error], |r| r.get(0))
+                .unwrap();
+            assert_eq!(counted, !is_hidden_failure(status, error), "{error:?}");
+        }
     }
 
     #[test]

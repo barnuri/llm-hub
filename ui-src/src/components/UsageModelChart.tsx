@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { nameColor } from "../lib/colors";
 import { formatNumber, formatUsd } from "../lib/format";
 import { ModelName } from "./ModelName";
-import { formatBucket, type SeriesBucket, uniqueTimes } from "../lib/series";
+import { formatAxisLabel, formatBucket, type SeriesBucket, showsAxisLabel, uniqueTimes } from "../lib/series";
 import type { SeriesPoint, StatsEntry } from "../lib/types";
 
 export const DEFAULT_VISIBLE_MODELS = 4;
@@ -166,7 +166,6 @@ export function UsageTrendChart({
   const costY = (value: number): number =>
     PAD.top + INNER_HEIGHT * (1 - (maxCost > 0 ? value / maxCost : 0));
 
-  const tickStep = bucket === "hour" ? 4 : 1;
   const hover = hoverTs === null ? null : series.filter((point) => point.ts_ms === hoverTs);
 
   const pathFor = (key: string, metric: "requests" | "cost"): string => {
@@ -260,9 +259,9 @@ export function UsageTrendChart({
           ))}
 
           {times.map((ts, index) =>
-            index % tickStep === 0 || index === times.length - 1 ? (
+            showsAxisLabel(index, times.length, bucket) ? (
               <text key={ts} className="usage-chart-xlabel" x={xFor(ts)} y={VIEW_HEIGHT - 8} textAnchor="middle">
-                {formatBucket(ts, bucket)}
+                {formatAxisLabel(ts, times.length, bucket)}
               </text>
             ) : null,
           )}

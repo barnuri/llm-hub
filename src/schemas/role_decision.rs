@@ -25,7 +25,8 @@ impl RoleDecision {
             | RoleReason::InvestigationCue
             | RoleReason::ImplementationCue
             | RoleReason::ValidationCue
-            | RoleReason::PlanMarker => RoleSource::Rule,
+            | RoleReason::PlanMarker
+            | RoleReason::CustomCue => RoleSource::Rule,
         }
     }
 }
