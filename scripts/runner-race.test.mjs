@@ -96,3 +96,11 @@ test("release publish job uses wait-exact", () => {
   const rel = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
   assert.match(rel, /mode: wait-exact\n\s+groups: build \$\{\{ matrix\.asset \}\}/);
 });
+
+test("release builds use the Intel pool only as a macOS fallback", () => {
+  const rel = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+  const primary = rel.slice(rel.indexOf("\n  build:"), rel.indexOf("\n  plan-fallback:"));
+  assert.doesNotMatch(primary, /macos-15-intel/);
+  assert.match(rel, /name: build \$\{\{ matrix\.asset \}\} \(macos-15-intel\)/);
+  assert.match(rel, /if: needs\.plan-fallback\.outputs\.matrix != '\[\]'/);
+});

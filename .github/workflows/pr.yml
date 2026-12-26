@@ -120,14 +120,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos
-            runner: macos-latest
-          # The hosted arm64 pool often queues 10+ minutes.
-          - os: macos
-            runner: macos-15-intel
-          - os: windows
-            runner: windows-latest
+        # A push to master skips macOS: the PR already ran it, and the release builds need the macOS runners.
+        include: >-
+          ${{ fromJSON(github.event_name == 'push' && '[{"os":"windows","runner":"windows-latest"}]' ||
+          '[{"os":"macos","runner":"macos-latest"},{"os":"macos","runner":"macos-15-intel"},{"os":"windows","runner":"windows-latest"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
