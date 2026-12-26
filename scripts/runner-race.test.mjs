@@ -104,3 +104,66 @@ test("release builds use the Intel pool only as a macOS fallback", () => {
   assert.match(rel, /name: build \$\{\{ matrix\.asset \}\} \(macos-15-intel\)/);
   assert.match(rel, /if: needs\.plan-fallback\.outputs\.matrix != '\[\]'/);
 });
+
+// Runs the real --jq filter on API-shaped jobs, so start mode and the yield marker are covered end to end.
+function apiRace(jobs, mode, groups) {
+  const tmp = mkdtempSync(join(tmpdir(), "race-api-"));
+  try {
+    writeFileSync(join(tmp, "jobs.json"), JSON.stringify({ jobs }));
+    writeFileSync(join(tmp, "gh"), `#!/bin/sh\nfor last; do :; done\njq -r "$last" "${tmp}/jobs.json"\n`);
+    chmodSync(join(tmp, "gh"), 0o755);
+    const r = spawnSync("sh", [join(dir, "runner-race.sh"), mode, groups], {
+      encoding: "utf8",
+      timeout: 10000,
+      env: { PATH: `${tmp}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "1" },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+const arm = "test-macos (macos-latest)";
+const intel = "test-macos (macos-15-intel)";
+function job(name, id, second, conclusion = null, yielded = false) {
+  const steps = second === null ? [] : [{ name: "Set up job", started_at: `2026-01-01T00:00:0${second}Z`, conclusion: "success" }];
+  if (yielded) steps.push({ name: "Yield to the first runner", conclusion: "success" });
+  const status = conclusion ? "completed" : second === null ? "queued" : "in_progress";
+  return { name: `test / ${name}`, id, status, conclusion, steps };
+}
+
+test("start mode: the first runner runs and the later one yields", () => {
+  const jobs = [job(arm, 1, 1), job(intel, 2, 5)];
+  assert.equal(apiRace(jobs, "start", arm), "run");
+  assert.equal(apiRace(jobs, "start", intel), "yield");
+});
+
+test("start mode: the lower job id wins a tie", () => {
+  const jobs = [job(arm, 1, 1), job(intel, 2, 1)];
+  assert.equal(apiRace(jobs, "start", arm), "run");
+  assert.equal(apiRace(jobs, "start", intel), "yield");
+});
+
+test("start mode: runs when the other runner is queued, failed or yielded", () => {
+  for (const other of [job(intel, 2, null), job(intel, 2, 0, "failure"), job(intel, 2, 0, "success", true)]) {
+    assert.equal(apiRace([job(arm, 1, 1), other], "start", arm), "run");
+  }
+});
+
+test("start mode: yields to a success and ignores other groups", () => {
+  assert.equal(apiRace([job(arm, 1, 5), job(intel, 2, 1, "success")], "start", arm), "yield");
+  assert.equal(apiRace([job(arm, 1, 5), job("test-windows (windows-latest)", 2, 1)], "start", arm), "run");
+});
+
+test("a yielded job never counts as a pass", () => {
+  const yielded = job(intel, 2, 5, "success", true);
+  assert.equal(apiRace([job(arm, 1, 1), yielded], "state", "test-macos"), "pending");
+  assert.equal(apiRace([job(arm, 1, 1, "failure"), yielded], "state", "test-macos"), "lost");
+  assert.equal(apiRace([job(arm, 1, 1, "success"), yielded], "state", "test-macos"), "won");
+});
+
+test("the PR test job yields through the marker step", () => {
+  const pr = readFileSync(new URL("../.github/workflows/pr.yml", import.meta.url), "utf8");
+  assert.match(pr, /mode: start\n\s+groups: test-\$\{\{ matrix\.os \}\} \(\$\{\{ matrix\.runner \}\}\)/);
+  assert.match(pr, /name: Yield to the first runner\n\s+if: steps\.race\.outputs\.state == 'yield'/);
+});
