@@ -68,75 +68,80 @@ jobs:
             runner: ubuntu-24.04-arm
             asset: llm-hub-linux-aarch64
           - target: x86_64-apple-darwin
-            runner: macos-15-intel
-            asset: llm-hub-macos-x86_64
-          - target: x86_64-apple-darwin
             runner: macos-latest
             asset: llm-hub-macos-x86_64
-          # The hosted arm64 pool often has no capacity, so the Intel pool cross-compiles too.
           - target: aarch64-apple-darwin
             runner: macos-latest
-            asset: llm-hub-macos-aarch64
-          - target: aarch64-apple-darwin
-            runner: macos-15-intel
             asset: llm-hub-macos-aarch64
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
             asset: llm-hub-windows-x86_64.exe
             exe: .exe
     runs-on: ${{ matrix.runner }}
-    # Only the Intel x86_64 macOS build gets 40 minutes.
-    timeout-minutes: ${{ (matrix.runner == 'macos-15-intel' && matrix.target == 'x86_64-apple-darwin') && 40 || 20 }}
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - id: race
-        uses: ./.github/actions/runner-race
+      - uses: ./.github/actions/build-release
         with:
-          mode: state
-          groups: build ${{ matrix.asset }}
-      - if: steps.race.outputs.state != 'won'
-        run: rustup toolchain install && rustup target add ${{ matrix.target }}
-      - if: steps.race.outputs.state != 'won'
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui-src/package-lock.json
-      - if: steps.race.outputs.state != 'won'
-        run: npm --prefix ui-src ci && npm --prefix ui-src run build
-      - if: steps.race.outputs.state != 'won'
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: cargo-release-${{ matrix.target }}-${{ matrix.runner }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: cargo-release-${{ matrix.target }}-${{ matrix.runner }}-
-      # Windows perl refuses to edit in place without a backup suffix.
-      - name: Stamp version
-        if: steps.race.outputs.state != 'won'
+          target: ${{ matrix.target }}
+          runner: ${{ matrix.runner }}
+          asset: ${{ matrix.asset }}
+          exe: ${{ matrix.exe }}
+          version: ${{ needs.tag.outputs.version }}
+
+  # The Intel pool is only a fallback for the macOS builds: it runs when the macos-latest build does not start.
+  plan-fallback:
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          perl -pi.bak -e '$done ||= s/^version = ".*"/version = "${{ needs.tag.outputs.version }}"/' Cargo.toml
-          grep '^version' Cargo.toml
-      - if: steps.race.outputs.state != 'won'
-        run: cargo build --release --target ${{ matrix.target }}
-      - if: steps.race.outputs.state != 'won'
-        run: cp target/${{ matrix.target }}/release/llm-hub${{ matrix.exe }} ${{ matrix.asset }}
-      # Two pools can finish the same asset; either upload is the same build.
-      - if: steps.race.outputs.state != 'won'
-        uses: actions/upload-artifact@v7
+          waiting() {
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --paginate \
+              --jq ".jobs[] | select(.name == \"build $1 (macos-latest)\") | select(.status == \"in_progress\" or .conclusion == \"success\") | .name" |
+              grep -q . && return 1 || return 0
+          }
+          deadline=$((SECONDS + 300))
+          while (( SECONDS < deadline )); do
+            waiting llm-hub-macos-x86_64 || waiting llm-hub-macos-aarch64 || break
+            sleep 15
+          done
+          rows=()
+          if waiting llm-hub-macos-x86_64; then rows+=('{"target":"x86_64-apple-darwin","asset":"llm-hub-macos-x86_64"}'); fi
+          if waiting llm-hub-macos-aarch64; then rows+=('{"target":"aarch64-apple-darwin","asset":"llm-hub-macos-aarch64"}'); fi
+          echo "matrix=[$(IFS=,; echo "${rows[*]}")]" >> "$GITHUB_OUTPUT"
+
+  build-fallback:
+    name: build ${{ matrix.asset }} (macos-15-intel)
+    needs: [tag, plan-fallback]
+    if: needs.plan-fallback.outputs.matrix != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan-fallback.outputs.matrix) }}
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-release
         with:
-          name: ${{ matrix.asset }}
-          path: ${{ matrix.asset }}
-          overwrite: true
+          target: ${{ matrix.target }}
+          runner: macos-15-intel
+          asset: ${{ matrix.asset }}
+          version: ${{ needs.tag.outputs.version }}
 
   # One publish job per asset. It waits in a step for the first build of its own asset, so a slow duplicate
   # builder or another platform never delays it. Build jobs hold no write permission: only this job writes.

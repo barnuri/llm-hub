@@ -1,0 +1,64 @@
+name: Build release asset
+description: >-
+  Builds one release binary and uploads it as an artifact. Does nothing when another runner already built the asset.
+inputs:
+  target:
+    required: true
+  runner:
+    required: true
+  asset:
+    required: true
+  exe:
+    required: false
+  version:
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: race
+      uses: ./.github/actions/runner-race
+      with:
+        mode: state
+        groups: build ${{ inputs.asset }}
+    - if: steps.race.outputs.state != 'won'
+      shell: bash
+      run: rustup toolchain install && rustup target add ${{ inputs.target }}
+    - if: steps.race.outputs.state != 'won'
+      uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: ui-src/package-lock.json
+    - if: steps.race.outputs.state != 'won'
+      shell: bash
+      run: npm --prefix ui-src ci && npm --prefix ui-src run build
+    - if: steps.race.outputs.state != 'won'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          target
+        key: cargo-release-${{ inputs.target }}-${{ inputs.runner }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+        restore-keys: cargo-release-${{ inputs.target }}-${{ inputs.runner }}-
+    # Windows perl refuses to edit in place without a backup suffix.
+    - name: Stamp version
+      if: steps.race.outputs.state != 'won'
+      shell: bash
+      run: |
+        perl -pi.bak -e '$done ||= s/^version = ".*"/version = "${{ inputs.version }}"/' Cargo.toml
+        grep '^version' Cargo.toml
+    - if: steps.race.outputs.state != 'won'
+      shell: bash
+      run: cargo build --release --target ${{ inputs.target }}
+    - if: steps.race.outputs.state != 'won'
+      shell: bash
+      run: cp target/${{ inputs.target }}/release/llm-hub${{ inputs.exe }} ${{ inputs.asset }}
+    # Two pools can finish the same asset; either upload is the same build.
+    - if: steps.race.outputs.state != 'won'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.asset }}
+        path: ${{ inputs.asset }}
+        overwrite: true
