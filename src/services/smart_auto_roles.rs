@@ -171,16 +171,22 @@ impl SmartAutoRoles {
         }
         let text = Self::visible_text(signals.last_user_text.as_deref()?);
         let mut recent: [&str; Self::LONGEST_PHRASE] = [""; Self::LONGEST_PHRASE];
-        for word in Self::words(&text) {
+        // Where the first built-in cue starts: a custom cue that starts there or earlier still wins.
+        let mut builtin_start = None;
+        for (index, word) in Self::words(&text).enumerate() {
             recent.rotate_left(1);
             recent[Self::LONGEST_PHRASE - 1] = word;
+            let starts_in_time = |len: usize| {
+                builtin_start.is_none_or(|start| (index + 1).saturating_sub(len) <= start)
+            };
             let ends_with = |phrase: &Vec<String>| {
-                recent.len().checked_sub(phrase.len()).is_some_and(|start| {
-                    recent[start..]
-                        .iter()
-                        .zip(phrase)
-                        .all(|(seen, wanted)| *seen == wanted.as_str())
-                })
+                starts_in_time(phrase.len())
+                    && recent.len().checked_sub(phrase.len()).is_some_and(|start| {
+                        recent[start..]
+                            .iter()
+                            .zip(phrase)
+                            .all(|(seen, wanted)| *seen == wanted.as_str())
+                    })
             };
             let found = roles
                 .iter()
@@ -188,8 +194,18 @@ impl SmartAutoRoles {
             if found.is_some() {
                 return found;
             }
-            if Self::builtin_cue(word, &recent).is_some() {
-                return None;
+            if builtin_start.is_none()
+                && let Some(cue) = Self::builtin_cue(word, &recent)
+            {
+                let len = if cue.words.contains(&word) {
+                    1
+                } else {
+                    cue.phrases
+                        .iter()
+                        .find(|phrase| recent.ends_with(phrase))
+                        .map_or(1, |phrase| phrase.len())
+                };
+                builtin_start = Some((index + 1).saturating_sub(len));
             }
         }
         None
@@ -409,12 +425,14 @@ mod tests {
         let roles = [
             vec![vec!["release".to_owned(), "notes".to_owned()]],
             vec![vec!["fix".to_owned()]],
+            vec![vec!["debug".to_owned(), "the".to_owned(), "docs".to_owned()]],
         ];
         let find = |text: &str| {
             SmartAutoRoles::custom_cue(&signals(Some(text), false), &roles, Vec::as_slice)
         };
         assert_eq!(find("Release notes please, then fix it"), Some(0));
         assert_eq!(find("fix the bug"), Some(1));
+        assert_eq!(find("debug the docs"), Some(2));
         assert_eq!(find("review the release notes"), None);
         assert_eq!(find("hello"), None);
     }
