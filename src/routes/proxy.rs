@@ -2705,12 +2705,12 @@ impl<'a> AttemptBodies<'a> {
         Ok(attempt)
     }
 
-    /// Groq rejects `prompt_cache_key` on chat completions with HTTP 400, so a Groq chat attempt
-    /// never carries it, whether the caller or the hub set it. Other providers and endpoints keep it.
+    /// A chat attempt on a provider that rejects `prompt_cache_key` never carries it, whether the
+    /// caller or the hub set it. Other providers and endpoints keep it.
     fn drops_prompt_cache_key(&self, state: &AppState, sent_id: &ModelId) -> bool {
         self.boundary.is_none()
             && bare_path(self.upstream_path).ends_with(CHAT_ENDPOINT)
-            && (is_groq_profile(state, sent_id) || is_gemini_profile(state, sent_id))
+            && rejects_prompt_cache_key(state, sent_id)
     }
 
     /// The `prompt_cache_key` hint: the caller's session id, for Copilot or any upstream that is not this machine.
@@ -5982,32 +5982,28 @@ fn rejected_limit_model(
         .then_some(upstream_id)
 }
 
-/// A Groq profile: provider `groq`, a profile named `groq`, or the `api.groq.com` host.
-fn is_groq_profile(state: &AppState, model_id: &ModelId) -> bool {
-    state.config().profile(&model_id.profile).is_some_and(|p| {
-        p.provider
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("groq"))
-            || p.name.eq_ignore_ascii_case("groq")
-            || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
-                url.host_str()
-                    .is_some_and(|host| host.eq_ignore_ascii_case("api.groq.com"))
-            })
-    })
-}
+/// Providers whose chat endpoint rejects `prompt_cache_key` with HTTP 400, each with its API domain.
+const PROMPT_CACHE_KEY_REJECTERS: [(&str, &str); 3] = [
+    ("groq", "api.groq.com"),
+    ("gemini", "generativelanguage.googleapis.com"),
+    ("ovh", "ai.cloud.ovh.net"),
+];
 
-/// Google's `OpenAI`-compatible endpoint rejects `prompt_cache_key` with HTTP 400
-/// ("Unknown name \"`prompt_cache_key`\": Cannot find field").
-fn is_gemini_profile(state: &AppState, model_id: &ModelId) -> bool {
+/// A profile of one of [`PROMPT_CACHE_KEY_REJECTERS`], by provider, profile name or host.
+fn rejects_prompt_cache_key(state: &AppState, model_id: &ModelId) -> bool {
     state.config().profile(&model_id.profile).is_some_and(|p| {
-        p.provider
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("gemini"))
-            || reqwest::Url::parse(&p.base_url).is_ok_and(|url| {
-                url.host_str().is_some_and(|host| {
-                    host.eq_ignore_ascii_case("generativelanguage.googleapis.com")
+        let url = reqwest::Url::parse(&p.base_url).ok();
+        let host = url.as_ref().and_then(reqwest::Url::host_str);
+        PROMPT_CACHE_KEY_REJECTERS.iter().any(|(provider, domain)| {
+            p.provider
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(provider))
+                || p.name.eq_ignore_ascii_case(provider)
+                || host.is_some_and(|host| {
+                    host.strip_suffix(domain)
+                        .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
                 })
-            })
+        })
     })
 }
 
@@ -8322,7 +8318,7 @@ mod tests {
 
     #[tokio::test]
     #[allow(clippy::too_many_lines, reason = "one table-driven wire test")]
-    async fn groq_chat_never_sends_prompt_cache_key_and_other_providers_keep_it() {
+    async fn rejecting_chat_providers_never_get_prompt_cache_key_and_others_keep_it() {
         use std::collections::HashMap;
 
         use serde_json::json;
@@ -8339,7 +8335,7 @@ mod tests {
             crate::configs::HubConfig::from_map(&HashMap::from([
                 (
                     "LLM_HUB_PROFILES".into(),
-                    "groq,fast,other,lookalike,gem".into(),
+                    "groq,fast,other,lookalike,gem,ovh".into(),
                 ),
                 ("LLM_HUB_GROQ_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_FAST_BASE_URL".into(), url.clone()),
@@ -8347,6 +8343,7 @@ mod tests {
                 ("LLM_HUB_OTHER_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_GEM_BASE_URL".into(), url.clone()),
                 ("LLM_HUB_GEM_PROVIDER".into(), "gemini".into()),
+                ("LLM_HUB_OVH_BASE_URL".into(), url.clone()),
                 (
                     "LLM_HUB_LOOKALIKE_BASE_URL".into(),
                     format!("{url}?via=api.groq.com"),
@@ -8401,6 +8398,8 @@ mod tests {
                 Some("explicit"),
                 None,
             ),
+            ("ovh/Qwen3.8-27B", &with_session, None, None),
+            ("ovh/Qwen3.8-27B", &no_session, Some("explicit"), None),
             ("other/azure/gpt-5", &with_session, None, Some("hub-")),
             (
                 "lookalike/openai/gpt-oss-120b",
