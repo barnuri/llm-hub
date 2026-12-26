@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { ModelList } from "../components/ModelIcon";
+import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { api } from "../lib/api";
 
@@ -101,7 +103,7 @@ export function RankingsScreen() {
             {data?.models.map((m) => (
               <tr key={m.id}>
                 <td>{m.rank}</td>
-                <td title={`leaderboard key ${m.key}`}>{m.id}</td>
+                <td title={`leaderboard key ${m.key}`}><ModelName id={m.id} /></td>
                 <td>{m.composite.toFixed(1)}</td>
                 <td>
                   {m.scores.map((s) => (
@@ -162,7 +164,7 @@ export function RankingsScreen() {
         </div>
       </Panel>
       <Panel title="Unmatched hub models" sub={`${data?.unmatched.length ?? 0} with no leaderboard row`}>
-        <p className="muted">{data?.unmatched.join(", ")}</p>
+        <p className="muted"><ModelList ids={data?.unmatched ?? []} /></p>
       </Panel>
     </div>
   );

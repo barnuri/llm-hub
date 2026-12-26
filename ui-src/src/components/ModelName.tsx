@@ -1,4 +1,5 @@
 import { Icon } from "./Icon";
+import { ModelIcon } from "./ModelIcon";
 import "./ModelName.css";
 
 interface ModelNameProps {
@@ -21,6 +22,7 @@ export function ModelName({ id, profile, onCopy }: ModelNameProps) {
   const full = prefix ? `${prefix}/${name}` : name;
   return (
     <span className="model-name-wrap">
+      <ModelIcon id={full} />
       <span className="model-name" title={full}>
         {prefix ? <span className="model-name-profile">{prefix}/</span> : null}
         {name}

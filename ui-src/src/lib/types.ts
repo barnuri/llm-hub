@@ -830,15 +830,20 @@ export interface LocalRecommendation {
   readonly quant: string;
   readonly params_b: number;
   readonly size_gb: number;
-  readonly quality: number;
-  readonly chat_only: boolean;
-  readonly score: number;
+  /** LMArena coding score, 0 to 10. */
+  readonly agent_quality: number | null;
+  readonly chat_quality: number | null;
+  readonly good_for: string;
   readonly placement: LocalPlacement;
   readonly tokens_per_second: number;
   readonly speed: LocalSpeedClass;
 }
 
 export interface LocalRecommendResponse {
+  readonly coding_agent: readonly LocalRecommendation[];
+  /** Why no model qualifies as a coding agent. */
+  readonly coding_agent_note: string | null;
+  /** Chat and simple tasks. */
   readonly models: readonly LocalRecommendation[];
 }
 

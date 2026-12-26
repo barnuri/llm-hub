@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { ModelIcon } from "../components/ModelIcon";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { api } from "../lib/api";
@@ -252,7 +253,8 @@ export function AvailabilityScreen() {
             ) : (
               <ul className="availability-ids">
                 {p.available.map((id) => (
-                  <li key={id} className="mono">
+                  <li key={id} className="mono model-inline">
+                    <ModelIcon id={id} />
                     {id}
                   </li>
                 ))}
@@ -273,7 +275,7 @@ export function AvailabilityScreen() {
                   <tbody>
                     {p.hidden.map((h) => (
                       <tr key={h.id}>
-                        <td className="mono">{h.id}</td>
+                        <td className="mono model-inline"><ModelIcon id={h.id} />{h.id}</td>
                         <td>{h.reason}</td>
                       </tr>
                     ))}

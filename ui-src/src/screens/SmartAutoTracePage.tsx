@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { KpiCard } from "../components/KpiCard";
+import { ModelList } from "../components/ModelIcon";
 import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { Pill, type PillTone } from "../components/Pill";
@@ -127,7 +128,7 @@ function TurnList({
                 {turn.first.reason ?? UNSET}
               </td>
               <td className="mono" data-label="Model">
-                {turn.models.join(", ") || UNSET}
+                {turn.models.length > 0 ? <ModelList ids={turn.models} /> : UNSET}
               </td>
               <td className="num" data-label="Calls">
                 {turn.events.length}

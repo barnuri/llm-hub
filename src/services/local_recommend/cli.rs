@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use super::machine::Machine;
-use super::{Bandwidth, LocalRecommend, Recommendation};
+use super::{Bandwidth, LocalRecommend, Recommendation, Suggestions};
 
 const DEFAULT_LIMIT: usize = 10;
 
@@ -39,18 +39,51 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn suggestions(options: &Options, machine: &Machine) -> Suggestions {
+    LocalRecommend::suggest(
+        machine,
+        Bandwidth::default(),
+        options.limit.unwrap_or(DEFAULT_LIMIT),
+        options.all,
+    )
+}
+
+/// Both lists as one, coding agents first, each model once.
 fn selected(options: &Options, machine: &Machine) -> Vec<Recommendation> {
-    let ranked = LocalRecommend::rank(machine, Bandwidth::default());
-    let usable = ranked
-        .into_iter()
-        .filter(|row| options.all || row.speed != super::SpeedClass::TooSlow);
-    usable
-        .take(options.limit.unwrap_or(DEFAULT_LIMIT))
-        .collect()
+    let lists = suggestions(options, machine);
+    let mut rows = lists.coding_agent;
+    for row in lists.models {
+        if rows.iter().all(|seen| seen.key != row.key) {
+            rows.push(row);
+        }
+    }
+    rows
+}
+
+fn table(out: &mut String, rows: &[Recommendation], score: fn(&Recommendation) -> Option<f64>) {
+    let _ = writeln!(
+        out,
+        "{:<38} {:<8} {:>7} {:>6} {:<6} {:>6} {:<8} good for",
+        "model", "quant", "size_gb", "score", "where", "tok/s", "speed"
+    );
+    for row in rows {
+        let _ = writeln!(
+            out,
+            "{:<38} {:<8} {:>7.1} {:>6.1} {:<6} {:>6.1} {:<8} {}",
+            row.key,
+            row.quant,
+            row.size_gb,
+            score(row).unwrap_or_default(),
+            format!("{:?}", row.placement).to_lowercase(),
+            row.tokens_per_second,
+            row.speed.label(),
+            row.good_for
+        );
+    }
 }
 
 fn render(options: &Options, machine: &Machine) -> Result<String, String> {
-    let rows = selected(options, machine);
+    let lists = suggestions(options, machine);
     if options.json {
         return serde_json::to_string_pretty(&serde_json::json!({
             "machine": {
@@ -60,7 +93,9 @@ fn render(options: &Options, machine: &Machine) -> Result<String, String> {
                 "disk_gb": machine.disk_gb,
                 "cpus": machine.cpus,
             },
-            "models": rows,
+            "coding_agent": lists.coding_agent,
+            "coding_agent_note": lists.coding_agent_note,
+            "models": lists.models,
         }))
         .map(|text| text + "\n")
         .map_err(|error| error.to_string());
@@ -72,30 +107,21 @@ fn render(options: &Options, machine: &Machine) -> Result<String, String> {
         if machine.unified { " (unified)" } else { "" },
         machine.cpus
     );
-    if rows.is_empty() {
+    out.push_str("\ncoding agent (ranked by LMArena coding score):\n");
+    match &lists.coding_agent_note {
+        Some(note) => {
+            let _ = writeln!(out, "{note}");
+        }
+        None => table(&mut out, &lists.coding_agent, |row| row.agent_quality),
+    }
+    out.push_str("\nchat and simple tasks (ranked by chat score):\n");
+    if lists.models.is_empty() {
         out.push_str("no model fits this machine\n");
-        return Ok(out);
+    } else {
+        table(&mut out, &lists.models, |row| row.chat_quality);
     }
-    let _ = writeln!(
-        out,
-        "{:<38} {:<8} {:>7} {:>8} {:>6} {:<6} {:>6} speed",
-        "model", "quant", "size_gb", "quality", "chat?", "where", "tok/s"
-    );
-    for row in &rows {
-        let _ = writeln!(
-            out,
-            "{:<38} {:<8} {:>7.1} {:>8.1} {:>6} {:<6} {:>6.1} {}",
-            row.key,
-            row.quant,
-            row.size_gb,
-            row.quality,
-            if row.chat_only { "chat" } else { "-" },
-            format!("{:?}", row.placement).to_lowercase(),
-            row.tokens_per_second,
-            row.speed.label()
-        );
-    }
-    if options.dry_run {
+    let rows = selected(options, machine);
+    if options.dry_run && !rows.is_empty() {
         out.push_str("\ndry run plan (nothing is downloaded):\n");
         let mut total = 0.0;
         for row in &rows {
@@ -273,6 +299,7 @@ mod tests {
             serde_json::from_str(&render(&options, &pc()).unwrap()).unwrap();
         assert_eq!(value["machine"]["cpus"], 12);
         assert!(value["models"].as_array().unwrap().len() <= 3);
+        assert!(value["coding_agent"].as_array().unwrap().len() <= 3);
     }
 
     #[test]
@@ -292,11 +319,9 @@ mod tests {
             disk_gb: Some(1.0),
             ..pc()
         };
-        assert!(
-            render(&Options::default(), &none)
-                .unwrap()
-                .contains("no model fits")
-        );
+        let text = render(&Options::default(), &none).unwrap();
+        assert!(text.contains("no model fits"));
+        assert!(text.contains("No model fits this machine as a coding agent"));
     }
 
     #[test]
@@ -310,7 +335,7 @@ mod tests {
         };
         append_keep_list(&path, &selected(&options, &pc())).unwrap();
         let written = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(written.lines().count(), 2);
+        assert_eq!(written.lines().count(), selected(&options, &pc()).len());
         assert!(written.lines().all(|line| line.starts_with("local/")));
         assert!(append_keep_list(&dir, &[]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

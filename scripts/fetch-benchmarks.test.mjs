@@ -187,3 +187,36 @@ test("carryOver keeps the last good values of a failed source with their age", (
   assert.equal(model.scores[0].fetched, "2026-12-01");
   assert.equal(data.sources.find((source) => source.id === "lmarena-text-overall").last_ok, "2026-12-01");
 });
+
+test("the coding arena source fills arena_coding only and never changes coding or chat", async () => {
+  const page = { rows: [
+    { row: { category: "coding", model_name: "qwen3-32b", rating: 1350, leaderboard_publish_date: "2026-12-24" } },
+    { row: { category: "overall", model_name: "qwen3-32b", rating: 1500, leaderboard_publish_date: "2026-12-24" } },
+  ] };
+  assert.deepEqual(parseArena(page, "coding").map((row) => row.raw), [1350]);
+
+  const urls = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    urls.push(url);
+    return { ok: true, text: async () => JSON.stringify(page) };
+  };
+  let rows;
+  try {
+    rows = await FETCHERS["lmarena-text-coding"](source("lmarena-text-coding"), { env: {} });
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.match(decodeURIComponent(urls[0]), /"category"='coding'/);
+
+  const data = build(
+    [
+      { source: source("lmarena-text-overall"), rows: [{ key: "qwen3-32b", raw: 1325, label: "q", date: "d" }] },
+      { source: source("lmarena-text-coding"), rows: [...rows, { key: "coding-only-7b", raw: 1300, label: "c", date: "d" }] },
+    ],
+    "2026-12-27",
+  );
+  assert.deepEqual(data.models.map((model) => model.key), ["qwen3-32b"]);
+  assert.deepEqual(data.models[0].quality_by_kind, { chat: 5, arena_coding: 5 });
+  assert.equal(data.models[0].quality, 5);
+});

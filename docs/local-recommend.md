@@ -13,13 +13,17 @@ llm-hub local recommend [--ram-gb N] [--vram-gb N] [--disk-gb N] [--cpus N] [--l
 | `--ram-gb`, `--vram-gb`, `--cpus` | Override detection. RAM detection works on macOS, Linux and Windows. VRAM comes from `nvidia-smi`. Apple silicon counts as unified memory. |
 | `--disk-gb` | Free disk for model files. Omitted means no limit. 10 GB stays free. |
 | `--limit N` | Rows to show, default 10. |
-| `--all` | Include models too slow to use (under 3 tokens per second). |
+| `--all` | Include too-slow models in the chat list (under 3 tokens per second). |
 | `--json` | Machine and rows as JSON. |
 | `--dry-run` | Print the pull plan and its total size. |
 | `--keep-list <path>` | Append `local/<model>-<quant>` lines for [`local bench`](bench.md). |
 
 How it works:
 
+- Two ranked lists, `--limit` rows each. **Coding agent** ranks by the LMArena coding score and
+  keeps only models at 8 tokens per second or more. When none qualifies, the output says why (disk,
+  memory, speed or missing score). **Chat and simple tasks** ranks by the chat score, else the coding
+  benchmark score.
 - Candidates are leaderboard models whose name carries a size of 7B or more. Vision, guard and
   embedding variants are left out.
 - The best quantization is the largest of Q8_0 to Q3_K_M that fits memory and disk and runs at 8
@@ -29,10 +33,9 @@ How it works:
 - Speed is an estimate from memory bandwidth (GPU 300 GB/s, RAM 40 GB/s, 50% efficiency). A
   mixture-of-experts model counts only its active parameters. Classes: fast 25+, usable 8+, slow 3+,
   too-slow.
-- Ranking: quality first, then speed. A model with only a chat score loses 3 points against
-  coding-scored models.
+- Ranking: score first, then speed.
 
-`GET /api/local/recommend` returns the same data. Query: `ram_gb`, `vram_gb`, `disk_gb`, `cpus`, `limit`.
+`GET /api/local/recommend` returns the same data as `coding_agent`, `coding_agent_note` and `models` (the chat list). Query: `ram_gb`, `vram_gb`, `disk_gb`, `cpus`, `limit`.
 
 ## Hardware of the hub's machine
 

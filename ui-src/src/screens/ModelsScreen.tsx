@@ -4,6 +4,7 @@ import { CopilotPricesPanel } from "../components/CopilotPricesPanel";
 import { KeepWarmPanel } from "../components/KeepWarmPanel";
 import { LocalModelEngineControl } from "../components/LocalModelEngineControl";
 import { MediaFallbackPanel } from "../components/MediaFallbackPanel";
+import { ModelIcon } from "../components/ModelIcon";
 import { MixTable, type MixRow } from "../components/MixTable";
 import { Segmented } from "../components/Segmented";
 import { Panel } from "../components/Panel";
@@ -232,7 +233,8 @@ export function ModelsScreen({ models, profiles, meta, onCopy, onSaved, onToast 
                     return (
                       <tr key={id} className={llm_hub_excluded ? "model-excluded" : undefined}>
                         <td>
-                          <span className="model-id">
+                          <span className="model-id model-inline">
+                            <ModelIcon id={id} />
                             <span className="model-profile-part">{profile}/</span>
                             {id.slice(profile.length + 1)}
                           </span>

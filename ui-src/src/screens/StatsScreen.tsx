@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
+import { ModelName } from "../components/ModelName";
 import { CompactCount } from "../components/CompactCount";
 import { Disclosure } from "../components/Disclosure";
 import { KpiCard } from "../components/KpiCard";
@@ -225,7 +226,7 @@ export function StatsScreen({ onError }: StatsScreenProps) {
           <Select
             ariaLabel="Model"
             value={model}
-            options={[{ value: "", label: "All models" }, ...modelOptions.map((name) => ({ value: name, label: name }))]}
+            options={[{ value: "", label: "All models" }, ...modelOptions.map((name) => ({ value: name, label: name, modelId: name }))]}
             onChange={setModel}
           />
         </div>
@@ -260,7 +261,7 @@ export function StatsScreen({ onError }: StatsScreenProps) {
           <table className="table">
             <thead><tr><th>Worker</th><th>Client</th><th>Model</th><th className="num">Big misses</th><th className="num">Miss $</th><th className="num">Hit %</th></tr></thead>
             <tbody>{(cacheStats?.top_sessions ?? []).map((row) => (
-              <tr key={row.worker}><td className="mono">{row.worker}</td><td>{row.client ?? "—"}</td><td>{row.model ?? "—"}</td><td className="num">{formatNumber(row.big_misses)}</td><td className="num">{formatUsd(row.miss_usd)}</td><td className="num">{formatPct(row.hit_rate_pct)}</td></tr>
+              <tr key={row.worker}><td className="mono">{row.worker}</td><td>{row.client ?? "—"}</td><td>{row.model ? <ModelName id={row.model} /> : "—"}</td><td className="num">{formatNumber(row.big_misses)}</td><td className="num">{formatUsd(row.miss_usd)}</td><td className="num">{formatPct(row.hit_rate_pct)}</td></tr>
             ))}</tbody>
           </table>
         </Panel>

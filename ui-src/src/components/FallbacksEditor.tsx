@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api } from "../lib/api";
+import { ModelIcon } from "./ModelIcon";
 import { Panel } from "./Panel";
 import { Pill } from "./Pill";
 import { Select } from "./Select";
@@ -70,7 +71,10 @@ export function FallbacksEditor({ chain, models, readonly, onSaved, onToast }: F
               {draft.map((id, index) => (
                 <tr key={id}>
                   <td className="num dim fallbacks-index">{index + 1}</td>
-                  <td className="mono">{id}</td>
+                  <td className="mono model-inline">
+                    <ModelIcon id={id} />
+                    {id}
+                  </td>
                   <td className="fallbacks-actions">
                     <button
                       type="button"
@@ -115,7 +119,7 @@ export function FallbacksEditor({ chain, models, readonly, onSaved, onToast }: F
           value=""
           placeholder="Add a model to the chain…"
           disabled={readonly || available.length === 0}
-          options={available.map((id) => ({ value: id, label: id }))}
+          options={available.map((id) => ({ value: id, label: id, modelId: id }))}
           onChange={(next) => {
             if (next) {
               setDraft([...draft, next]);

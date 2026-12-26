@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { ModelIcon } from "../components/ModelIcon";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { Select } from "../components/Select";
@@ -117,7 +118,7 @@ export function SetupScreen({ models, authEnabled, onCopy }: SetupScreenProps) {
           </div>
           <div className="field">
             <label htmlFor="setup-model">Model</label>
-            <Select id="setup-model" value={model} options={models.map((id) => ({ value: id, label: id }))} onChange={setModel} />
+            <Select id="setup-model" value={model} options={models.map((id) => ({ value: id, label: id, modelId: id }))} onChange={setModel} />
           </div>
           <div className="field">
             <label htmlFor="setup-fallbacks">Fallbacks (optional), tried in order</label>
@@ -133,6 +134,7 @@ export function SetupScreen({ models, authEnabled, onCopy }: SetupScreenProps) {
                     onClick={() => setFallbacks(fallbacks.filter((entry) => entry !== id))}
                   >
                     <span className="setup-chip-index">{index + 1}</span>
+                    <ModelIcon id={id} />
                     {id}
                     <RemoveIcon />
                   </button>
@@ -144,7 +146,7 @@ export function SetupScreen({ models, authEnabled, onCopy }: SetupScreenProps) {
               value=""
               placeholder="Add fallback model…"
               disabled={available.length === 0}
-              options={available.map((id) => ({ value: id, label: id }))}
+              options={available.map((id) => ({ value: id, label: id, modelId: id }))}
               onChange={(next) => {
                 if (next) {
                   setFallbacks([...fallbacks, next]);

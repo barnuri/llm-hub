@@ -20,7 +20,7 @@ interface MediaFallbackPanelProps {
 /** The options of one model picker: "off" first, then every listed model, plus the saved one if it is not listed. */
 function modelOptions(modelIds: readonly string[], saved: string): SelectOption[] {
   const ids = saved !== NONE && !modelIds.includes(saved) ? [saved, ...modelIds] : modelIds;
-  return [{ value: NONE, label: "Off" }, ...ids.map((id) => ({ value: id, label: id }))];
+  return [{ value: NONE, label: "Off" }, ...ids.map((id) => ({ value: id, label: id, modelId: id }))];
 }
 
 /** Mount with a `key` built from the saved values so a server-side change resets the draft. */

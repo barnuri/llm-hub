@@ -1,0 +1,29 @@
+.model-icon {
+  display: inline-flex;
+  flex: none;
+  width: 1.15em;
+  height: 1.15em;
+  vertical-align: -0.2em;
+}
+
+.model-icon > * {
+  width: 100%;
+  height: 100%;
+}
+
+.model-icon-mono {
+  display: block;
+  background: currentColor;
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
+  print-color-adjust: exact;
+}
+
+.model-icon-unknown {
+  color: var(--muted);
+}
+
+.model-inline .model-icon {
+  margin-right: 4px;
+}

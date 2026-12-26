@@ -6,7 +6,8 @@ import { pathToFileURL } from "node:url";
 
 /**
  * Sources. `kinds` maps a source to task kinds: `coding` feeds the planning, investigation,
- * implementation and validation roles, `chat` feeds the conversation role. `weight` is the source's
+ * implementation and validation roles, `chat` feeds the conversation role, `arena_coding` only ranks the
+ * local coding-agent suggestions. `weight` is the source's
  * share inside a kind. The Rust side reads only the per-kind quality this script writes.
  */
 export const SOURCES = [
@@ -58,6 +59,18 @@ export const SOURCES = [
     top: 1550,
     attribution: "Data: LMArena (lmarena-ai/leaderboard-dataset, CC-BY-4.0), https://arena.ai/leaderboard",
     note: "arena.ai answers scripts with a Cloudflare challenge and is never fetched. The public Hugging Face dataset (config text, split latest) is read through datasets-server.",
+  },
+  {
+    id: "lmarena-text-coding",
+    name: "LMArena text leaderboard, coding (Elo)",
+    url: "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset",
+    metric: "Arena rating (Elo)",
+    kinds: ["arena_coding"],
+    weight: 1,
+    floor: 1100,
+    top: 1600,
+    attribution: "Data: LMArena (lmarena-ai/leaderboard-dataset, CC-BY-4.0), https://arena.ai/leaderboard",
+    note: "Same dataset as the overall category (config text, split latest, category coding).",
   },
   {
     id: "hf-open-llm-leaderboard",
@@ -181,11 +194,11 @@ export function parseArtificialAnalysis(json) {
   return rows;
 }
 
-/** LMArena rows from datasets-server: only the `overall` category counts. */
-export function parseArena(json) {
+/** LMArena rows from datasets-server: only the rows of `category` count. */
+export function parseArena(json, category = "overall") {
   const rows = [];
   for (const { row } of json?.rows ?? []) {
-    if (row?.category !== "overall" || typeof row.rating !== "number" || !row.model_name) continue;
+    if (row?.category !== category || typeof row.rating !== "number" || !row.model_name) continue;
     rows.push({ key: normalize(row.model_name), raw: row.rating, label: row.model_name, date: row.leaderboard_publish_date ?? "" });
   }
   return rows;
@@ -260,7 +273,7 @@ export function build(perSource, fetched, statuses = {}) {
   const byId = new Map(SOURCES.map((source) => [source.id, source]));
   const list = [...models.values()].map((entry) => {
     const quality_by_kind = {};
-    for (const kind of ["coding", "chat"]) {
+    for (const kind of ["coding", "chat", "arena_coding"]) {
       let total = 0;
       let weights = 0;
       for (const score of entry.scores) {
@@ -270,8 +283,10 @@ export function build(perSource, fetched, statuses = {}) {
       }
       if (weights > 0) quality_by_kind[kind] = round1(total / weights);
     }
-    return { ...entry, quality: quality_by_kind.coding ?? quality_by_kind.chat ?? 0, quality_by_kind };
-  });
+    return { ...entry, quality: quality_by_kind.coding ?? quality_by_kind.chat, quality_by_kind };
+  })
+    // A model with an arena_coding score only would enter Smart Auto with quality 0, so it is left out.
+    .filter((entry) => entry.quality !== undefined);
   list.sort((a, b) => a.key.localeCompare(b.key));
   return {
     generated: fetched,
@@ -320,6 +335,17 @@ const ARENA_FILTER = "https://datasets-server.huggingface.co/filter?dataset=lmar
 
 const HF_ROWS = "https://datasets-server.huggingface.co/rows?dataset=open-llm-leaderboard/contents&config=default&split=train";
 
+/** Every row of one LMArena text category. */
+async function fetchArena(category) {
+  const where = encodeURIComponent(`"category"='${category}'`);
+  const pages = await getPages(
+    (page) => `${ARENA_FILTER}&where=${where}&offset=${(page - 1) * 100}&length=100`,
+    (json) => (json.rows?.length ?? 0) === 100,
+    20,
+  );
+  return pages.flatMap((page) => parseArena(page, category));
+}
+
 /** The fetchers by source id. Each returns rows or throws; a throw marks the source unavailable. */
 export const FETCHERS = {
   "swe-bench-verified-bash-only": async (source) => parseSweBench(JSON.parse(await getText(source.url))),
@@ -336,15 +362,8 @@ export const FETCHERS = {
     );
     return pages.flatMap(parseArtificialAnalysis);
   },
-  "lmarena-text-overall": async () => {
-    const where = encodeURIComponent("\"category\"='overall'");
-    const pages = await getPages(
-      (page) => `${ARENA_FILTER}&where=${where}&offset=${(page - 1) * 100}&length=100`,
-      (json) => (json.rows?.length ?? 0) === 100,
-      20,
-    );
-    return pages.flatMap(parseArena);
-  },
+  "lmarena-text-overall": async () => fetchArena("overall"),
+  "lmarena-text-coding": async () => fetchArena("coding"),
   "hf-open-llm-leaderboard": async (source, options) => {
     const token = options.env[source.envKey];
     const headers = token ? { authorization: `Bearer ${token}` } : {};

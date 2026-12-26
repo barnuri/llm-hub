@@ -22,7 +22,7 @@ pub struct RecommendQuery {
     disk_gb: Option<f64>,
     /// Logical CPUs. Detected when omitted.
     cpus: Option<usize>,
-    /// Maximum rows, default 10, at most 100.
+    /// Maximum rows per list, default 10, at most 100.
     limit: Option<usize>,
 }
 
@@ -39,10 +39,7 @@ pub async fn recommend(
         },
     )?;
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).min(MAX_LIMIT);
-    let models: Vec<_> = LocalRecommend::rank(&machine, Bandwidth::default())
-        .into_iter()
-        .take(limit)
-        .collect();
+    let suggestions = LocalRecommend::suggest(&machine, Bandwidth::default(), limit, true);
     Ok(Json(json!({
         "machine": {
             "ram_gb": machine.ram_gb,
@@ -51,7 +48,9 @@ pub async fn recommend(
             "disk_gb": machine.disk_gb,
             "cpus": machine.cpus,
         },
-        "models": models,
+        "coding_agent": suggestions.coding_agent,
+        "coding_agent_note": suggestions.coding_agent_note,
+        "models": suggestions.models,
     })))
 }
 
@@ -71,5 +70,6 @@ mod tests {
         let Json(body) = recommend(Query(query)).await.unwrap();
         assert_eq!(body["machine"]["cpus"], 12);
         assert!(body["models"].as_array().unwrap().len() <= 3);
+        assert!(body["coding_agent"].as_array().unwrap().len() <= 3);
     }
 }
