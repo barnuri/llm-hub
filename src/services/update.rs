@@ -2,8 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::consts::{GITHUB_REPO, VERSION};
+use crate::consts::{DEFAULT_GH_PATH, GITHUB_REPO, VERSION};
 use crate::dependencies::state::AppState;
+use crate::services::gh_cli::{GhCli, GhOutcome};
+use crate::services::process_gh_cli::ProcessGhCli;
 use crate::services::source_install;
 use crate::services::update_level::UpdateLevel;
 use crate::services::update_status::{InstallPath, UpdateChange, UpdateResultKind};
@@ -241,6 +243,8 @@ struct Updater<C> {
     /// How far the update may move from the running version.
     level: UpdateLevel,
     commands: C,
+    /// The token for GitHub API calls. Anonymous calls share 60 requests per hour per IP.
+    github_token: fn() -> futures_util::future::BoxFuture<'static, Option<String>>,
     is_supervised: fn() -> bool,
     handover: fn() -> futures_util::future::BoxFuture<'static, Result<(), String>>,
 }
@@ -255,6 +259,7 @@ impl Updater<SystemCommands> {
             compare_url: format!("https://api.github.com/repos/{GITHUB_REPO}/compare"),
             level,
             commands: SystemCommands,
+            github_token: || Box::pin(system_github_token()),
             is_supervised: crate::services::restart::is_supervised,
             handover: || Box::pin(crate::services::handover::handover_if_running()),
         }
@@ -585,17 +590,35 @@ impl<C: RepoCommands> Updater<C> {
         Ok(!stdout.trim().is_empty())
     }
 
+    /// Sends a GitHub API request with the token, and again without it when GitHub rejects the token.
+    async fn api_get(
+        &self,
+        client: &reqwest::Client,
+        url: reqwest::Url,
+    ) -> Result<reqwest::Response, String> {
+        if let Some(token) = (self.github_token)().await {
+            let response = client
+                .get(url.clone())
+                .bearer_auth(token)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+                return Ok(response);
+            }
+        }
+        client.get(url).send().await.map_err(|e| e.to_string())
+    }
+
     async fn fetch_latest(&self) -> Result<Option<Release>, String> {
         let client = http_client()?;
         let origin = reqwest::Url::parse(&self.latest_release_url).map_err(|e| e.to_string())?;
         let mut url = origin.clone();
         let mut best: Option<Release> = None;
         for _ in 0..MAX_RELEASE_PAGES {
-            let response = client
-                .get(url.clone())
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
+            let response = self
+                .api_get(&client, url.clone())
+                .await?
                 .error_for_status()
                 .map_err(|e| e.to_string())?;
             let next = next_page(response.headers(), &origin);
@@ -628,11 +651,10 @@ impl<C: RepoCommands> Updater<C> {
             self.compare_url
         );
         let result = async {
-            let response = http_client()?
-                .get(api_url)
-                .send()
-                .await
-                .map_err(|error| error.to_string())?
+            let url = reqwest::Url::parse(&api_url).map_err(|error| error.to_string())?;
+            let response = self
+                .api_get(&http_client()?, url)
+                .await?
                 .error_for_status()
                 .map_err(|error| error.to_string())?;
             response
@@ -826,6 +848,21 @@ fn is_same_file(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
+    }
+}
+
+/// `GITHUB_TOKEN`, else what gh gives. The service `PATH` can lack gh, so the Copilot gh path counts.
+async fn system_github_token() -> Option<String> {
+    if let Some(token) = std::env::var("GITHUB_TOKEN").ok().filter(|t| !t.is_empty()) {
+        return Some(token);
+    }
+    let gh_path = std::env::var("LLM_HUB_COPILOT_GH_PATH")
+        .ok()
+        .filter(|path| !path.is_empty())
+        .unwrap_or_else(|| DEFAULT_GH_PATH.to_string());
+    match ProcessGhCli.auth_token(&gh_path, "github.com", None).await {
+        GhOutcome::Token(token) => Some(token),
+        GhOutcome::NotInstalled | GhOutcome::Failed(_) => None,
     }
 }
 
@@ -1039,6 +1076,7 @@ mod tests {
             latest_release_url,
             level: UpdateLevel::Major,
             commands,
+            github_token: || Box::pin(async { None }),
             is_supervised,
             handover: || Box::pin(async { Ok(()) }),
         }
@@ -1132,6 +1170,45 @@ mod tests {
 
     fn read(path: &Path) -> Vec<u8> {
         std::fs::read(path).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_release_list_request_carries_the_github_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/releases"))
+            .and(header("authorization", "Bearer test-token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut updater = release_updater(dir.path(), &server, unsupervised);
+        updater.github_token = || Box::pin(async { Some("test-token".to_string()) });
+
+        let outcome = updater.self_update().await;
+
+        assert_eq!(outcome, Ok(UpdateOutcome::AlreadyUpToDate));
+    }
+
+    #[tokio::test]
+    async fn a_rejected_token_falls_back_to_an_anonymous_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(header("authorization", "Bearer expired"))
+            .respond_with(ResponseTemplate::new(401))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        serve_release(&server, &current_tag(), &expected_asset_name()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let mut updater = release_updater(dir.path(), &server, unsupervised);
+        updater.github_token = || Box::pin(async { Some("expired".to_string()) });
+
+        let outcome = updater.self_update().await;
+
+        assert_eq!(outcome, Ok(UpdateOutcome::AlreadyUpToDate));
     }
 
     #[tokio::test]

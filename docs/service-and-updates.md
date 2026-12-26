@@ -192,6 +192,11 @@ Custom five-field cron expressions run in UTC, with the fields minute, hour, day
 and day of week. The preset interval starts when the hub starts; a cron schedule uses the next
 matching UTC minute. Set `LLM_HUB_AUTO_UPDATE=false` to keep scheduled checks report-only.
 
+The GitHub API allows 60 anonymous requests per hour for each IP address. To avoid that limit, the
+hub sends a token with its release and comparison requests. It reads `GITHUB_TOKEN`, then `GH_TOKEN`,
+then `gh auth token`. It runs the gh binary in `LLM_HUB_COPILOT_GH_PATH`, or `gh` on `PATH`. With no
+token, or when GitHub answers 401, the hub asks without one.
+
 The **Settings → Update** page shows the schedule and next check time. It can change the schedule,
 toggle automatic installation, run **Check for updates** without installing, or use **Install now**
 to install an available release. It disables controls that a process environment variable pins or
