@@ -15,6 +15,7 @@ import { KeepWarmPage } from "./screens/KeepWarmPage";
 import type { ErrorsReport, HubMeta, HubModel, NotificationsResponse } from "./lib/types";
 import { ExtensionsScreen } from "./screens/ExtensionsScreen";
 import { KeysScreen } from "./screens/KeysScreen";
+import { LocalModelsScreen } from "./screens/LocalModelsScreen";
 import { AvailabilityScreen } from "./screens/AvailabilityScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
 import { ProfilesScreen } from "./screens/ProfilesScreen";
@@ -56,6 +57,7 @@ const MODELS_PAGES: readonly Page[] = [
   { id: "models", label: "Models" },
   { id: "rankings", label: "Rankings" },
   { id: "availability", label: "Availability" },
+  { id: "local-models", label: "Local Models" },
 ];
 
 const NAV_TABS: readonly NavTab[] = [
@@ -375,6 +377,7 @@ export function App() {
             {tab === "errors" ? <ErrorsScreen /> : null}
             {tab === "availability" ? <AvailabilityScreen /> : null}
             {tab === "rankings" ? <RankingsScreen /> : null}
+            {tab === "local-models" ? <LocalModelsScreen /> : null}
             {tab === "notifications" ? (
               <NotificationsScreen onCopy={copy} onToast={toast} onPending={setNotificationsPending} />
             ) : null}

@@ -806,3 +806,38 @@ export interface DesktopStatus {
   readonly confirmed: boolean;
   readonly steps: readonly DesktopFixStep[];
 }
+
+/** `GET /api/local/hardware`. Null fields could not be detected. */
+export interface LocalHardware {
+  readonly ram_gb: number;
+  readonly vram_gb: number;
+  readonly unified: boolean;
+  readonly cpus: number;
+  readonly cpu_name: string | null;
+  readonly gpu_name: string | null;
+  readonly disk_free_gb: number | null;
+  readonly disk_path: string | null;
+  readonly mlx_supported: boolean;
+  readonly local_profiles: readonly string[];
+}
+
+export type LocalPlacement = "gpu" | "split" | "cpu";
+
+export type LocalSpeedClass = "fast" | "usable" | "slow" | "too_slow";
+
+export interface LocalRecommendation {
+  readonly key: string;
+  readonly quant: string;
+  readonly params_b: number;
+  readonly size_gb: number;
+  readonly quality: number;
+  readonly chat_only: boolean;
+  readonly score: number;
+  readonly placement: LocalPlacement;
+  readonly tokens_per_second: number;
+  readonly speed: LocalSpeedClass;
+}
+
+export interface LocalRecommendResponse {
+  readonly models: readonly LocalRecommendation[];
+}

@@ -807,6 +807,7 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::run_local_model_gate))
         .routes(routes!(admin::list_local_gate_verdicts))
         .routes(routes!(routes::local_recommend::recommend))
+        .routes(routes!(routes::local_models::hardware))
         .routes(routes!(admin::delete_profile))
         .routes(routes!(admin::test_profile))
         .routes(routes!(claude_code::settings))
