@@ -75,6 +75,8 @@ impl FreeStatus {
             .iter()
             .filter_map(|item| item["id"].as_str())
             .filter(|id| id.starts_with(&prefix))
+            // Chat refuses an excluded model with 404, so the status must not offer it.
+            .filter(|id| !profile.excludes_model(&id[prefix.len()..]))
             .map(|id| json!(id))
             .collect();
         row["keys"] = Self::keys(state, profile, &row);
@@ -222,6 +224,20 @@ mod tests {
         ];
         vars.extend_from_slice(extra);
         state(&vars)
+    }
+
+    #[test]
+    fn an_excluded_model_is_not_listed_because_chat_refuses_it() {
+        let state = groq_keys(&[("LLM_HUB_GROQ_EXCLUDE_MODELS", "minimax/*")]);
+        state.set_model_cache(json!({"data": [
+            {"id": "groq/llama-3.3-70b"},
+            {"id": "groq/minimax/minimax-m2.5"},
+        ]}));
+        let report = FreeStatus::report(&state);
+        assert_eq!(
+            find(&report, "groq")["models"],
+            json!(["groq/llama-3.3-70b"])
+        );
     }
 
     #[test]
