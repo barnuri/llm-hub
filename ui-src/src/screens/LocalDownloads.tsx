@@ -1,6 +1,7 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineConfirm } from "../components/InlineConfirm";
+import { ModelIcon } from "../components/ModelIcon";
 import { NumberField } from "../components/NumberField";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
@@ -141,7 +142,11 @@ function FilePicker({ repo, profiles, onStarted }: FilePickerProps) {
   return (
     <div className="local-models-picker">
       <h3>
-        Files in <span className="mono">{repo}</span>
+        Files in{" "}
+        <span className="mono model-inline">
+          <ModelIcon id={repo} />
+          {repo}
+        </span>
       </h3>
       {error ? <ErrorLine>{error}</ErrorLine> : null}
       {files === null && !error ? <p className="muted">Listing files…</p> : null}
@@ -161,7 +166,10 @@ function FilePicker({ repo, profiles, onStarted }: FilePickerProps) {
               {files.map((entry) => (
                 <tr key={entry.name}>
                   <td>
-                    <span className="mono">{entry.name}</span>
+                    <span className="mono model-inline">
+                      <ModelIcon id={entry.name} />
+                      {entry.name}
+                    </span>
                     {entry.shards !== null && entry.shards > 1 ? (
                       <>
                         {" "}
@@ -299,7 +307,10 @@ function HubSearch({ profiles, prefill, onStarted }: SearchProps) {
                 aria-pressed={entry.repo === repo}
                 onClick={() => setRepo(entry.repo)}
               >
-                <span className="mono">{entry.repo}</span>
+                <span className="mono model-inline">
+                  <ModelIcon id={entry.repo} />
+                  {entry.repo}
+                </span>
               </button>
               {entry.gated ? <Pill tone="warn">gated</Pill> : null}
               <span className="muted">
@@ -327,7 +338,10 @@ function JobRow({ job, onAction }: JobRowProps) {
   return (
     <li>
       <div className="local-models-row">
-        <span className="mono local-models-grow">{job.id}</span>
+        <span className="mono local-models-grow model-inline">
+          <ModelIcon id={job.id} />
+          {job.id}
+        </span>
         <Pill tone={badge.tone}>{badge.label}</Pill>
         {job.state === "running" ? (
           <button type="button" className="btn small" onClick={() => onAction(`${path}/pause`, "POST")}>

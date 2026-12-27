@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { Segmented } from "../components/Segmented";
@@ -101,7 +102,7 @@ export function ModelExclusions({ profiles, models }: ModelExclusionsProps) {
               <tbody>
                 {visible.map(({ model, profile, matching }) => (
                   <tr key={model.id}>
-                    <td className="mono">{model.id}</td>
+                    <td className="mono"><ModelName id={model.id} /></td>
                     <td>{profile.label}</td>
                     <td><Pill tone={model.llm_hub_excluded ? "neutral" : "ok"}>{model.llm_hub_excluded ? "Excluded" : "Available"}</Pill></td>
                     <td className="mono dim">{matching.length > 0 ? matching.join(", ") : "—"}</td>

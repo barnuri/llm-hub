@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { KpiCard } from "../components/KpiCard";
+import { ModelList } from "../components/ModelIcon";
 import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { Segmented, type SegmentedOption } from "../components/Segmented";
@@ -336,7 +337,8 @@ export function ErrorsScreen() {
                             className="mono errors-reason-models"
                             title={`Profiles: ${namesLabel(group.profiles, group.profile_count)}`}
                           >
-                            {namesLabel(group.models, group.model_count)}
+                            <ModelList ids={group.models.map((entry) => entry.name)} />
+                            {group.model_count > group.models.length ? ` +${formatNumber(group.model_count - group.models.length)}` : null}
                           </td>
                           <td className="nowrap errors-reason-last">{formatDateTime(group.last_ts_ms)}</td>
                           <td className="nowrap">
@@ -437,7 +439,7 @@ export function ErrorsScreen() {
                           <td className="mono errors-reason-text" title={group.reason}>
                             {group.reason}
                           </td>
-                          <td className="mono errors-reason-models">{group.models.join(", ")}</td>
+                          <td className="mono errors-reason-models"><ModelList ids={group.models} /></td>
                           <td className="nowrap errors-reason-last">{formatDateTime(group.lastTsMs)}</td>
                           <td>
                             <button

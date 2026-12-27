@@ -3044,7 +3044,7 @@
           {
             "name": "limit",
             "in": "path",
-            "description": "Maximum rows, default 10, at most 100.",
+            "description": "Maximum rows per list, default 10, at most 100.",
             "required": true,
             "schema": {
               "type": [

@@ -153,12 +153,14 @@ function FilterSelect({
   options,
   format,
   onChange,
+  isModel = false,
 }: {
   readonly label: string;
   readonly value: string;
   readonly options: readonly string[];
   readonly format: (value: string) => string;
   readonly onChange: (value: string) => void;
+  readonly isModel?: boolean;
 }) {
   return (
     <div className="smart-auto-filter">
@@ -166,7 +168,7 @@ function FilterSelect({
       <Select
         ariaLabel={label}
         value={value}
-        options={[{ value: ALL, label: "All" }, ...options.map((option) => ({ value: option, label: format(option) }))]}
+        options={[{ value: ALL, label: "All" }, ...options.map((option) => ({ value: option, label: format(option), modelId: isModel ? option : undefined }))]}
         onChange={onChange}
       />
     </div>
@@ -324,7 +326,7 @@ function CurrentSelectionPanel() {
       <dl className="smart-auto-current-facts">
         <div>
           <dt>Model</dt>
-          <dd className="mono">{main?.model ?? UNSET}</dd>
+          <dd className="mono">{main?.model ? <ModelName id={main.model} /> : UNSET}</dd>
         </div>
         <div>
           <dt>Tier</dt>
@@ -1411,6 +1413,7 @@ export function SmartAutoScreen({ profiles, prices }: SmartAutoScreenProps) {
               label="Model"
               value={filters.model}
               options={distinct(all, (event) => event.model)}
+              isModel
               format={(value) => value}
               onChange={setFilter("model")}
             />

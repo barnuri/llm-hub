@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
+import { ModelIcon } from "../components/ModelIcon";
 import { Panel } from "../components/Panel";
 import { Pill } from "../components/Pill";
 import { api } from "../lib/api";
@@ -31,10 +32,15 @@ function HardwareFacts({ hardware }: { readonly hardware: LocalHardware }) {
 
 interface SuggestionsProps {
   readonly models: readonly LocalRecommendation[];
+  readonly score: "agent_quality" | "chat_quality";
   readonly onDownload: (key: string) => void;
 }
 
-function Suggestions({ models, onDownload }: SuggestionsProps) {
+/** Rows shown before the list is expanded. */
+const TOP_PICKS = 5;
+
+function Suggestions({ models, score, onDownload }: SuggestionsProps) {
+  const [all, setAll] = useState(false);
   return (
     <div className="table-scroll">
       <table className="table">
@@ -45,24 +51,22 @@ function Suggestions({ models, onDownload }: SuggestionsProps) {
             <th className="num">Size</th>
             <th>Fit</th>
             <th>Speed</th>
-            <th className="num">Quality</th>
+            <th className="num">Score</th>
+            <th>Good for</th>
             <th />
           </tr>
         </thead>
         <tbody>
-          {models.map((model) => {
+          {models.slice(0, all ? models.length : TOP_PICKS).map((model) => {
             const fit = fitBadge(model.placement);
             const speed = speedBadge(model.speed);
             return (
               <tr key={model.key}>
                 <td>
-                  <span className="mono">{model.key}</span>
-                  {model.chat_only ? (
-                    <>
-                      {" "}
-                      <Pill title="No coding benchmark: ranked by its chat score">chat only</Pill>
-                    </>
-                  ) : null}
+                  <span className="mono model-inline">
+                    <ModelIcon id={model.key} />
+                    {model.key}
+                  </span>
                 </td>
                 <td className="mono">{model.quant}</td>
                 <td className="num">{formatGb(model.size_gb)}</td>
@@ -75,7 +79,8 @@ function Suggestions({ models, onDownload }: SuggestionsProps) {
                   </Pill>{" "}
                   <span className="muted">~{Math.round(model.tokens_per_second)} tok/s</span>
                 </td>
-                <td className="num">{model.quality.toFixed(1)}</td>
+                <td className="num">{model[score]?.toFixed(1)}</td>
+                <td className="muted">{model.good_for}</td>
                 <td>
                   <button
                     type="button"
@@ -91,14 +96,58 @@ function Suggestions({ models, onDownload }: SuggestionsProps) {
           })}
         </tbody>
       </table>
+      {models.length > TOP_PICKS ? (
+        <button type="button" className="btn small" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${models.length}`}
+        </button>
+      ) : null}
     </div>
+  );
+}
+
+interface SuggestionPanelsProps {
+  readonly suggestions: LocalRecommendResponse | null;
+  readonly error: string | null;
+  readonly onDownload: (key: string) => void;
+}
+
+export function SuggestionPanels({ suggestions, error, onDownload }: SuggestionPanelsProps) {
+  const failed = error ? (
+    <p className="local-models-error" role="alert">
+      Could not read /api/local/recommend: {error}
+    </p>
+  ) : null;
+  if (!suggestions) {
+    return <Panel title="Suggested models">{failed ?? <p className="muted">Ranking models…</p>}</Panel>;
+  }
+  const { coding_agent: agents, coding_agent_note: note, models } = suggestions;
+  return (
+    <>
+      <Panel title="Coding agent" sub="Best first by LMArena coding score, for this machine">
+        {failed}
+        {note ? (
+          <p className="local-models-error" role="status">
+            {note}
+          </p>
+        ) : (
+          <Suggestions models={agents} score="agent_quality" onDownload={onDownload} />
+        )}
+      </Panel>
+      <Panel title="Chat and simple tasks" sub="Best first by chat score, for this machine">
+        {models.length === 0 ? (
+          <p className="muted">No ranked model fits this machine.</p>
+        ) : (
+          <Suggestions models={models} score="chat_quality" onDownload={onDownload} />
+        )}
+      </Panel>
+    </>
   );
 }
 
 export function LocalModelsScreen() {
   const [hardware, setHardware] = useState<LocalHardware | null>(null);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
-  const [models, setModels] = useState<readonly LocalRecommendation[] | null>(null);
+  const [suggestions, setSuggestions] = useState<LocalRecommendResponse | null>(null);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<SearchPrefill | null>(null);
 
@@ -114,7 +163,7 @@ export function LocalModelsScreen() {
     }
     try {
       const body = await api<LocalRecommendResponse>(recommendPath(diskFreeGb));
-      setModels(body.models);
+      setSuggestions(body);
       setModelsError(null);
     } catch (err) {
       setModelsError(errorText(err));
@@ -136,18 +185,7 @@ export function LocalModelsScreen() {
         {hardware ? <HardwareFacts hardware={hardware} /> : null}
         {!hardware && !hardwareError ? <p className="muted">Reading hardware…</p> : null}
       </Panel>
-      <Panel title="Suggested models" sub="Best first, for this machine">
-        {modelsError ? (
-          <p className="local-models-error" role="alert">
-            Could not read /api/local/recommend: {modelsError}
-          </p>
-        ) : null}
-        {models === null && !modelsError ? <p className="muted">Ranking models…</p> : null}
-        {models !== null && models.length === 0 ? <p className="muted">No ranked model fits this machine.</p> : null}
-        {models !== null && models.length > 0 ? (
-          <Suggestions models={models} onDownload={(term) => setPrefill({ term })} />
-        ) : null}
-      </Panel>
+      <SuggestionPanels suggestions={suggestions} error={modelsError} onDownload={(term) => setPrefill({ term })} />
       <LocalDownloads profiles={hardware?.local_profiles ?? null} prefill={prefill} />
     </div>
   );

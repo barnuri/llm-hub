@@ -1,10 +1,13 @@
 import { formatNumber } from "../lib/format";
+import { ModelIcon } from "./ModelIcon";
 
 export type MixTone = "top" | "second" | "rest" | "off";
 
 export interface MixRow {
   readonly key: string;
   readonly label: string;
+  /** When set, the label shows this model's vendor icon. */
+  readonly modelId?: string;
   readonly count: number;
   /** Bar length, 0 to 100. */
   readonly fillPct: number;
@@ -52,7 +55,8 @@ export function MixTable({ labelHeading, countHeading, rows }: MixTableProps) {
           };
           return (
             <tr key={row.key}>
-              <td className="mono mix-label" title={row.label}>
+              <td className="mono mix-label model-inline" title={row.label}>
+                {row.modelId ? <ModelIcon id={row.modelId} /> : null}
                 {row.label}
               </td>
               <td className="num">{formatNumber(row.count)}</td>

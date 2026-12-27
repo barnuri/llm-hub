@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ModelIcon } from "../components/ModelIcon";
 import { InlineConfirm } from "../components/InlineConfirm";
 import { Panel } from "../components/Panel";
 import { Pill, type PillTone } from "../components/Pill";
@@ -464,7 +465,7 @@ function NotificationCard({
       {item.profile !== null || item.model !== null || item.rule !== null ? (
         <div className="notification-meta mono dim">
           {item.profile !== null ? <span>profile {item.profile}</span> : null}
-          {item.model !== null ? <span>model {item.model}</span> : null}
+          {item.model !== null ? <span className="model-inline">model <ModelIcon id={item.model} />{item.model}</span> : null}
           {item.rule !== null ? <span>rule {item.rule}</span> : null}
         </div>
       ) : null}

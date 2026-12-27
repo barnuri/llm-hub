@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { ModelList } from "../components/ModelIcon";
 import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { Segmented, type SegmentedOption } from "../components/Segmented";
@@ -181,7 +182,7 @@ export function InsightsScreen({ onCopy }: InsightsScreenProps) {
               {pick.alternatives.length > 0 ? (
                 <div className="dim insights-pick-next">
                   Next best:{" "}
-                  <span className="mono">{pick.alternatives.map((alt) => fullName(alt.model)).join(", ")}</span>
+                  <span className="mono"><ModelList ids={pick.alternatives.map((alt) => fullName(alt.model))} /></span>
                 </div>
               ) : null}
             </div>

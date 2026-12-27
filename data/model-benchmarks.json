@@ -72,6 +72,23 @@
       "last_ok": "2026-12-16"
     },
     {
+      "id": "lmarena-text-coding",
+      "name": "LMArena text leaderboard, coding (Elo)",
+      "url": "https://huggingface.co/datasets/lmarena-ai/leaderboard-dataset",
+      "metric": "Arena rating (Elo)",
+      "kinds": [
+        "arena_coding"
+      ],
+      "weights": {
+        "arena_coding": 1
+      },
+      "scale": "quality = clamp(10 * (value - 1100) / 500, 0, 10)",
+      "attribution": "Data: LMArena (lmarena-ai/leaderboard-dataset, CC-BY-4.0), https://arena.ai/leaderboard",
+      "status": "ok",
+      "fetched": "2026-12-27",
+      "last_ok": "2026-12-27"
+    },
+    {
       "id": "hf-open-llm-leaderboard",
       "name": "Hugging Face Open LLM Leaderboard v2 (average)",
       "url": "https://huggingface.co/datasets/open-llm-leaderboard/contents",
@@ -253,11 +270,20 @@
           "label": "Alpaca 13B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 798.6998747568564,
+          "quality": 0,
+          "label": "Alpaca 13B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -270,11 +296,20 @@
           "label": "Amazon Nova 2 Lite",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1384.8411441936146,
+          "quality": 5.7,
+          "label": "Amazon Nova 2 Lite",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.8,
       "quality_by_kind": {
-        "chat": 5.8
+        "chat": 5.8,
+        "arena_coding": 5.7
       }
     },
     {
@@ -287,11 +322,20 @@
           "label": "amazon-nova-experimental-chat (26-02-10)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1483.9474632023089,
+          "quality": 7.7,
+          "label": "amazon-nova-experimental-chat (26-02-10)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 7.7
       }
     },
     {
@@ -304,11 +348,20 @@
           "label": "Amazon Nova Lite 1.0",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1238.7173664584661,
+          "quality": 2.8,
+          "label": "Amazon Nova Lite 1.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.9,
       "quality_by_kind": {
-        "chat": 2.9
+        "chat": 2.9,
+        "arena_coding": 2.8
       }
     },
     {
@@ -321,11 +374,20 @@
           "label": "Amazon Nova Micro 1.0",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1217.6354175140918,
+          "quality": 2.4,
+          "label": "Amazon Nova Micro 1.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.4,
       "quality_by_kind": {
-        "chat": 2.4
+        "chat": 2.4,
+        "arena_coding": 2.4
       }
     },
     {
@@ -338,11 +400,20 @@
           "label": "Amazon Nova Pro 1.0",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1269.809126006839,
+          "quality": 3.4,
+          "label": "Amazon Nova Pro 1.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.5,
       "quality_by_kind": {
-        "chat": 3.5
+        "chat": 3.5,
+        "arena_coding": 3.4
       }
     },
     {
@@ -355,11 +426,20 @@
           "label": "Athene 70B (0725)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1266.857865725257,
+          "quality": 3.3,
+          "label": "Athene 70B (0725)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.7,
       "quality_by_kind": {
-        "chat": 3.7
+        "chat": 3.7,
+        "arena_coding": 3.3
       }
     },
     {
@@ -372,11 +452,20 @@
           "label": "Athene V2 Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1312.0626305943629,
+          "quality": 4.2,
+          "label": "Athene V2 Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.3,
       "quality_by_kind": {
-        "chat": 4.3
+        "chat": 4.3,
+        "arena_coding": 4.2
       }
     },
     {
@@ -431,11 +520,20 @@
           "label": "CohereForAI/aya-expanse-32b",
           "date": "2024-10-24",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1196.4749035962998,
+          "quality": 1.9,
+          "label": "Aya Expanse 32B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.3,
       "quality_by_kind": {
-        "chat": 3.3
+        "chat": 3.3,
+        "arena_coding": 1.9
       }
     },
     {
@@ -456,11 +554,20 @@
           "label": "CohereForAI/aya-expanse-8b",
           "date": "2024-10-24",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1160.4169646424816,
+          "quality": 1.2,
+          "label": "Aya Expanse 8B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.2,
       "quality_by_kind": {
-        "chat": 2.2
+        "chat": 2.2,
+        "arena_coding": 1.2
       }
     },
     {
@@ -473,11 +580,20 @@
           "label": "Beam 1.0 501B A23B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1472.6140377725567,
+          "quality": 7.5,
+          "label": "Beam 1.0 501B A23B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.5
       }
     },
     {
@@ -558,11 +674,20 @@
           "label": "ChatGLM 6B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 919.274646817576,
+          "quality": 0,
+          "label": "ChatGLM 6B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -575,11 +700,20 @@
           "label": "ChatGLM2 6B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 901.820598071951,
+          "quality": 0,
+          "label": "ChatGLM2 6B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -592,11 +726,20 @@
           "label": "ChatGLM3 6B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 964.0800571416105,
+          "quality": 0,
+          "label": "ChatGLM3 6B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -617,12 +760,21 @@
           "label": "ChatGPT-4o Latest (20250326)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1412.8274085085402,
+          "quality": 6.3,
+          "label": "ChatGPT-4o Latest (20250326)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.6,
       "quality_by_kind": {
         "coding": 3.6,
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 6.3
       }
     },
     {
@@ -643,12 +795,21 @@
           "label": "Claude 3.5 Haiku (20241022)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1286.2730237026753,
+          "quality": 3.7,
+          "label": "Claude 3.5 Haiku (20241022)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.1,
       "quality_by_kind": {
         "coding": 1.1,
-        "chat": 3.5
+        "chat": 3.5,
+        "arena_coding": 3.7
       }
     },
     {
@@ -669,12 +830,21 @@
           "label": "Claude 3.5 Sonnet (20241022)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1342.3757748474102,
+          "quality": 4.8,
+          "label": "Claude 3.5 Sonnet (20241022)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.5,
       "quality_by_kind": {
         "coding": 4.5,
-        "chat": 4.4
+        "chat": 4.4,
+        "arena_coding": 4.8
       }
     },
     {
@@ -703,12 +873,21 @@
           "label": "Claude 3.7 Sonnet (Thinking 32K, 20250219)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1360.4568794138681,
+          "quality": 5.2,
+          "label": "Claude 3.7 Sonnet (Thinking 32K, 20250219)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.5,
       "quality_by_kind": {
         "coding": 4.5,
-        "chat": 4.8
+        "chat": 4.8,
+        "arena_coding": 5.2
       }
     },
     {
@@ -721,11 +900,20 @@
           "label": "Claude 3 Haiku (20240307)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1198.8813913600404,
+          "quality": 2,
+          "label": "Claude 3 Haiku (20240307)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.1,
       "quality_by_kind": {
-        "chat": 2.1
+        "chat": 2.1,
+        "arena_coding": 2
       }
     },
     {
@@ -738,11 +926,20 @@
           "label": "Claude 3 Opus (20240229)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1264.0896836063578,
+          "quality": 3.3,
+          "label": "Claude 3 Opus (20240229)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.6,
       "quality_by_kind": {
-        "chat": 3.6
+        "chat": 3.6,
+        "arena_coding": 3.3
       }
     },
     {
@@ -755,11 +952,20 @@
           "label": "Claude 3 Sonnet (20240229)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1222.624424362363,
+          "quality": 2.5,
+          "label": "Claude 3 Sonnet (20240229)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.6,
       "quality_by_kind": {
-        "chat": 2.6
+        "chat": 2.6,
+        "arena_coding": 2.5
       }
     },
     {
@@ -772,11 +978,20 @@
           "label": "Claude Fable 5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1518.391731355358,
+          "quality": 8.4,
+          "label": "Claude Fable 5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.7,
       "quality_by_kind": {
-        "chat": 8.7
+        "chat": 8.7,
+        "arena_coding": 8.4
       }
     },
     {
@@ -789,11 +1004,20 @@
           "label": "Claude Fable 5.1 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1528.170021162132,
+          "quality": 8.6,
+          "label": "Claude Fable 5.1 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.1,
       "quality_by_kind": {
-        "chat": 9.1
+        "chat": 9.1,
+        "arena_coding": 8.6
       }
     },
     {
@@ -806,11 +1030,20 @@
           "label": "Claude Fable 5.2 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1489.3258290651627,
+          "quality": 7.8,
+          "label": "Claude Fable 5.2 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.5,
       "quality_by_kind": {
-        "chat": 8.5
+        "chat": 8.5,
+        "arena_coding": 7.8
       }
     },
     {
@@ -831,12 +1064,21 @@
           "label": "Claude Haiku 4.5 (20251001)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.482170141378,
+          "quality": 7.1,
+          "label": "Claude Haiku 4.5 (20251001)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
         "coding": 6.6,
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 7.1
       }
     },
     {
@@ -849,11 +1091,20 @@
           "label": "Claude Haiku 5.5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1452.461730226432,
+          "quality": 7,
+          "label": "Claude Haiku 5.5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 7
       }
     },
     {
@@ -882,12 +1133,21 @@
           "label": "Claude Opus 4 (Thinking 16K, 20250514)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1442.2185656530635,
+          "quality": 6.8,
+          "label": "Claude Opus 4 (Thinking 16K, 20250514)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
         "coding": 7.1,
-        "chat": 6.2
+        "chat": 6.2,
+        "arena_coding": 6.8
       }
     },
     {
@@ -900,11 +1160,20 @@
           "label": "Claude Opus 4.1 (Thinking 16K, 20250805)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1478.9627363788006,
+          "quality": 7.6,
+          "label": "Claude Opus 4.1 (Thinking 16K, 20250805)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 7.6
       }
     },
     {
@@ -925,12 +1194,21 @@
           "label": "Claude Opus 4.5 (20251101)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1503.3189121101811,
+          "quality": 8.1,
+          "label": "Claude Opus 4.5 (High, 32K, 20251101)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.2,
       "quality_by_kind": {
         "coding": 9.2,
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 8.1
       }
     },
     {
@@ -951,12 +1229,21 @@
           "label": "Claude Opus 4.6 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1533.7310661318625,
+          "quality": 8.7,
+          "label": "Claude Opus 4.6",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.9,
       "quality_by_kind": {
         "coding": 8.9,
-        "chat": 8.9
+        "chat": 8.9,
+        "arena_coding": 8.7
       }
     },
     {
@@ -969,11 +1256,20 @@
           "label": "Claude Opus 4.7 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1519.1243970726753,
+          "quality": 8.4,
+          "label": "Claude Opus 4.7 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.7,
       "quality_by_kind": {
-        "chat": 8.7
+        "chat": 8.7,
+        "arena_coding": 8.4
       }
     },
     {
@@ -986,11 +1282,20 @@
           "label": "Claude Opus 4.8 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1491.4586373956192,
+          "quality": 7.8,
+          "label": "Claude Opus 4.8 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8,
       "quality_by_kind": {
-        "chat": 8
+        "chat": 8,
+        "arena_coding": 7.8
       }
     },
     {
@@ -1003,11 +1308,20 @@
           "label": "Claude Opus 5 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1531.1883358790312,
+          "quality": 8.6,
+          "label": "Claude Opus 5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9,
       "quality_by_kind": {
-        "chat": 9
+        "chat": 9,
+        "arena_coding": 8.6
       }
     },
     {
@@ -1020,11 +1334,20 @@
           "label": "Claude Opus 5.5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1536.5736198058667,
+          "quality": 8.7,
+          "label": "Claude Opus 5.5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.1,
       "quality_by_kind": {
-        "chat": 9.1
+        "chat": 9.1,
+        "arena_coding": 8.7
       }
     },
     {
@@ -1053,12 +1376,21 @@
           "label": "Claude Sonnet 4 (Thinking 32K, 20250514)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1414.577665722242,
+          "quality": 6.3,
+          "label": "Claude Sonnet 4 (Thinking 32K, 20250514)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.1,
       "quality_by_kind": {
         "coding": 6.1,
-        "chat": 5.6
+        "chat": 5.6,
+        "arena_coding": 6.3
       }
     },
     {
@@ -1079,12 +1411,21 @@
           "label": "Claude Sonnet 4.5 (20250929)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1488.203456905635,
+          "quality": 7.8,
+          "label": "Claude Sonnet 4.5 (High, 32K, 20250929)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.9,
       "quality_by_kind": {
         "coding": 7.9,
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.8
       }
     },
     {
@@ -1097,11 +1438,20 @@
           "label": "Claude Sonnet 4.6",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1503.952930404648,
+          "quality": 8.1,
+          "label": "Claude Sonnet 4.6",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8,
       "quality_by_kind": {
-        "chat": 8
+        "chat": 8,
+        "arena_coding": 8.1
       }
     },
     {
@@ -1114,11 +1464,20 @@
           "label": "Claude Sonnet 5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1483.0576870680695,
+          "quality": 7.7,
+          "label": "Claude Sonnet 5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.7
       }
     },
     {
@@ -1131,11 +1490,20 @@
           "label": "Claude Sonnet 5.5 (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1500.7432593763142,
+          "quality": 8,
+          "label": "Claude Sonnet 5.5 (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 8
       }
     },
     {
@@ -1148,11 +1516,20 @@
           "label": "Code Llama 34B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1045.7017027105765,
+          "quality": 0,
+          "label": "Code Llama 34B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -1233,11 +1610,20 @@
           "label": "Command A (03-2025)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1330.2278042986477,
+          "quality": 4.6,
+          "label": "Command A (03-2025)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.1,
       "quality_by_kind": {
-        "chat": 5.1
+        "chat": 5.1,
+        "arena_coding": 4.6
       }
     },
     {
@@ -1267,11 +1653,20 @@
           "label": "Command R (08-2024)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1169.333878640707,
+          "quality": 1.4,
+          "label": "Command R (08-2024)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.9,
       "quality_by_kind": {
-        "chat": 1.9
+        "chat": 1.9,
+        "arena_coding": 1.4
       }
     },
     {
@@ -1284,11 +1679,20 @@
           "label": "Command R+ (08-2024)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1186.9816203682835,
+          "quality": 1.7,
+          "label": "Command R+ (08-2024)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.9,
       "quality_by_kind": {
-        "chat": 2.9
+        "chat": 2.9,
+        "arena_coding": 1.7
       }
     },
     {
@@ -1301,11 +1705,20 @@
           "label": "DBRX Instruct Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1131.6541880126204,
+          "quality": 0.6,
+          "label": "DBRX Instruct Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.4,
       "quality_by_kind": {
-        "chat": 0.4
+        "chat": 0.4,
+        "arena_coding": 0.6
       }
     },
     {
@@ -1326,12 +1739,21 @@
           "label": "DeepSeek-V3 (0324)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1367.86929536883,
+          "quality": 5.4,
+          "label": "DeepSeek-V3 (0324)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5,
       "quality_by_kind": {
         "coding": 5,
-        "chat": 6.1
+        "chat": 6.1,
+        "arena_coding": 5.4
       }
     },
     {
@@ -1378,11 +1800,20 @@
           "label": "DeepSeek-Coder-V2",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1250.8705400460603,
+          "quality": 3,
+          "label": "DeepSeek-Coder-V2",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2,
       "quality_by_kind": {
-        "chat": 2
+        "chat": 2,
+        "arena_coding": 3
       }
     },
     {
@@ -1403,11 +1834,20 @@
           "label": "deepseek-ai/deepseek-llm-67b-chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1095.468494972956,
+          "quality": 0,
+          "label": "DeepSeek LLM 67B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.2,
       "quality_by_kind": {
-        "chat": 1.2
+        "chat": 1.2,
+        "arena_coding": 0
       }
     },
     {
@@ -1496,12 +1936,21 @@
           "label": "DeepSeek-R1 (0528)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1426.818425526919,
+          "quality": 6.5,
+          "label": "DeepSeek-R1 (0528)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.3,
       "quality_by_kind": {
         "coding": 7.3,
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 6.5
       }
     },
     {
@@ -1616,11 +2065,20 @@
           "label": "DeepSeek-V2.5 (1210)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1309.3170421064458,
+          "quality": 4.2,
+          "label": "DeepSeek-V2.5 (1210)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.3,
       "quality_by_kind": {
-        "chat": 4.3
+        "chat": 4.3,
+        "arena_coding": 4.2
       }
     },
     {
@@ -1633,11 +2091,20 @@
           "label": "DeepSeek-V3.1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1416.870640115314,
+          "quality": 6.3,
+          "label": "DeepSeek-V3.1 (Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.3
       }
     },
     {
@@ -1650,11 +2117,20 @@
           "label": "DeepSeek-V3.1-Terminus (Thinking)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1425.8661703993573,
+          "quality": 6.5,
+          "label": "DeepSeek-V3.1-Terminus (Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.5
       }
     },
     {
@@ -1675,12 +2151,21 @@
           "label": "DeepSeek-V3.2",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.5659750936418,
+          "quality": 7.1,
+          "label": "DeepSeek-V3.2 (Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
         "coding": 7.5,
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.1
       }
     },
     {
@@ -1701,12 +2186,21 @@
           "label": "DeepSeek-V3.2-Exp (Thinking)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1438.866017196846,
+          "quality": 6.8,
+          "label": "DeepSeek-V3.2-Exp (Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
         "coding": 7.7,
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 6.8
       }
     },
     {
@@ -1736,11 +2230,20 @@
           "label": "DeepSeek-V4-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1456.589790107569,
+          "quality": 7.1,
+          "label": "DeepSeek-V4-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.4,
       "quality_by_kind": {
-        "chat": 7.4
+        "chat": 7.4,
+        "arena_coding": 7.1
       }
     },
     {
@@ -1753,11 +2256,20 @@
           "label": "DeepSeek-V4-Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1469.7621871593394,
+          "quality": 7.4,
+          "label": "DeepSeek-V4-Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 7.4
       }
     },
     {
@@ -1821,11 +2333,20 @@
           "label": "Dola Seed 2.0 Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1471.8578127334688,
+          "quality": 7.4,
+          "label": "Dola Seed 2.0 Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.4
       }
     },
     {
@@ -1838,11 +2359,20 @@
           "label": "Dolly 2.0 12B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 776.1783657607077,
+          "quality": 0,
+          "label": "Dolly 2.0 12B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -1872,11 +2402,20 @@
           "label": "ERNIE 5.0 (0110)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1454.245518982943,
+          "quality": 7.1,
+          "label": "ERNIE 5.0 (0110)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.1
       }
     },
     {
@@ -1889,11 +2428,20 @@
           "label": "ERNIE 5.1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1487.7855001736218,
+          "quality": 7.8,
+          "label": "ERNIE 5.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 7.8
       }
     },
     {
@@ -2161,11 +2709,20 @@
           "label": "FastChat-T5 3B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 763.7941922048667,
+          "quality": 0,
+          "label": "FastChat-T5 3B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -2280,11 +2837,20 @@
           "label": "Gemini 1.5 Flash (002)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1261.4230568677272,
+          "quality": 3.2,
+          "label": "Gemini 1.5 Flash (002)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.1,
       "quality_by_kind": {
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 3.2
       }
     },
     {
@@ -2297,11 +2863,20 @@
           "label": "Gemini 1.5 Flash-8B (001)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1217.534418822868,
+          "quality": 2.4,
+          "label": "Gemini 1.5 Flash-8B (001)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
-        "chat": 2.8
+        "chat": 2.8,
+        "arena_coding": 2.4
       }
     },
     {
@@ -2314,11 +2889,20 @@
           "label": "Gemini 1.5 Pro (002)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1294.2376631121192,
+          "quality": 3.9,
+          "label": "Gemini 1.5 Pro (002)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.9,
       "quality_by_kind": {
-        "chat": 4.9
+        "chat": 4.9,
+        "arena_coding": 3.9
       }
     },
     {
@@ -2339,12 +2923,21 @@
           "label": "Gemini 2.0 Flash (001)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1350.3842695587448,
+          "quality": 5,
+          "label": "Gemini 2.0 Flash (001)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 5.6
+        "chat": 5.6,
+        "arena_coding": 5
       }
     },
     {
@@ -2374,11 +2967,20 @@
           "label": "Gemini 2.0 Flash-Lite Preview (02-05)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1321.8643011155996,
+          "quality": 4.4,
+          "label": "Gemini 2.0 Flash-Lite Preview (02-05)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.1,
       "quality_by_kind": {
-        "chat": 5.1
+        "chat": 5.1,
+        "arena_coding": 4.4
       }
     },
     {
@@ -2433,12 +3035,21 @@
           "label": "Gemini 2.5 Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1423.2730109548218,
+          "quality": 6.5,
+          "label": "Gemini 2.5 Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 6.5
       }
     },
     {
@@ -2451,11 +3062,20 @@
           "label": "Gemini 2.5 Flash-Lite Preview (Non-Thinking, 09-2025)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1372.897154214176,
+          "quality": 5.5,
+          "label": "Gemini 2.5 Flash-Lite Preview (Thinking, 06-17)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.2,
       "quality_by_kind": {
-        "chat": 6.2
+        "chat": 6.2,
+        "arena_coding": 5.5
       }
     },
     {
@@ -2510,12 +3130,21 @@
           "label": "Gemini 2.5 Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1451.7394599001525,
+          "quality": 7,
+          "label": "Gemini 2.5 Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.4,
       "quality_by_kind": {
         "coding": 3.4,
-        "chat": 8
+        "chat": 8,
+        "arena_coding": 7
       }
     },
     {
@@ -2579,11 +3208,20 @@
           "label": "Gemini 3.1 Flash-Lite Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1400.1418803037602,
+          "quality": 6,
+          "label": "Gemini 3.1 Flash-Lite Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 6
       }
     },
     {
@@ -2596,11 +3234,20 @@
           "label": "Gemini 3.1 Pro Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1482.6981393301246,
+          "quality": 7.7,
+          "label": "Gemini 3.1 Pro Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.4,
       "quality_by_kind": {
-        "chat": 8.4
+        "chat": 8.4,
+        "arena_coding": 7.7
       }
     },
     {
@@ -2613,11 +3260,20 @@
           "label": "Gemini 3.5 Flash (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1493.5417607219435,
+          "quality": 7.9,
+          "label": "Gemini 3.5 Flash (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.5,
       "quality_by_kind": {
-        "chat": 8.5
+        "chat": 8.5,
+        "arena_coding": 7.9
       }
     },
     {
@@ -2630,11 +3286,20 @@
           "label": "Gemini 3.5 Flash-Lite",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.5203213908103,
+          "quality": 7.1,
+          "label": "Gemini 3.5 Flash-Lite",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.4,
       "quality_by_kind": {
-        "chat": 7.4
+        "chat": 7.4,
+        "arena_coding": 7.1
       }
     },
     {
@@ -2647,11 +3312,20 @@
           "label": "Gemini 3.6 Flash (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1491.1975299727894,
+          "quality": 7.8,
+          "label": "Gemini 3.6 Flash (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.4,
       "quality_by_kind": {
-        "chat": 8.4
+        "chat": 8.4,
+        "arena_coding": 7.8
       }
     },
     {
@@ -2664,11 +3338,20 @@
           "label": "Gemini 3.7 Flash (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1501.491175409044,
+          "quality": 8,
+          "label": "Gemini 3.7 Flash (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.7,
       "quality_by_kind": {
-        "chat": 8.7
+        "chat": 8.7,
+        "arena_coding": 8
       }
     },
     {
@@ -2681,11 +3364,20 @@
           "label": "Gemini 3.8 Flash (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1508.4040229963052,
+          "quality": 8.2,
+          "label": "Gemini 3.8 Flash (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.9,
       "quality_by_kind": {
-        "chat": 8.9
+        "chat": 8.9,
+        "arena_coding": 8.2
       }
     },
     {
@@ -2706,12 +3398,21 @@
           "label": "Gemini 3 Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1460.269042253643,
+          "quality": 7.2,
+          "label": "Gemini 3 Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9,
       "quality_by_kind": {
         "coding": 9,
-        "chat": 8.1
+        "chat": 8.1,
+        "arena_coding": 7.2
       }
     },
     {
@@ -2732,12 +3433,21 @@
           "label": "Gemini 3 Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1481.0298424398754,
+          "quality": 7.6,
+          "label": "Gemini 3 Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.6,
       "quality_by_kind": {
         "coding": 8.6,
-        "chat": 8.4
+        "chat": 8.4,
+        "arena_coding": 7.6
       }
     },
     {
@@ -2750,11 +3460,20 @@
           "label": "Gemini 4 Argon (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1544.8235598373738,
+          "quality": 8.9,
+          "label": "Gemini 4 Argon (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.6,
       "quality_by_kind": {
-        "chat": 9.6
+        "chat": 9.6,
+        "arena_coding": 8.9
       }
     },
     {
@@ -2767,11 +3486,20 @@
           "label": "Gemini 4 Carbon (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1549.7598296230367,
+          "quality": 9,
+          "label": "Gemini 4 Carbon (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.7,
       "quality_by_kind": {
-        "chat": 9.7
+        "chat": 9.7,
+        "arena_coding": 9
       }
     },
     {
@@ -2784,11 +3512,20 @@
           "label": "Gemini 4 Hydrogen (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1513.6084925747678,
+          "quality": 8.3,
+          "label": "Gemini 4 Hydrogen (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9,
       "quality_by_kind": {
-        "chat": 9
+        "chat": 9,
+        "arena_coding": 8.3
       }
     },
     {
@@ -2801,11 +3538,20 @@
           "label": "Gemini 4 Neon (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1548.4552539250435,
+          "quality": 9,
+          "label": "Gemini 4 Neon (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.4,
       "quality_by_kind": {
-        "chat": 9.4
+        "chat": 9.4,
+        "arena_coding": 9
       }
     },
     {
@@ -2818,11 +3564,20 @@
           "label": "Gemini Advanced (0514)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1254.6946037167352,
+          "quality": 3.1,
+          "label": "Gemini Advanced (0514)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4,
       "quality_by_kind": {
-        "chat": 4
+        "chat": 4,
+        "arena_coding": 3.1
       }
     },
     {
@@ -2852,11 +3607,20 @@
           "label": "Gemini Pro (Dev API)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1107.7937716577103,
+          "quality": 0.2,
+          "label": "Gemini Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.1,
       "quality_by_kind": {
-        "chat": 1.1
+        "chat": 1.1,
+        "arena_coding": 0.2
       }
     },
     {
@@ -2877,11 +3641,20 @@
           "label": "google/gemma-1.1-2b-it",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1034.0405799626415,
+          "quality": 0,
+          "label": "Gemma 1.1 2B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -2902,11 +3675,20 @@
           "label": "google/gemma-1.1-7b-it",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1083.6572968119108,
+          "quality": 0,
+          "label": "Gemma 1.1 7B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.5,
       "quality_by_kind": {
-        "chat": 0.5
+        "chat": 0.5,
+        "arena_coding": 0
       }
     },
     {
@@ -2927,11 +3709,20 @@
           "label": "google/gemma-2-27b-it",
           "date": "2024-08-07",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1210.8239527235112,
+          "quality": 2.2,
+          "label": "Gemma 2 27B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.8,
       "quality_by_kind": {
-        "chat": 3.8
+        "chat": 3.8,
+        "arena_coding": 2.2
       }
     },
     {
@@ -2952,11 +3743,20 @@
           "label": "google/gemma-2-2b-it",
           "date": "2024-07-31",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1112.1707625442327,
+          "quality": 0.2,
+          "label": "Gemma 2 2B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.3,
       "quality_by_kind": {
-        "chat": 1.3
+        "chat": 1.3,
+        "arena_coding": 0.2
       }
     },
     {
@@ -2994,11 +3794,20 @@
           "label": "google/gemma-2-9b-it",
           "date": "2024-07-11",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1173.3981947603343,
+          "quality": 1.5,
+          "label": "Gemma 2 9B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.2,
       "quality_by_kind": {
-        "chat": 3.2
+        "chat": 3.2,
+        "arena_coding": 1.5
       }
     },
     {
@@ -3011,11 +3820,20 @@
           "label": "Gemma 2 9B IT SimPO",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1190.7861115563744,
+          "quality": 1.8,
+          "label": "Gemma 2 9B IT SimPO",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
-        "chat": 2.8
+        "chat": 2.8,
+        "arena_coding": 1.8
       }
     },
     {
@@ -3036,11 +3854,20 @@
           "label": "google/gemma-2b-it",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1009.5111198860138,
+          "quality": 0,
+          "label": "Gemma 2B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -3053,11 +3880,20 @@
           "label": "Gemma 3 12B IT",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1281.0541794499593,
+          "quality": 3.6,
+          "label": "Gemma 3 12B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.2,
       "quality_by_kind": {
-        "chat": 5.2
+        "chat": 5.2,
+        "arena_coding": 3.6
       }
     },
     {
@@ -3078,12 +3914,21 @@
           "label": "Gemma 3 27B IT",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1322.2146519441994,
+          "quality": 4.4,
+          "label": "Gemma 3 27B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 5.7
+        "chat": 5.7,
+        "arena_coding": 4.4
       }
     },
     {
@@ -3096,11 +3941,20 @@
           "label": "Gemma 3 4B IT",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1230.1222900351515,
+          "quality": 2.6,
+          "label": "Gemma 3 4B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
-        "chat": 4.2
+        "chat": 4.2,
+        "arena_coding": 2.6
       }
     },
     {
@@ -3113,11 +3967,20 @@
           "label": "Gemma 3n E4B IT",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1268.3632990867277,
+          "quality": 3.4,
+          "label": "Gemma 3n E4B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.6,
       "quality_by_kind": {
-        "chat": 4.6
+        "chat": 4.6,
+        "arena_coding": 3.4
       }
     },
     {
@@ -3130,11 +3993,20 @@
           "label": "Gemma 4 26B A4B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1447.7094600524276,
+          "quality": 7,
+          "label": "Gemma 4 26B A4B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.4,
       "quality_by_kind": {
-        "chat": 7.4
+        "chat": 7.4,
+        "arena_coding": 7
       }
     },
     {
@@ -3147,11 +4019,20 @@
           "label": "Gemma 4 31B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1458.9876421566457,
+          "quality": 7.2,
+          "label": "Gemma 4 31B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.2
       }
     },
     {
@@ -3172,11 +4053,20 @@
           "label": "google/gemma-7b",
           "date": "2024-06-08",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1048.033607157656,
+          "quality": 0,
+          "label": "Gemma 7B IT",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.4,
       "quality_by_kind": {
-        "chat": 0.4
+        "chat": 0.4,
+        "arena_coding": 0
       }
     },
     {
@@ -3189,11 +4079,20 @@
           "label": "GLM-4 (0520)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1227.5275804982598,
+          "quality": 2.6,
+          "label": "GLM-4 (0520)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
-        "chat": 2.8
+        "chat": 2.8,
+        "arena_coding": 2.6
       }
     },
     {
@@ -3214,12 +4113,21 @@
           "label": "GLM-4.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1433.912743320382,
+          "quality": 6.7,
+          "label": "GLM-4.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.6,
       "quality_by_kind": {
         "coding": 3.6,
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 6.7
       }
     },
     {
@@ -3232,11 +4140,20 @@
           "label": "GLM-4.5-Air",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1397.66500709013,
+          "quality": 6,
+          "label": "GLM-4.5-Air",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.3,
       "quality_by_kind": {
-        "chat": 6.3
+        "chat": 6.3,
+        "arena_coding": 6
       }
     },
     {
@@ -3249,11 +4166,20 @@
           "label": "GLM-4.5V",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1347.4311685834311,
+          "quality": 4.9,
+          "label": "GLM-4.5V",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.2,
       "quality_by_kind": {
-        "chat": 5.2
+        "chat": 5.2,
+        "arena_coding": 4.9
       }
     },
     {
@@ -3274,12 +4200,21 @@
           "label": "GLM-4.6",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1448.662978778468,
+          "quality": 7,
+          "label": "GLM-4.6",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.9,
       "quality_by_kind": {
         "coding": 3.9,
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7
       }
     },
     {
@@ -3292,11 +4227,20 @@
           "label": "GLM-4.6V",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1390.0018255995801,
+          "quality": 5.8,
+          "label": "GLM-4.6V",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.1,
       "quality_by_kind": {
-        "chat": 6.1
+        "chat": 6.1,
+        "arena_coding": 5.8
       }
     },
     {
@@ -3309,11 +4253,20 @@
           "label": "GLM-4.7",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1454.2041531356845,
+          "quality": 7.1,
+          "label": "GLM-4.7",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.1
       }
     },
     {
@@ -3326,11 +4279,20 @@
           "label": "GLM-4.7-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1381.7934654121677,
+          "quality": 5.6,
+          "label": "GLM-4.7-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.6,
       "quality_by_kind": {
-        "chat": 5.6
+        "chat": 5.6,
+        "arena_coding": 5.6
       }
     },
     {
@@ -3428,11 +4390,20 @@
           "label": "GLM-4-Plus (0111)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1290.3558834282562,
+          "quality": 3.8,
+          "label": "GLM-4-Plus",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.1,
       "quality_by_kind": {
-        "chat": 5.1
+        "chat": 5.1,
+        "arena_coding": 3.8
       }
     },
     {
@@ -3453,12 +4424,21 @@
           "label": "GLM-5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1461.4918043803239,
+          "quality": 7.2,
+          "label": "GLM-5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
         "coding": 8.2,
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.2
       }
     },
     {
@@ -3471,11 +4451,20 @@
           "label": "GLM-5.1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1485.614742222691,
+          "quality": 7.7,
+          "label": "GLM-5.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.1,
       "quality_by_kind": {
-        "chat": 8.1
+        "chat": 8.1,
+        "arena_coding": 7.7
       }
     },
     {
@@ -3488,11 +4477,20 @@
           "label": "GLM-5.2 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1487.8800830233286,
+          "quality": 7.8,
+          "label": "GLM-5.2 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 7.8
       }
     },
     {
@@ -3505,11 +4503,20 @@
           "label": "GLM-5.3 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1499.9362548533168,
+          "quality": 8,
+          "label": "GLM-5.3 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.3,
       "quality_by_kind": {
-        "chat": 8.3
+        "chat": 8.3,
+        "arena_coding": 8
       }
     },
     {
@@ -3522,11 +4529,20 @@
           "label": "GLM-5.3-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1510.0902655759694,
+          "quality": 8.2,
+          "label": "GLM-5.3-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 8.2
       }
     },
     {
@@ -3539,11 +4555,20 @@
           "label": "GPT-3.5 Turbo (0125)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1136.3226152578045,
+          "quality": 0.7,
+          "label": "GPT-3.5 Turbo (0125)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.6,
       "quality_by_kind": {
-        "chat": 0.6
+        "chat": 0.6,
+        "arena_coding": 0.7
       }
     },
     {
@@ -3556,11 +4581,20 @@
           "label": "GPT-4 (0314)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1208.5833731898847,
+          "quality": 2.2,
+          "label": "GPT-4 (0314)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.4,
       "quality_by_kind": {
-        "chat": 2.4
+        "chat": 2.4,
+        "arena_coding": 2.2
       }
     },
     {
@@ -3589,12 +4623,21 @@
           "label": "GPT-4.1 (2025-04-14)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1390.9522427690551,
+          "quality": 5.8,
+          "label": "GPT-4.1 (2025-04-14)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.8,
       "quality_by_kind": {
         "coding": 1.8,
-        "chat": 6.3
+        "chat": 6.3,
+        "arena_coding": 5.8
       }
     },
     {
@@ -3623,12 +4666,21 @@
           "label": "GPT-4.1 mini (2025-04-14)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1367.4029901212969,
+          "quality": 5.3,
+          "label": "GPT-4.1 mini (2025-04-14)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.7,
       "quality_by_kind": {
         "coding": 0.7,
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.3
       }
     },
     {
@@ -3649,12 +4701,21 @@
           "label": "GPT-4.1 nano (2025-04-14)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1305.5364601224337,
+          "quality": 4.1,
+          "label": "GPT-4.1 nano (2025-04-14)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 4.1
       }
     },
     {
@@ -3675,12 +4736,21 @@
           "label": "GPT-4.5 Preview (2025-02-27)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1396.4378729998139,
+          "quality": 5.9,
+          "label": "GPT-4.5 Preview (2025-02-27)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.6,
       "quality_by_kind": {
         "coding": 3.6,
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 5.9
       }
     },
     {
@@ -3693,11 +4763,20 @@
           "label": "GPT-4 Turbo (2024-04-09)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1268.244950367308,
+          "quality": 3.4,
+          "label": "GPT-4 Turbo (2024-04-09)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.8,
       "quality_by_kind": {
-        "chat": 3.8
+        "chat": 3.8,
+        "arena_coding": 3.4
       }
     },
     {
@@ -3726,12 +4805,21 @@
           "label": "GPT-4o (2024-05-13)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1297.0425499432565,
+          "quality": 3.9,
+          "label": "GPT-4o (2024-05-13)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.2,
       "quality_by_kind": {
         "coding": 0.2,
-        "chat": 4.5
+        "chat": 4.5,
+        "arena_coding": 3.9
       }
     },
     {
@@ -3752,12 +4840,21 @@
           "label": "GPT-4o mini (2024-07-18)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1289.553354145321,
+          "quality": 3.8,
+          "label": "GPT-4o mini (2024-07-18)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 3.8
       }
     },
     {
@@ -3786,12 +4883,21 @@
           "label": "GPT-5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1436.2187196210746,
+          "quality": 6.7,
+          "label": "GPT-5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
         "coding": 7.7,
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 6.7
       }
     },
     {
@@ -3812,12 +4918,21 @@
           "label": "GPT-5.1 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.3581523316627,
+          "quality": 7.1,
+          "label": "GPT-5.1 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.5,
       "quality_by_kind": {
         "coding": 6.5,
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.1
       }
     },
     {
@@ -3855,12 +4970,21 @@
           "label": "GPT-5.2 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1441.653412904669,
+          "quality": 6.8,
+          "label": "GPT-5.2 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
         "coding": 8.2,
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 6.8
       }
     },
     {
@@ -3873,11 +4997,20 @@
           "label": "GPT-5.2 Chat (20260210)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1446.7524994805494,
+          "quality": 6.9,
+          "label": "GPT-5.2 Chat (20260210)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 6.9
       }
     },
     {
@@ -3907,11 +5040,20 @@
           "label": "GPT-5.3 Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1407.0150497375923,
+          "quality": 6.1,
+          "label": "GPT-5.3 Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.4,
       "quality_by_kind": {
-        "chat": 6.4
+        "chat": 6.4,
+        "arena_coding": 6.1
       }
     },
     {
@@ -3924,11 +5066,20 @@
           "label": "GPT-5.4 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1496.9311373884534,
+          "quality": 7.9,
+          "label": "GPT-5.4 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 7.9
       }
     },
     {
@@ -3941,11 +5092,20 @@
           "label": "GPT-5.4 mini (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1438.602423819429,
+          "quality": 6.8,
+          "label": "GPT-5.4 mini (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.9,
       "quality_by_kind": {
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.8
       }
     },
     {
@@ -3958,11 +5118,20 @@
           "label": "GPT-5.4 nano (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1404.265992525092,
+          "quality": 6.1,
+          "label": "GPT-5.4 nano (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6,
       "quality_by_kind": {
-        "chat": 6
+        "chat": 6,
+        "arena_coding": 6.1
       }
     },
     {
@@ -3975,11 +5144,20 @@
           "label": "GPT-5.5 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1493.826371381563,
+          "quality": 7.9,
+          "label": "GPT-5.5 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 7.9
       }
     },
     {
@@ -3992,11 +5170,20 @@
           "label": "GPT-5.5 Instant",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1433.0750221893118,
+          "quality": 6.7,
+          "label": "GPT-5.5 Instant",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.7
       }
     },
     {
@@ -4009,11 +5196,20 @@
           "label": "GPT-5.6 Luna (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1467.600467804986,
+          "quality": 7.4,
+          "label": "GPT-5.6 Luna (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.4,
       "quality_by_kind": {
-        "chat": 7.4
+        "chat": 7.4,
+        "arena_coding": 7.4
       }
     },
     {
@@ -4026,11 +5222,20 @@
           "label": "GPT-5.6 Sol (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1495.2179584867172,
+          "quality": 7.9,
+          "label": "GPT-5.6 Sol (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.9,
       "quality_by_kind": {
-        "chat": 7.9
+        "chat": 7.9,
+        "arena_coding": 7.9
       }
     },
     {
@@ -4043,11 +5248,20 @@
           "label": "GPT-5.6 Terra (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1484.8321027816346,
+          "quality": 7.7,
+          "label": "GPT-5.6 Terra (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 7.7
       }
     },
     {
@@ -4060,11 +5274,20 @@
           "label": "GPT-5 Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1398.0601686238672,
+          "quality": 6,
+          "label": "GPT-5 Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 6
       }
     },
     {
@@ -4085,12 +5308,21 @@
           "label": "GPT-5 mini (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1406.0636215287593,
+          "quality": 6.1,
+          "label": "GPT-5 mini (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.9,
       "quality_by_kind": {
         "coding": 4.9,
-        "chat": 6.1
+        "chat": 6.1,
+        "arena_coding": 6.1
       }
     },
     {
@@ -4111,12 +5343,21 @@
           "label": "GPT-5 nano (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1351.1897311712687,
+          "quality": 5,
+          "label": "GPT-5 nano (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 4.9
+        "chat": 4.9,
+        "arena_coding": 5
       }
     },
     {
@@ -4129,11 +5370,20 @@
           "label": "GPT-6.1 Sol (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1492.5514194039772,
+          "quality": 7.9,
+          "label": "GPT-6.1 Sol (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.9
       }
     },
     {
@@ -4146,11 +5396,20 @@
           "label": "GPT-6.1 Terra (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1476.059239866018,
+          "quality": 7.5,
+          "label": "GPT-6.1 Terra (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.5
       }
     },
     {
@@ -4163,11 +5422,20 @@
           "label": "GPT-6.2 Astra (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1449.1751133605073,
+          "quality": 7,
+          "label": "GPT-6.2 Astra (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.8,
       "quality_by_kind": {
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 7
       }
     },
     {
@@ -4180,11 +5448,20 @@
           "label": "GPT-6.2 Sol (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1449.9007454027058,
+          "quality": 7,
+          "label": "GPT-6.2 Sol (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 7
       }
     },
     {
@@ -4197,11 +5474,20 @@
           "label": "GPT-6.3 Astra (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1569.1014822802729,
+          "quality": 9.4,
+          "label": "GPT-6.3 Astra (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9.9,
       "quality_by_kind": {
-        "chat": 9.9
+        "chat": 9.9,
+        "arena_coding": 9.4
       }
     },
     {
@@ -4214,11 +5500,20 @@
           "label": "GPT-6 Astra (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1496.2835280997313,
+          "quality": 7.9,
+          "label": "GPT-6 Astra (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.9
       }
     },
     {
@@ -4231,11 +5526,20 @@
           "label": "GPT-6 Luna (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1430.2136010297838,
+          "quality": 6.6,
+          "label": "GPT-6 Luna (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.4,
       "quality_by_kind": {
-        "chat": 6.4
+        "chat": 6.4,
+        "arena_coding": 6.6
       }
     },
     {
@@ -4248,11 +5552,20 @@
           "label": "GPT-6 Sol (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1452.044207716767,
+          "quality": 7,
+          "label": "GPT-6 Sol (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 7
       }
     },
     {
@@ -4281,12 +5594,21 @@
           "label": "gpt-oss-120b",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1379.5904413397343,
+          "quality": 5.6,
+          "label": "gpt-oss-120b",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.2,
       "quality_by_kind": {
         "coding": 1.2,
-        "chat": 5.9
+        "chat": 5.9,
+        "arena_coding": 5.6
       }
     },
     {
@@ -4299,11 +5621,20 @@
           "label": "gpt-oss-20b",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1306.6122443724512,
+          "quality": 4.1,
+          "label": "gpt-oss-20b",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
-        "chat": 4.2
+        "chat": 4.2,
+        "arena_coding": 4.1
       }
     },
     {
@@ -4375,11 +5706,20 @@
           "label": "ibm-granite/granite-3.0-2b-instruct",
           "date": "",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1090.246364341737,
+          "quality": 0,
+          "label": "Granite 3.0 2B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.5,
       "quality_by_kind": {
-        "chat": 0.5
+        "chat": 0.5,
+        "arena_coding": 0
       }
     },
     {
@@ -4451,11 +5791,20 @@
           "label": "ibm-granite/granite-3.0-8b-instruct",
           "date": "2024-10-20",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1112.3949769488913,
+          "quality": 0.2,
+          "label": "Granite 3.0 8B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.9,
       "quality_by_kind": {
-        "chat": 0.9
+        "chat": 0.9,
+        "arena_coding": 0.2
       }
     },
     {
@@ -4527,11 +5876,20 @@
           "label": "ibm-granite/granite-3.1-2b-instruct",
           "date": "2024-12-16",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1149.1712892624653,
+          "quality": 1,
+          "label": "Granite 3.1 2B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.2,
       "quality_by_kind": {
-        "chat": 1.2
+        "chat": 1.2,
+        "arena_coding": 1
       }
     },
     {
@@ -4603,11 +5961,20 @@
           "label": "ibm-granite/granite-3.1-8b-instruct",
           "date": "2024-12-16",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1186.2363717902056,
+          "quality": 1.7,
+          "label": "Granite 3.1 8B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.1,
       "quality_by_kind": {
-        "chat": 2.1
+        "chat": 2.1,
+        "arena_coding": 1.7
       }
     },
     {
@@ -4671,11 +6038,20 @@
           "label": "Granite-4.0-H-Small",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1249.6326811360966,
+          "quality": 3,
+          "label": "Granite-4.0-H-Small",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.1,
       "quality_by_kind": {
-        "chat": 3.1
+        "chat": 3.1,
+        "arena_coding": 3
       }
     },
     {
@@ -4688,11 +6064,20 @@
           "label": "Granite 4.1 8B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1313.238614351475,
+          "quality": 4.3,
+          "label": "Granite 4.1 8B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
-        "chat": 4.2
+        "chat": 4.2,
+        "arena_coding": 4.3
       }
     },
     {
@@ -4705,11 +6090,20 @@
           "label": "Granite 4.2 30B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1393.2781747041372,
+          "quality": 5.9,
+          "label": "Granite 4.2 30B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.8,
       "quality_by_kind": {
-        "chat": 5.8
+        "chat": 5.8,
+        "arena_coding": 5.9
       }
     },
     {
@@ -4722,11 +6116,20 @@
           "label": "Granite 4.2 3B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1360.3165711302502,
+          "quality": 5.2,
+          "label": "Granite 4.2 3B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.3,
       "quality_by_kind": {
-        "chat": 4.3
+        "chat": 4.3,
+        "arena_coding": 5.2
       }
     },
     {
@@ -4739,11 +6142,20 @@
           "label": "Granite 4.2 8B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1377.8665239399015,
+          "quality": 5.6,
+          "label": "Granite 4.2 8B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.9,
       "quality_by_kind": {
-        "chat": 4.9
+        "chat": 4.9,
+        "arena_coding": 5.6
       }
     },
     {
@@ -4790,11 +6202,20 @@
           "label": "Grok 2 (2024-08-13)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1287.3490267962638,
+          "quality": 3.7,
+          "label": "Grok 2 (2024-08-13)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.5,
       "quality_by_kind": {
-        "chat": 4.5
+        "chat": 4.5,
+        "arena_coding": 3.7
       }
     },
     {
@@ -4807,11 +6228,20 @@
           "label": "Grok 2 mini (2024-08-13)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1268.4693851562602,
+          "quality": 3.4,
+          "label": "Grok 2 mini (2024-08-13)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4,
       "quality_by_kind": {
-        "chat": 4
+        "chat": 4,
+        "arena_coding": 3.4
       }
     },
     {
@@ -4824,11 +6254,20 @@
           "label": "Grok 3 Preview (02-24)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1432.2070399013198,
+          "quality": 6.6,
+          "label": "Grok 3 Preview (02-24)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 6.6
       }
     },
     {
@@ -4858,11 +6297,20 @@
           "label": "Grok 3 Mini (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1379.2999083597374,
+          "quality": 5.6,
+          "label": "Grok 3 Mini (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6,
       "quality_by_kind": {
-        "chat": 6
+        "chat": 6,
+        "arena_coding": 5.6
       }
     },
     {
@@ -4883,12 +6331,21 @@
           "label": "Grok 3 Mini Beta",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1366.6606850274286,
+          "quality": 5.3,
+          "label": "Grok 3 Mini Beta",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
         "coding": 4.2,
-        "chat": 5.9
+        "chat": 5.9,
+        "arena_coding": 5.3
       }
     },
     {
@@ -4909,12 +6366,21 @@
           "label": "Grok 4 (0709)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1408.8505973254937,
+          "quality": 6.2,
+          "label": "Grok 4 (0709)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.5,
       "quality_by_kind": {
         "coding": 8.5,
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.2
       }
     },
     {
@@ -4927,11 +6393,20 @@
           "label": "Grok 4.1 (Thinking)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1445.1687578592562,
+          "quality": 6.9,
+          "label": "Grok 4.1 (Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 6.9
       }
     },
     {
@@ -4944,11 +6419,20 @@
           "label": "Grok 4.1 Fast (Reasoning)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1411.541405350373,
+          "quality": 6.2,
+          "label": "Grok 4.1 Fast (Reasoning)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.9,
       "quality_by_kind": {
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.2
       }
     },
     {
@@ -4961,11 +6445,20 @@
           "label": "Grok 4.20 Beta (Reasoning, 0309)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1459.1064916782072,
+          "quality": 7.2,
+          "label": "Grok 4.20 Beta (Reasoning, 0309)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 7.2
       }
     },
     {
@@ -4978,11 +6471,20 @@
           "label": "Grok 4.20 Beta 1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1447.1855201533106,
+          "quality": 6.9,
+          "label": "Grok 4.20 Beta 1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 6.9
       }
     },
     {
@@ -4995,11 +6497,20 @@
           "label": "Grok 4.20 Multi-Agent Beta (0309)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1458.181730243619,
+          "quality": 7.2,
+          "label": "Grok 4.20 Multi-Agent Beta (0309)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 7.2
       }
     },
     {
@@ -5012,11 +6523,20 @@
           "label": "Grok 4.3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1413.9634385570782,
+          "quality": 6.3,
+          "label": "Grok 4.3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 6.3
       }
     },
     {
@@ -5029,11 +6549,20 @@
           "label": "Grok 4.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1474.7591810785418,
+          "quality": 7.5,
+          "label": "Grok 4.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.5
       }
     },
     {
@@ -5046,11 +6575,20 @@
           "label": "Grok 4.6 (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1463.423779912218,
+          "quality": 7.3,
+          "label": "Grok 4.6 (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.3,
       "quality_by_kind": {
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 7.3
       }
     },
     {
@@ -5063,11 +6601,20 @@
           "label": "Grok 4.7 (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1424.9376906151444,
+          "quality": 6.5,
+          "label": "Grok 4.7 (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 6.5
       }
     },
     {
@@ -5080,11 +6627,20 @@
           "label": "Grok 4 Fast (Non-Reasoning)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1428.6770393225897,
+          "quality": 6.6,
+          "label": "Grok 4 Fast (Non-Reasoning)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.8,
       "quality_by_kind": {
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 6.6
       }
     },
     {
@@ -5097,11 +6653,20 @@
           "label": "Guanaco 33B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 995.4276869012492,
+          "quality": 0,
+          "label": "Guanaco 33B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5114,11 +6679,20 @@
           "label": "Hunyuan Large (2025-02-10)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1306.6359060633233,
+          "quality": 4.1,
+          "label": "Hunyuan Large (2025-02-10)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
-        "chat": 4.2
+        "chat": 4.2,
+        "arena_coding": 4.1
       }
     },
     {
@@ -5131,11 +6705,20 @@
           "label": "Hunyuan Large Vision",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1308.6347418456796,
+          "quality": 4.2,
+          "label": "Hunyuan Large Vision",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.6,
       "quality_by_kind": {
-        "chat": 3.6
+        "chat": 3.6,
+        "arena_coding": 4.2
       }
     },
     {
@@ -5148,11 +6731,20 @@
           "label": "Hunyuan Standard (2025-02-10)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1269.6136757684083,
+          "quality": 3.4,
+          "label": "Hunyuan Standard (2025-02-10)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.9,
       "quality_by_kind": {
-        "chat": 3.9
+        "chat": 3.9,
+        "arena_coding": 3.4
       }
     },
     {
@@ -5165,11 +6757,20 @@
           "label": "Hunyuan Standard 256K",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1230.6295111495872,
+          "quality": 2.6,
+          "label": "Hunyuan Standard 256K",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.3,
       "quality_by_kind": {
-        "chat": 2.3
+        "chat": 2.3,
+        "arena_coding": 2.6
       }
     },
     {
@@ -5182,11 +6783,20 @@
           "label": "Hunyuan T1 (20250711)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1389.5538596255865,
+          "quality": 5.8,
+          "label": "Hunyuan T1 (20250711)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 5.8
       }
     },
     {
@@ -5199,11 +6809,20 @@
           "label": "Hunyuan Turbo (0110)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1319.3055753637072,
+          "quality": 4.4,
+          "label": "Hunyuan Turbo (0110)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.7,
       "quality_by_kind": {
-        "chat": 4.7
+        "chat": 4.7,
+        "arena_coding": 4.4
       }
     },
     {
@@ -5216,11 +6835,20 @@
           "label": "Hunyuan TurboS (20250416)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1361.3992534462325,
+          "quality": 5.2,
+          "label": "Hunyuan TurboS (20250416)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.2,
       "quality_by_kind": {
-        "chat": 6.2
+        "chat": 6.2,
+        "arena_coding": 5.2
       }
     },
     {
@@ -5233,11 +6861,20 @@
           "label": "Hunyuan Vision 1.5 Thinking",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1420.7892283484907,
+          "quality": 6.4,
+          "label": "Hunyuan Vision 1.5 Thinking",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.8,
       "quality_by_kind": {
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 6.4
       }
     },
     {
@@ -5250,11 +6887,20 @@
           "label": "Hy3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1466.824999615439,
+          "quality": 7.3,
+          "label": "Hy3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.3
       }
     },
     {
@@ -5301,11 +6947,20 @@
           "label": "Inkling",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1467.1887411860416,
+          "quality": 7.3,
+          "label": "Inkling",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.3
       }
     },
     {
@@ -5318,11 +6973,20 @@
           "label": "Inkling 2 Mini",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1414.3066239688267,
+          "quality": 6.3,
+          "label": "Inkling 2 Mini",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.4,
       "quality_by_kind": {
-        "chat": 5.4
+        "chat": 5.4,
+        "arena_coding": 6.3
       }
     },
     {
@@ -5335,11 +6999,20 @@
           "label": "Inkling 2 Small",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1454.585359340997,
+          "quality": 7.1,
+          "label": "Inkling 2 Small",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 7.1
       }
     },
     {
@@ -5352,11 +7025,20 @@
           "label": "Inkling-Small",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1451.5136441109844,
+          "quality": 7,
+          "label": "Inkling-Small",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 7
       }
     },
     {
@@ -5369,11 +7051,20 @@
           "label": "INTELLECT-3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1375.4197008782344,
+          "quality": 5.5,
+          "label": "INTELLECT-3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.7,
       "quality_by_kind": {
-        "chat": 5.7
+        "chat": 5.7,
+        "arena_coding": 5.5
       }
     },
     {
@@ -5454,11 +7145,20 @@
           "label": "InternLM2.5 20B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1158.9140746274586,
+          "quality": 1.2,
+          "label": "InternLM2.5 20B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.3,
       "quality_by_kind": {
-        "chat": 1.3
+        "chat": 1.3,
+        "arena_coding": 1.2
       }
     },
     {
@@ -5505,11 +7205,20 @@
           "label": "Jamba 1.5 Large",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1227.4202640910082,
+          "quality": 2.5,
+          "label": "Jamba 1.5 Large",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3,
       "quality_by_kind": {
-        "chat": 3
+        "chat": 3,
+        "arena_coding": 2.5
       }
     },
     {
@@ -5522,11 +7231,20 @@
           "label": "Jamba 1.5 Mini",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1178.186848708191,
+          "quality": 1.6,
+          "label": "Jamba 1.5 Mini",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.9,
       "quality_by_kind": {
-        "chat": 1.9
+        "chat": 1.9,
+        "arena_coding": 1.6
       }
     },
     {
@@ -5555,12 +7273,21 @@
           "label": "Kimi K2 Preview (0905)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1399.283453768388,
+          "quality": 6,
+          "label": "Kimi K2 Preview (0905)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
         "coding": 2.8,
-        "chat": 6.2
+        "chat": 6.2,
+        "arena_coding": 6
       }
     },
     {
@@ -5581,12 +7308,21 @@
           "label": "Kimi K2.5 (Thinking)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1483.630780931542,
+          "quality": 7.7,
+          "label": "Kimi K2.5 (Instant)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
         "coding": 7.7,
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.7
       }
     },
     {
@@ -5599,11 +7335,20 @@
           "label": "Kimi K2.6",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1489.1907558478242,
+          "quality": 7.8,
+          "label": "Kimi K2.6",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.9,
       "quality_by_kind": {
-        "chat": 7.9
+        "chat": 7.9,
+        "arena_coding": 7.8
       }
     },
     {
@@ -5633,11 +7378,20 @@
           "label": "Kimi K2 Thinking Turbo",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.1428120610094,
+          "quality": 7.1,
+          "label": "Kimi K2 Thinking Turbo",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 7.1
       }
     },
     {
@@ -5650,11 +7404,20 @@
           "label": "Kimi K3 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1505.0435318128373,
+          "quality": 8.1,
+          "label": "Kimi K3 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.3,
       "quality_by_kind": {
-        "chat": 8.3
+        "chat": 8.3,
+        "arena_coding": 8.1
       }
     },
     {
@@ -5667,11 +7430,20 @@
           "label": "Kimi K3.1 Pro (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1491.1202891797009,
+          "quality": 7.8,
+          "label": "Kimi K3.1 Pro (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8,
       "quality_by_kind": {
-        "chat": 8
+        "chat": 8,
+        "arena_coding": 7.8
       }
     },
     {
@@ -5684,11 +7456,20 @@
           "label": "Koala 13B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 944.8033921738925,
+          "quality": 0,
+          "label": "Koala 13B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5701,11 +7482,20 @@
           "label": "Ling-flash-2.0",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1388.405243425165,
+          "quality": 5.8,
+          "label": "Ling-flash-2.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.8,
       "quality_by_kind": {
-        "chat": 5.8
+        "chat": 5.8,
+        "arena_coding": 5.8
       }
     },
     {
@@ -5718,11 +7508,20 @@
           "label": "LLaMA 13B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 682.8297403426341,
+          "quality": 0,
+          "label": "LLaMA 13B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5735,11 +7534,20 @@
           "label": "Llama 2 13B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1062.2232189660745,
+          "quality": 0,
+          "label": "Llama 2 13B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5786,11 +7594,20 @@
           "label": "Llama 2 70B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1078.6801346920038,
+          "quality": 0,
+          "label": "Llama 2 70B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.3,
       "quality_by_kind": {
-        "chat": 0.3
+        "chat": 0.3,
+        "arena_coding": 0
       }
     },
     {
@@ -5837,11 +7654,20 @@
           "label": "Llama 2 70B SteerLM Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1024.6650846095451,
+          "quality": 0,
+          "label": "Llama 2 70B SteerLM Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5854,11 +7680,20 @@
           "label": "Llama 2 7B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1001.8216215577338,
+          "quality": 0,
+          "label": "Llama 2 7B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -5905,11 +7740,20 @@
           "label": "Llama 3.1 405B Instruct (BF16)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1291.2214849436034,
+          "quality": 3.8,
+          "label": "Llama 3.1 405B Instruct (BF16)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.1,
       "quality_by_kind": {
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 3.8
       }
     },
     {
@@ -5930,11 +7774,20 @@
           "label": "meta-llama/Llama-3.1-70B-Instruct",
           "date": "2024-08-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1259.5779523983242,
+          "quality": 3.2,
+          "label": "Llama 3.1 70B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.8,
       "quality_by_kind": {
-        "chat": 4.8
+        "chat": 4.8,
+        "arena_coding": 3.2
       }
     },
     {
@@ -5955,11 +7808,20 @@
           "label": "meta-llama/Llama-3.1-8B-Instruct",
           "date": "2025-02-06",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1194.7017796425073,
+          "quality": 1.9,
+          "label": "Llama 3.1 8B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.3,
       "quality_by_kind": {
-        "chat": 2.3
+        "chat": 2.3,
+        "arena_coding": 1.9
       }
     },
     {
@@ -5989,11 +7851,20 @@
           "label": "Llama 3.1 Nemotron 51B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1222.8468128672525,
+          "quality": 2.5,
+          "label": "Llama 3.1 Nemotron 51B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
-        "chat": 2.8
+        "chat": 2.8,
+        "arena_coding": 2.5
       }
     },
     {
@@ -6006,11 +7877,20 @@
           "label": "Llama 3.1 Nemotron 70B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1271.6846849394394,
+          "quality": 3.4,
+          "label": "Llama 3.1 Nemotron 70B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.1,
       "quality_by_kind": {
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 3.4
       }
     },
     {
@@ -6040,11 +7920,20 @@
           "label": "Llama 3.1 Nemotron Ultra 253B v1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1311.7066260812262,
+          "quality": 4.2,
+          "label": "Llama 3.1 Nemotron Ultra 253B v1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.9,
       "quality_by_kind": {
-        "chat": 4.9
+        "chat": 4.9,
+        "arena_coding": 4.2
       }
     },
     {
@@ -6065,11 +7954,20 @@
           "label": "allenai/Llama-3.1-Tulu-3-70B",
           "date": "2024-11-27",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1235.3062703379017,
+          "quality": 2.7,
+          "label": "Llama 3.1 Tulu 3 70B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.7,
       "quality_by_kind": {
-        "chat": 4.7
+        "chat": 4.7,
+        "arena_coding": 2.7
       }
     },
     {
@@ -6124,11 +8022,20 @@
           "label": "allenai/Llama-3.1-Tulu-3-8B",
           "date": "2024-11-28",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1183.3331277724294,
+          "quality": 1.7,
+          "label": "Llama 3.1 Tulu 3 8B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.6,
       "quality_by_kind": {
-        "chat": 2.6
+        "chat": 2.6,
+        "arena_coding": 1.7
       }
     },
     {
@@ -6200,11 +8107,20 @@
           "label": "meta-llama/Llama-3.2-1B-Instruct",
           "date": "2024-09-23",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1070.4114794273742,
+          "quality": 0,
+          "label": "Llama 3.2 1B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.3,
       "quality_by_kind": {
-        "chat": 0.3
+        "chat": 0.3,
+        "arena_coding": 0
       }
     },
     {
@@ -6225,11 +8141,20 @@
           "label": "meta-llama/Llama-3.2-3B-Instruct",
           "date": "2024-09-27",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1097.6129238980045,
+          "quality": 0,
+          "label": "Llama 3.2 3B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.1,
       "quality_by_kind": {
-        "chat": 1.1
+        "chat": 1.1,
+        "arena_coding": 0
       }
     },
     {
@@ -6250,11 +8175,20 @@
           "label": "meta-llama/Llama-3.3-70B-Instruct",
           "date": "2024-12-03",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1268.0210811310274,
+          "quality": 3.4,
+          "label": "Llama 3.3 70B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.1,
       "quality_by_kind": {
-        "chat": 5.1
+        "chat": 5.1,
+        "arena_coding": 3.4
       }
     },
     {
@@ -6267,11 +8201,20 @@
           "label": "Llama 3.3 Nemotron Super 49B v1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1295.5386882397977,
+          "quality": 3.9,
+          "label": "Llama 3.3 Nemotron Super 49B v1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.6,
       "quality_by_kind": {
-        "chat": 4.6
+        "chat": 4.6,
+        "arena_coding": 3.9
       }
     },
     {
@@ -6284,11 +8227,20 @@
           "label": "Llama 3.3 Nemotron Super 49B v1.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1356.4599696035466,
+          "quality": 5.1,
+          "label": "Llama 3.3 Nemotron Super 49B v1.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.3,
       "quality_by_kind": {
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.1
       }
     },
     {
@@ -6301,11 +8253,20 @@
           "label": "Llama 3 70B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1206.024789315723,
+          "quality": 2.1,
+          "label": "Llama 3 70B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.7,
       "quality_by_kind": {
-        "chat": 2.7
+        "chat": 2.7,
+        "arena_coding": 2.1
       }
     },
     {
@@ -6318,11 +8279,20 @@
           "label": "Llama 3 8B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1151.4993030541068,
+          "quality": 1,
+          "label": "Llama 3 8B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.5,
       "quality_by_kind": {
-        "chat": 1.5
+        "chat": 1.5,
+        "arena_coding": 1
       }
     },
     {
@@ -6360,11 +8330,20 @@
           "label": "Llama 4 Maverick 17B 128E Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1301.3212357447649,
+          "quality": 4,
+          "label": "Llama 4 Maverick 17B 128E Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.2,
       "quality_by_kind": {
-        "chat": 4.2
+        "chat": 4.2,
+        "arena_coding": 4
       }
     },
     {
@@ -6394,11 +8373,20 @@
           "label": "Llama 4 Scout 17B 16E Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1285.4814764033054,
+          "quality": 3.7,
+          "label": "Llama 4 Scout 17B 16E Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4,
       "quality_by_kind": {
-        "chat": 4
+        "chat": 4,
+        "arena_coding": 3.7
       }
     },
     {
@@ -6411,11 +8399,20 @@
           "label": "LongCat-Flash-Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1466.6976569648739,
+          "quality": 7.3,
+          "label": "LongCat-Flash-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.3
       }
     },
     {
@@ -6428,11 +8425,20 @@
           "label": "LongCat-Flash-Chat Exp (2602)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1471.0635334126066,
+          "quality": 7.4,
+          "label": "LongCat-Flash-Chat Exp (2602)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.3,
       "quality_by_kind": {
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 7.4
       }
     },
     {
@@ -6445,11 +8451,20 @@
           "label": "Magistral Medium (2506)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1319.123839063273,
+          "quality": 4.4,
+          "label": "Magistral Medium (2506)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.4,
       "quality_by_kind": {
-        "chat": 3.4
+        "chat": 3.4,
+        "arena_coding": 4.4
       }
     },
     {
@@ -6462,11 +8477,20 @@
           "label": "Mercury",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1323.545685645019,
+          "quality": 4.5,
+          "label": "Mercury",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4,
       "quality_by_kind": {
-        "chat": 4
+        "chat": 4,
+        "arena_coding": 4.5
       }
     },
     {
@@ -6479,11 +8503,20 @@
           "label": "Mercury 2",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1390.945970269197,
+          "quality": 5.8,
+          "label": "Mercury 2",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.7,
       "quality_by_kind": {
-        "chat": 5.7
+        "chat": 5.7,
+        "arena_coding": 5.8
       }
     },
     {
@@ -6530,11 +8563,20 @@
           "label": "MiMo-V2.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1469.5040793718033,
+          "quality": 7.4,
+          "label": "MiMo-V2.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.3,
       "quality_by_kind": {
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 7.4
       }
     },
     {
@@ -6547,11 +8589,20 @@
           "label": "MiMo-V2.5-Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1499.9833715634002,
+          "quality": 8,
+          "label": "MiMo-V2.5-Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.1,
       "quality_by_kind": {
-        "chat": 8.1
+        "chat": 8.1,
+        "arena_coding": 8
       }
     },
     {
@@ -6564,11 +8615,20 @@
           "label": "MiMo-V2.6-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1498.9766338848965,
+          "quality": 8,
+          "label": "MiMo-V2.6-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.8,
       "quality_by_kind": {
-        "chat": 7.8
+        "chat": 7.8,
+        "arena_coding": 8
       }
     },
     {
@@ -6581,11 +8641,20 @@
           "label": "MiMo-V2.6-Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1534.0711917187398,
+          "quality": 8.7,
+          "label": "MiMo-V2.6-Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.7,
       "quality_by_kind": {
-        "chat": 8.7
+        "chat": 8.7,
+        "arena_coding": 8.7
       }
     },
     {
@@ -6598,11 +8667,20 @@
           "label": "MiMo-V2-Flash (Non-Thinking)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1442.7371561595903,
+          "quality": 6.9,
+          "label": "MiMo-V2-Flash (Non-Thinking)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.9,
       "quality_by_kind": {
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.9
       }
     },
     {
@@ -6615,11 +8693,20 @@
           "label": "MiMo-V2-Omni",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1465.6217858819077,
+          "quality": 7.3,
+          "label": "MiMo-V2-Omni",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.3
       }
     },
     {
@@ -6632,11 +8719,20 @@
           "label": "MiMo-V2-Pro",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1476.0681287552209,
+          "quality": 7.5,
+          "label": "MiMo-V2-Pro",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.5
       }
     },
     {
@@ -6649,11 +8745,20 @@
           "label": "MiniMax-M1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1358.829535868375,
+          "quality": 5.2,
+          "label": "MiniMax-M1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.4,
       "quality_by_kind": {
-        "chat": 5.4
+        "chat": 5.4,
+        "arena_coding": 5.2
       }
     },
     {
@@ -6674,12 +8779,21 @@
           "label": "MiniMax-M2",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1370.7653825980335,
+          "quality": 5.4,
+          "label": "MiniMax-M2",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.3,
       "quality_by_kind": {
         "coding": 5.3,
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.4
       }
     },
     {
@@ -6692,11 +8806,20 @@
           "label": "MiniMax-M2.1 Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1420.9016621712417,
+          "quality": 6.4,
+          "label": "MiniMax-M2.1 Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.5,
       "quality_by_kind": {
-        "chat": 6.5
+        "chat": 6.5,
+        "arena_coding": 6.4
       }
     },
     {
@@ -6717,12 +8840,21 @@
           "label": "MiniMax-M2.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1380.783470715851,
+          "quality": 5.6,
+          "label": "MiniMax-M2.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9,
       "quality_by_kind": {
         "coding": 9,
-        "chat": 5.8
+        "chat": 5.8,
+        "arena_coding": 5.6
       }
     },
     {
@@ -6735,11 +8867,20 @@
           "label": "MiniMax-M2.7",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1453.5187558853438,
+          "quality": 7.1,
+          "label": "MiniMax-M2.7",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.8,
       "quality_by_kind": {
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 7.1
       }
     },
     {
@@ -6752,11 +8893,20 @@
           "label": "MiniMax-M3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1465.4342086859097,
+          "quality": 7.3,
+          "label": "MiniMax-M3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 7.3
       }
     },
     {
@@ -6769,11 +8919,20 @@
           "label": "MiniMax-M4",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1474.8364457156474,
+          "quality": 7.5,
+          "label": "MiniMax-M4",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.5
       }
     },
     {
@@ -6786,11 +8945,20 @@
           "label": "Ministral 8B (2410)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1201.7975778296575,
+          "quality": 2,
+          "label": "Ministral 8B (2410)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2,
       "quality_by_kind": {
-        "chat": 2
+        "chat": 2,
+        "arena_coding": 2
       }
     },
     {
@@ -6854,11 +9022,20 @@
           "label": "Mistral 7B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1018.3361869985395,
+          "quality": 0,
+          "label": "Mistral 7B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -6896,11 +9073,20 @@
           "label": "mistralai/Mistral-7B-Instruct-v0.2",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1081.6115450715342,
+          "quality": 0,
+          "label": "Mistral 7B Instruct v0.2",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.5,
       "quality_by_kind": {
-        "chat": 0.5
+        "chat": 0.5,
+        "arena_coding": 0
       }
     },
     {
@@ -6964,11 +9150,20 @@
           "label": "Mistral Large (2411)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1275.3548947252332,
+          "quality": 3.5,
+          "label": "Mistral Large (2411)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.7,
       "quality_by_kind": {
-        "chat": 3.7
+        "chat": 3.7,
+        "arena_coding": 3.5
       }
     },
     {
@@ -6981,11 +9176,20 @@
           "label": "Mistral Large 2 (2407)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1276.5334846836754,
+          "quality": 3.5,
+          "label": "Mistral Large 2 (2407)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.7,
       "quality_by_kind": {
-        "chat": 3.7
+        "chat": 3.7,
+        "arena_coding": 3.5
       }
     },
     {
@@ -6998,11 +9202,20 @@
           "label": "Mistral Large 3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1448.7231999225232,
+          "quality": 7,
+          "label": "Mistral Large 3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.3,
       "quality_by_kind": {
-        "chat": 7.3
+        "chat": 7.3,
+        "arena_coding": 7
       }
     },
     {
@@ -7015,11 +9228,20 @@
           "label": "Mistral Large 4",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1463.75232284285,
+          "quality": 7.3,
+          "label": "Mistral Large 4",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 7.3
       }
     },
     {
@@ -7049,11 +9271,20 @@
           "label": "Mistral Medium",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1161.954598793674,
+          "quality": 1.2,
+          "label": "Mistral Medium",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.4,
       "quality_by_kind": {
-        "chat": 1.4
+        "chat": 1.4,
+        "arena_coding": 1.2
       }
     },
     {
@@ -7066,11 +9297,20 @@
           "label": "Mistral Medium 3 (2505)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1385.5640106815251,
+          "quality": 5.7,
+          "label": "Mistral Medium 3 (2505)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6,
       "quality_by_kind": {
-        "chat": 6
+        "chat": 6,
+        "arena_coding": 5.7
       }
     },
     {
@@ -7083,11 +9323,20 @@
           "label": "Mistral Medium 3.1 (2508)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1433.4341211512117,
+          "quality": 6.7,
+          "label": "Mistral Medium 3.1 (2508)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.2,
       "quality_by_kind": {
-        "chat": 7.2
+        "chat": 7.2,
+        "arena_coding": 6.7
       }
     },
     {
@@ -7100,11 +9349,20 @@
           "label": "Mistral Medium 3.5",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1461.2489620378494,
+          "quality": 7.2,
+          "label": "Mistral Medium 3.5",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 7.2
       }
     },
     {
@@ -7185,11 +9443,20 @@
           "label": "Mistral Small 24B Instruct (2501)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1245.6342445355315,
+          "quality": 2.9,
+          "label": "Mistral Small 24B Instruct (2501)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3,
       "quality_by_kind": {
-        "chat": 3
+        "chat": 3,
+        "arena_coding": 2.9
       }
     },
     {
@@ -7219,11 +9486,20 @@
           "label": "Mistral Small 3.1 24B Instruct (2503)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1308.9013496913692,
+          "quality": 4.2,
+          "label": "Mistral Small 3.1 24B Instruct (2503)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.9,
       "quality_by_kind": {
-        "chat": 3.9
+        "chat": 3.9,
+        "arena_coding": 4.2
       }
     },
     {
@@ -7236,11 +9512,20 @@
           "label": "Mistral Small 3.2 (2506)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1362.570352359192,
+          "quality": 5.3,
+          "label": "Mistral Small 3.2 (2506)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.3,
       "quality_by_kind": {
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.3
       }
     },
     {
@@ -7278,11 +9563,20 @@
           "label": "mistralai/Mixtral-8x22B-Instruct-v0.1",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1165.501557879054,
+          "quality": 1.3,
+          "label": "Mixtral 8x22B Instruct v0.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.6,
       "quality_by_kind": {
-        "chat": 2.6
+        "chat": 2.6,
+        "arena_coding": 1.3
       }
     },
     {
@@ -7320,11 +9614,20 @@
           "label": "mistralai/Mixtral-8x7B-Instruct-v0.1",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1126.2793061037687,
+          "quality": 0.5,
+          "label": "Mixtral 8x7B Instruct v0.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.4,
       "quality_by_kind": {
-        "chat": 1.4
+        "chat": 1.4,
+        "arena_coding": 0.5
       }
     },
     {
@@ -7371,11 +9674,20 @@
           "label": "MPT 30B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1039.1966964619476,
+          "quality": 0,
+          "label": "MPT 30B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -7388,11 +9700,20 @@
           "label": "MPT 7B Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 913.0324279127117,
+          "quality": 0,
+          "label": "MPT 7B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -7490,11 +9811,20 @@
           "label": "Muse Glimmer",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1418.1344502062452,
+          "quality": 6.4,
+          "label": "Muse Glimmer",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.4,
       "quality_by_kind": {
-        "chat": 6.4
+        "chat": 6.4,
+        "arena_coding": 6.4
       }
     },
     {
@@ -7507,11 +9837,20 @@
           "label": "Muse Spark",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1481.6113494369279,
+          "quality": 7.6,
+          "label": "Muse Spark",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.3,
       "quality_by_kind": {
-        "chat": 8.3
+        "chat": 8.3,
+        "arena_coding": 7.6
       }
     },
     {
@@ -7524,11 +9863,20 @@
           "label": "Muse Spark 1.1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1498.8914865094237,
+          "quality": 8,
+          "label": "Muse Spark 1.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.4,
       "quality_by_kind": {
-        "chat": 8.4
+        "chat": 8.4,
+        "arena_coding": 8
       }
     },
     {
@@ -7541,11 +9889,20 @@
           "label": "Muse Spark 1.2 (xHigh)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1505.6698786861639,
+          "quality": 8.1,
+          "label": "Muse Spark 1.2 (xHigh)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.5,
       "quality_by_kind": {
-        "chat": 8.5
+        "chat": 8.5,
+        "arena_coding": 8.1
       }
     },
     {
@@ -7558,11 +9915,20 @@
           "label": "Muse Spark 1.3 (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1511.0249543789516,
+          "quality": 8.2,
+          "label": "Muse Spark 1.3 (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.7,
       "quality_by_kind": {
-        "chat": 8.7
+        "chat": 8.7,
+        "arena_coding": 8.2
       }
     },
     {
@@ -7575,11 +9941,20 @@
           "label": "Muse Wonder (Max)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1524.8957362065519,
+          "quality": 8.5,
+          "label": "Muse Wonder (Max)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 9,
       "quality_by_kind": {
-        "chat": 9
+        "chat": 9,
+        "arena_coding": 8.5
       }
     },
     {
@@ -7592,11 +9967,20 @@
           "label": "Nemotron-4 340B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1209.150162520409,
+          "quality": 2.2,
+          "label": "Nemotron-4 340B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.8,
       "quality_by_kind": {
-        "chat": 2.8
+        "chat": 2.8,
+        "arena_coding": 2.2
       }
     },
     {
@@ -7626,11 +10010,20 @@
           "label": "Nous Hermes 2 Mixtral 8x7B DPO",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1079.6011484934718,
+          "quality": 0,
+          "label": "Nous Hermes 2 Mixtral 8x7B DPO",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.3,
       "quality_by_kind": {
-        "chat": 0.3
+        "chat": 0.3,
+        "arena_coding": 0
       }
     },
     {
@@ -7643,11 +10036,20 @@
           "label": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B (NVFP4)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1381.458524794106,
+          "quality": 5.6,
+          "label": "NVIDIA-Nemotron-3.5-Lightning-30B-A3B (NVFP4)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.1,
       "quality_by_kind": {
-        "chat": 5.1
+        "chat": 5.1,
+        "arena_coding": 5.6
       }
     },
     {
@@ -7660,11 +10062,20 @@
           "label": "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B (NVFP4)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1434.0526346403972,
+          "quality": 6.7,
+          "label": "NVIDIA-Nemotron-3.5-Super-VL-120B-A12B (NVFP4)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.8,
       "quality_by_kind": {
-        "chat": 6.8
+        "chat": 6.8,
+        "arena_coding": 6.7
       }
     },
     {
@@ -7677,11 +10088,20 @@
           "label": "NVIDIA-Nemotron-3-Nano-30B-A3B (BF16)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1378.5596508451986,
+          "quality": 5.6,
+          "label": "NVIDIA-Nemotron-3-Nano-30B-A3B (BF16)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.5,
       "quality_by_kind": {
-        "chat": 5.5
+        "chat": 5.5,
+        "arena_coding": 5.6
       }
     },
     {
@@ -7694,11 +10114,20 @@
           "label": "NVIDIA-Nemotron-3-Super-120B-A12B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1403.3718572015275,
+          "quality": 6.1,
+          "label": "NVIDIA-Nemotron-3-Super-120B-A12B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.2,
       "quality_by_kind": {
-        "chat": 6.2
+        "chat": 6.2,
+        "arena_coding": 6.1
       }
     },
     {
@@ -7711,11 +10140,20 @@
           "label": "NVIDIA-Nemotron-3-Ultra-550B-A55B (NVFP4)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1468.0368584257083,
+          "quality": 7.4,
+          "label": "NVIDIA-Nemotron-3-Ultra-550B-A55B (NVFP4)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.4
       }
     },
     {
@@ -7736,12 +10174,21 @@
           "label": "o1 (2024-12-17)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1366.8075859990745,
+          "quality": 5.3,
+          "label": "o1 (2024-12-17)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6,
       "quality_by_kind": {
         "coding": 6,
-        "chat": 5.9
+        "chat": 5.9,
+        "arena_coding": 5.3
       }
     },
     {
@@ -7762,12 +10209,21 @@
           "label": "o1-mini",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1362.2091755351723,
+          "quality": 5.2,
+          "label": "o1-mini",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.8,
       "quality_by_kind": {
         "coding": 1.8,
-        "chat": 4.8
+        "chat": 4.8,
+        "arena_coding": 5.2
       }
     },
     {
@@ -7796,12 +10252,21 @@
           "label": "o3 (2025-04-16)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1407.0957676596597,
+          "quality": 6.1,
+          "label": "o3 (2025-04-16)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.3,
       "quality_by_kind": {
         "coding": 6.3,
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.1
       }
     },
     {
@@ -7822,12 +10287,21 @@
           "label": "o3-mini (High)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1378.0639591475817,
+          "quality": 5.6,
+          "label": "o3-mini (High)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.8,
       "quality_by_kind": {
         "coding": 5.8,
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.6
       }
     },
     {
@@ -7873,12 +10347,21 @@
           "label": "o4-mini (2025-04-16)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1368.0328030414023,
+          "quality": 5.4,
+          "label": "o4-mini (2025-04-16)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.7,
       "quality_by_kind": {
         "coding": 3.7,
-        "chat": 5.6
+        "chat": 5.6,
+        "arena_coding": 5.4
       }
     },
     {
@@ -7942,11 +10425,20 @@
           "label": "OLMo 2 32B Instruct (0325)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1210.004178743076,
+          "quality": 2.2,
+          "label": "OLMo 2 32B Instruct (0325)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.6,
       "quality_by_kind": {
-        "chat": 2.6
+        "chat": 2.6,
+        "arena_coding": 2.2
       }
     },
     {
@@ -7959,11 +10451,20 @@
           "label": "Olmo 3.1 32B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1346.7308887201561,
+          "quality": 4.9,
+          "label": "Olmo 3.1 32B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.7,
       "quality_by_kind": {
-        "chat": 4.7
+        "chat": 4.7,
+        "arena_coding": 4.9
       }
     },
     {
@@ -7976,11 +10477,20 @@
           "label": "Olmo 3.1 32B Think",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1290.6879295657718,
+          "quality": 3.8,
+          "label": "Olmo 3.1 32B Think",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.8,
       "quality_by_kind": {
-        "chat": 3.8
+        "chat": 3.8,
+        "arena_coding": 3.8
       }
     },
     {
@@ -7993,11 +10503,20 @@
           "label": "Olmo 3 32B Think",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1318.2764600861685,
+          "quality": 4.4,
+          "label": "Olmo 3 32B Think",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.4,
       "quality_by_kind": {
-        "chat": 4.4
+        "chat": 4.4,
+        "arena_coding": 4.4
       }
     },
     {
@@ -8010,11 +10529,20 @@
           "label": "OLMo 7B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1015.571357294237,
+          "quality": 0,
+          "label": "OLMo 7B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -8095,11 +10623,20 @@
           "label": "OpenAssistant Pythia 12B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 900.2162513843921,
+          "quality": 0,
+          "label": "OpenAssistant Pythia 12B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -8112,11 +10649,20 @@
           "label": "OpenChat 3.5 (0106)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1112.8058070411587,
+          "quality": 0.3,
+          "label": "OpenChat 3.5 (0106)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.1,
       "quality_by_kind": {
-        "chat": 0.1
+        "chat": 0.1,
+        "arena_coding": 0.3
       }
     },
     {
@@ -8146,11 +10692,20 @@
           "label": "OpenHermes 2.5 Mistral 7B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1064.256768739589,
+          "quality": 0,
+          "label": "OpenHermes 2.5 Mistral 7B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -8231,11 +10786,20 @@
           "label": "PaLM 2",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 994.3490820893514,
+          "quality": 0,
+          "label": "PaLM 2",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -8358,11 +10922,20 @@
           "label": "microsoft/Phi-3-medium-4k-instruct",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1130.0255981331165,
+          "quality": 0.6,
+          "label": "Phi-3 Medium 4K Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.1,
       "quality_by_kind": {
-        "chat": 2.1
+        "chat": 2.1,
+        "arena_coding": 0.6
       }
     },
     {
@@ -8383,11 +10956,20 @@
           "label": "microsoft/Phi-3-mini-128k-instruct",
           "date": "2024-08-21",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1039.337479085453,
+          "quality": 0,
+          "label": "Phi-3 Mini 128K Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1,
       "quality_by_kind": {
-        "chat": 1
+        "chat": 1,
+        "arena_coding": 0
       }
     },
     {
@@ -8408,11 +10990,20 @@
           "label": "microsoft/Phi-3-mini-4k-instruct",
           "date": "2024-07-02",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1092.9841056412945,
+          "quality": 0,
+          "label": "Phi-3 Mini 4K Instruct (June 2024)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.1,
       "quality_by_kind": {
-        "chat": 1.1
+        "chat": 1.1,
+        "arena_coding": 0
       }
     },
     {
@@ -8450,11 +11041,20 @@
           "label": "microsoft/Phi-3-small-8k-instruct",
           "date": "2024-06-13",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1101.3136459582156,
+          "quality": 0,
+          "label": "Phi-3 Small 8K Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.5,
       "quality_by_kind": {
-        "chat": 1.5
+        "chat": 1.5,
+        "arena_coding": 0
       }
     },
     {
@@ -8475,11 +11075,20 @@
           "label": "microsoft/phi-4",
           "date": "2025-01-08",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1231.2166423650535,
+          "quality": 2.6,
+          "label": "Phi-4",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.2,
       "quality_by_kind": {
-        "chat": 3.2
+        "chat": 3.2,
+        "arena_coding": 2.6
       }
     },
     {
@@ -8526,11 +11135,20 @@
           "label": "Qwen-14B-Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1071.4330784594845,
+          "quality": 0,
+          "label": "Qwen-14B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -8551,12 +11169,21 @@
           "label": "Qwen-Max (0919)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1287.9782908433626,
+          "quality": 3.8,
+          "label": "Qwen-Max (0919)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.3,
       "quality_by_kind": {
         "coding": 0.3,
-        "chat": 4
+        "chat": 4,
+        "arena_coding": 3.8
       }
     },
     {
@@ -8569,11 +11196,20 @@
           "label": "Qwen-Plus (0125)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1327.9674167067535,
+          "quality": 4.6,
+          "label": "Qwen-Plus (0125)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5,
       "quality_by_kind": {
-        "chat": 5
+        "chat": 5,
+        "arena_coding": 4.6
       }
     },
     {
@@ -8679,11 +11315,20 @@
           "label": "Qwen/Qwen1.5-110B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1183.810584997577,
+          "quality": 1.7,
+          "label": "Qwen1.5-110B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.7,
       "quality_by_kind": {
-        "chat": 2.7
+        "chat": 2.7,
+        "arena_coding": 1.7
       }
     },
     {
@@ -8721,11 +11366,20 @@
           "label": "Qwen/Qwen1.5-14B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1137.6541838454668,
+          "quality": 0.8,
+          "label": "Qwen1.5-14B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.3,
       "quality_by_kind": {
-        "chat": 1.3
+        "chat": 1.3,
+        "arena_coding": 0.8
       }
     },
     {
@@ -8763,11 +11417,20 @@
           "label": "Qwen/Qwen1.5-32B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1154.5405884404922,
+          "quality": 1.1,
+          "label": "Qwen1.5-32B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.8,
       "quality_by_kind": {
-        "chat": 1.8
+        "chat": 1.8,
+        "arena_coding": 1.1
       }
     },
     {
@@ -8805,11 +11468,20 @@
           "label": "Qwen/Qwen1.5-4B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 998.7122447174597,
+          "quality": 0,
+          "label": "Qwen1.5-4B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.2,
       "quality_by_kind": {
-        "chat": 0.2
+        "chat": 0.2,
+        "arena_coding": 0
       }
     },
     {
@@ -8822,11 +11494,20 @@
           "label": "Qwen1.5-72B-Chat",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1165.3304628490387,
+          "quality": 1.3,
+          "label": "Qwen1.5-72B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.5,
       "quality_by_kind": {
-        "chat": 1.5
+        "chat": 1.5,
+        "arena_coding": 1.3
       }
     },
     {
@@ -8864,11 +11545,20 @@
           "label": "Qwen/Qwen1.5-7B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1107.199912064265,
+          "quality": 0.1,
+          "label": "Qwen1.5-7B-Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.5,
       "quality_by_kind": {
-        "chat": 0.5
+        "chat": 0.5,
+        "arena_coding": 0.1
       }
     },
     {
@@ -9059,11 +11749,20 @@
           "label": "Qwen/Qwen2.5-72B-Instruct",
           "date": "2024-10-16",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1292.3433648244795,
+          "quality": 3.8,
+          "label": "Qwen2.5-72B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.2,
       "quality_by_kind": {
-        "chat": 5.2
+        "chat": 5.2,
+        "arena_coding": 3.8
       }
     },
     {
@@ -9151,12 +11850,21 @@
           "label": "Qwen/Qwen2.5-Coder-32B-Instruct",
           "date": "2024-12-10",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1275.5375556067365,
+          "quality": 3.5,
+          "label": "Qwen2.5-Coder-32B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 4.1
+        "chat": 4.1,
+        "arena_coding": 3.5
       }
     },
     {
@@ -9237,11 +11945,20 @@
           "label": "Qwen2.5-Max",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1359.0314350692502,
+          "quality": 5.2,
+          "label": "Qwen2.5-Max",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.9,
       "quality_by_kind": {
-        "chat": 5.9
+        "chat": 5.9,
+        "arena_coding": 5.2
       }
     },
     {
@@ -9254,11 +11971,20 @@
           "label": "Qwen2.5-Plus (1127)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1314.130358042538,
+          "quality": 4.3,
+          "label": "Qwen2.5-Plus (1127)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.4,
       "quality_by_kind": {
-        "chat": 4.4
+        "chat": 4.4,
+        "arena_coding": 4.3
       }
     },
     {
@@ -9296,11 +12022,20 @@
           "label": "Qwen/Qwen2-72B-Instruct",
           "date": "2024-06-26",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1195.725978091481,
+          "quality": 1.9,
+          "label": "Qwen2-72B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.8,
       "quality_by_kind": {
-        "chat": 3.8
+        "chat": 3.8,
+        "arena_coding": 1.9
       }
     },
     {
@@ -9406,12 +12141,21 @@
           "label": "Qwen3-235B-A22B-Instruct (2507)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1444.6518678907469,
+          "quality": 6.9,
+          "label": "Qwen3-235B-A22B-Instruct (2507)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.7,
       "quality_by_kind": {
         "coding": 5.7,
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.9
       }
     },
     {
@@ -9424,11 +12168,20 @@
           "label": "Qwen3-235B-A22B-Thinking (2507)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1425.2270418410158,
+          "quality": 6.5,
+          "label": "Qwen3-235B-A22B-Thinking (2507)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7,
       "quality_by_kind": {
-        "chat": 7
+        "chat": 7,
+        "arena_coding": 6.5
       }
     },
     {
@@ -9441,11 +12194,20 @@
           "label": "Qwen3-30B-A3B-Instruct (2507)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1416.4028665717078,
+          "quality": 6.3,
+          "label": "Qwen3-30B-A3B-Instruct (2507)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.3,
       "quality_by_kind": {
-        "chat": 6.3
+        "chat": 6.3,
+        "arena_coding": 6.3
       }
     },
     {
@@ -9466,12 +12228,21 @@
           "label": "Qwen3-32B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1357.521418362769,
+          "quality": 5.2,
+          "label": "Qwen3-32B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.9,
       "quality_by_kind": {
         "coding": 2.9,
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.2
       }
     },
     {
@@ -9484,11 +12255,20 @@
           "label": "Qwen3.5-122B-A10B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1435.2730743262287,
+          "quality": 6.7,
+          "label": "Qwen3.5-122B-A10B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.7
       }
     },
     {
@@ -9501,11 +12281,20 @@
           "label": "Qwen3.5-27B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1426.9558917532263,
+          "quality": 6.5,
+          "label": "Qwen3.5-27B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.9,
       "quality_by_kind": {
-        "chat": 6.9
+        "chat": 6.9,
+        "arena_coding": 6.5
       }
     },
     {
@@ -9518,11 +12307,20 @@
           "label": "Qwen3.5-35B-A3B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1409.0314645053127,
+          "quality": 6.2,
+          "label": "Qwen3.5-35B-A3B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 6.2
       }
     },
     {
@@ -9535,11 +12333,20 @@
           "label": "Qwen3.5-397B-A17B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1463.2432326875241,
+          "quality": 7.3,
+          "label": "Qwen3.5-397B-A17B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.3
       }
     },
     {
@@ -9552,11 +12359,20 @@
           "label": "Qwen3.5-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1412.2516386262366,
+          "quality": 6.2,
+          "label": "Qwen3.5-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.6,
       "quality_by_kind": {
-        "chat": 6.6
+        "chat": 6.6,
+        "arena_coding": 6.2
       }
     },
     {
@@ -9569,11 +12385,20 @@
           "label": "Qwen3.5-Max-Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1486.6396415976508,
+          "quality": 7.7,
+          "label": "Qwen3.5-Max-Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.2,
       "quality_by_kind": {
-        "chat": 8.2
+        "chat": 8.2,
+        "arena_coding": 7.7
       }
     },
     {
@@ -9586,11 +12411,20 @@
           "label": "Qwen3.6-Max-Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1470.773837264798,
+          "quality": 7.4,
+          "label": "Qwen3.6-Max-Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.7,
       "quality_by_kind": {
-        "chat": 7.7
+        "chat": 7.7,
+        "arena_coding": 7.4
       }
     },
     {
@@ -9603,11 +12437,20 @@
           "label": "Qwen3.6-Plus",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1467.399221090309,
+          "quality": 7.3,
+          "label": "Qwen3.6-Plus",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.3
       }
     },
     {
@@ -9620,11 +12463,20 @@
           "label": "Qwen3.7-Max-Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1497.036965663474,
+          "quality": 7.9,
+          "label": "Qwen3.7-Max-Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.3,
       "quality_by_kind": {
-        "chat": 8.3
+        "chat": 8.3,
+        "arena_coding": 7.9
       }
     },
     {
@@ -9637,11 +12489,20 @@
           "label": "Qwen3.7-Plus",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1471.9904533618637,
+          "quality": 7.4,
+          "label": "Qwen3.7-Plus",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.9,
       "quality_by_kind": {
-        "chat": 7.9
+        "chat": 7.9,
+        "arena_coding": 7.4
       }
     },
     {
@@ -9654,11 +12515,20 @@
           "label": "Qwen3.8-27B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1481.7354401561709,
+          "quality": 7.6,
+          "label": "Qwen3.8-27B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.6
       }
     },
     {
@@ -9671,11 +12541,20 @@
           "label": "Qwen3.8-Max",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1503.0782058501202,
+          "quality": 8.1,
+          "label": "Qwen3.8-Max",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 8.6,
       "quality_by_kind": {
-        "chat": 8.6
+        "chat": 8.6,
+        "arena_coding": 8.1
       }
     },
     {
@@ -9696,12 +12575,21 @@
           "label": "Qwen3-Coder-480B-A35B-Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1412.4375373263279,
+          "quality": 6.2,
+          "label": "Qwen3-Coder-480B-A35B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.9,
       "quality_by_kind": {
         "coding": 3.9,
-        "chat": 5.7
+        "chat": 5.7,
+        "arena_coding": 6.2
       }
     },
     {
@@ -9714,11 +12602,20 @@
           "label": "Qwen3-Max-Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1455.7603858223672,
+          "quality": 7.1,
+          "label": "Qwen3-Max-Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.5,
       "quality_by_kind": {
-        "chat": 7.5
+        "chat": 7.5,
+        "arena_coding": 7.1
       }
     },
     {
@@ -9731,11 +12628,20 @@
           "label": "Qwen3-Next-80B-A3B-Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1440.3479617580056,
+          "quality": 6.8,
+          "label": "Qwen3-Next-80B-A3B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.8
       }
     },
     {
@@ -9748,11 +12654,20 @@
           "label": "Qwen3-Next-80B-A3B-Thinking",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1391.7007879902196,
+          "quality": 5.8,
+          "label": "Qwen3-Next-80B-A3B-Thinking",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6,
       "quality_by_kind": {
-        "chat": 6
+        "chat": 6,
+        "arena_coding": 5.8
       }
     },
     {
@@ -9765,11 +12680,20 @@
           "label": "Qwen3-VL-235B-A22B-Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1438.9001768113603,
+          "quality": 6.8,
+          "label": "Qwen3-VL-235B-A22B-Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.1,
       "quality_by_kind": {
-        "chat": 7.1
+        "chat": 7.1,
+        "arena_coding": 6.8
       }
     },
     {
@@ -9782,11 +12706,20 @@
           "label": "Qwen3-VL-235B-A22B-Thinking",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1425.6092764239415,
+          "quality": 6.5,
+          "label": "Qwen3-VL-235B-A22B-Thinking",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 6.5
       }
     },
     {
@@ -9815,12 +12748,21 @@
           "label": "Qwen/QwQ-32B-Preview",
           "date": "2024-11-29",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1332.6193822172033,
+          "quality": 4.7,
+          "label": "QwQ-32B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.1,
       "quality_by_kind": {
         "coding": 0.1,
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 4.7
       }
     },
     {
@@ -9867,11 +12809,20 @@
           "label": "Reka Core (20240904)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1229.9279011902872,
+          "quality": 2.6,
+          "label": "Reka Core (20240904)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 3.3,
       "quality_by_kind": {
-        "chat": 3.3
+        "chat": 3.3,
+        "arena_coding": 2.6
       }
     },
     {
@@ -9884,11 +12835,20 @@
           "label": "Reka Flash (20240904)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1189.8722139824904,
+          "quality": 1.8,
+          "label": "Reka Flash (20240904)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.6,
       "quality_by_kind": {
-        "chat": 2.6
+        "chat": 2.6,
+        "arena_coding": 1.8
       }
     },
     {
@@ -9901,11 +12861,20 @@
           "label": "Reka Flash 21B (Online, 20240226)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1164.3999515403757,
+          "quality": 1.3,
+          "label": "Reka Flash 21B (Online, 20240226)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.6,
       "quality_by_kind": {
-        "chat": 1.6
+        "chat": 1.6,
+        "arena_coding": 1.3
       }
     },
     {
@@ -9918,11 +12887,20 @@
           "label": "Ring-flash-2.0",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1366.0330196731695,
+          "quality": 5.3,
+          "label": "Ring-flash-2.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.2,
       "quality_by_kind": {
-        "chat": 5.2
+        "chat": 5.2,
+        "arena_coding": 5.3
       }
     },
     {
@@ -9935,11 +12913,20 @@
           "label": "RWKV-4 Raven 14B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 927.7505371406885,
+          "quality": 0,
+          "label": "RWKV-4 Raven 14B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -9952,11 +12939,20 @@
           "label": "SmolLM2 1.7B Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1047.7395214972773,
+          "quality": 0,
+          "label": "SmolLM2 1.7B Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -9969,11 +12965,20 @@
           "label": "Snowflake Arctic Instruct",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1089.3122122502955,
+          "quality": 0,
+          "label": "Snowflake Arctic Instruct",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -9994,11 +12999,20 @@
           "label": "upstage/SOLAR-10.7B-Instruct-v1.0",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1066.6866049189205,
+          "quality": 0,
+          "label": "SOLAR 10.7B Instruct v1.0",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.7,
       "quality_by_kind": {
-        "chat": 0.7
+        "chat": 0.7,
+        "arena_coding": 0
       }
     },
     {
@@ -10045,11 +13059,20 @@
           "label": "Solar Pro 4",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1435.3075741156097,
+          "quality": 6.7,
+          "label": "Solar Pro 4",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.4,
       "quality_by_kind": {
-        "chat": 6.4
+        "chat": 6.4,
+        "arena_coding": 6.7
       }
     },
     {
@@ -10062,11 +13085,20 @@
           "label": "StableLM Tuned Alpha 7B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 885.9184602671526,
+          "quality": 0,
+          "label": "StableLM Tuned Alpha 7B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10079,11 +13111,20 @@
           "label": "Starling LM 7B Alpha",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1097.4064100760181,
+          "quality": 0,
+          "label": "Starling LM 7B Alpha",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.2,
       "quality_by_kind": {
-        "chat": 0.2
+        "chat": 0.2,
+        "arena_coding": 0
       }
     },
     {
@@ -10096,11 +13137,20 @@
           "label": "Starling LM 7B Beta",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1142.5625778361773,
+          "quality": 0.9,
+          "label": "Starling LM 7B Beta",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.7,
       "quality_by_kind": {
-        "chat": 0.7
+        "chat": 0.7,
+        "arena_coding": 0.9
       }
     },
     {
@@ -10113,11 +13163,20 @@
           "label": "Step-1o Turbo (202506)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1339.5495497685104,
+          "quality": 4.8,
+          "label": "Step-1o Turbo (202506)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.2,
       "quality_by_kind": {
-        "chat": 5.2
+        "chat": 5.2,
+        "arena_coding": 4.8
       }
     },
     {
@@ -10130,11 +13189,20 @@
           "label": "Step-2 16K Exp (202412)",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1316.1072852189718,
+          "quality": 4.3,
+          "label": "Step-2 16K Exp (202412)",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 4.9,
       "quality_by_kind": {
-        "chat": 4.9
+        "chat": 4.9,
+        "arena_coding": 4.3
       }
     },
     {
@@ -10147,11 +13215,20 @@
           "label": "Step-3",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1366.5898455002844,
+          "quality": 5.3,
+          "label": "Step-3",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.6,
       "quality_by_kind": {
-        "chat": 5.6
+        "chat": 5.6,
+        "arena_coding": 5.3
       }
     },
     {
@@ -10164,11 +13241,20 @@
           "label": "Step-3.5-Flash",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1434.9029597665165,
+          "quality": 6.7,
+          "label": "Step-3.5-Flash",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 6.7,
       "quality_by_kind": {
-        "chat": 6.7
+        "chat": 6.7,
+        "arena_coding": 6.7
       }
     },
     {
@@ -10181,11 +13267,20 @@
           "label": "Step 5 Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1480.3838526827865,
+          "quality": 7.6,
+          "label": "Step 5 Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 7.6,
       "quality_by_kind": {
-        "chat": 7.6
+        "chat": 7.6,
+        "arena_coding": 7.6
       }
     },
     {
@@ -10198,11 +13293,20 @@
           "label": "StripedHyena Nous 7B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1000.9567750581782,
+          "quality": 0,
+          "label": "StripedHyena Nous 7B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10232,11 +13336,20 @@
           "label": "Trinity Large Preview",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1381.3092432551907,
+          "quality": 5.6,
+          "label": "Trinity Large Preview",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.3,
       "quality_by_kind": {
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.6
       }
     },
     {
@@ -10249,11 +13362,20 @@
           "label": "Trinity Large Thinking",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1356.6951761249866,
+          "quality": 5.1,
+          "label": "Trinity Large Thinking",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 5.3,
       "quality_by_kind": {
-        "chat": 5.3
+        "chat": 5.3,
+        "arena_coding": 5.1
       }
     },
     {
@@ -10266,11 +13388,20 @@
           "label": "Tulu 2 DPO 70B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1116.0766898757265,
+          "quality": 0.3,
+          "label": "Tulu 2 DPO 70B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.5,
       "quality_by_kind": {
-        "chat": 0.5
+        "chat": 0.5,
+        "arena_coding": 0.3
       }
     },
     {
@@ -10300,11 +13431,20 @@
           "label": "Vicuna 13B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1040.5549643660142,
+          "quality": 0,
+          "label": "Vicuna 13B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10317,11 +13457,20 @@
           "label": "Vicuna 33B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1078.1440696129926,
+          "quality": 0,
+          "label": "Vicuna 33B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.1,
       "quality_by_kind": {
-        "chat": 0.1
+        "chat": 0.1,
+        "arena_coding": 0
       }
     },
     {
@@ -10334,11 +13483,20 @@
           "label": "Vicuna 7B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1009.9244197614312,
+          "quality": 0,
+          "label": "Vicuna 7B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10351,11 +13509,20 @@
           "label": "WizardLM 13B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1034.7771943421776,
+          "quality": 0,
+          "label": "WizardLM 13B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10368,11 +13535,20 @@
           "label": "WizardLM 70B",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1081.0524523456656,
+          "quality": 0,
+          "label": "WizardLM 70B",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0.4,
       "quality_by_kind": {
-        "chat": 0.4
+        "chat": 0.4,
+        "arena_coding": 0
       }
     },
     {
@@ -10427,11 +13603,20 @@
           "label": "01-ai/Yi-1.5-34B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1169.1784170489295,
+          "quality": 1.4,
+          "label": "Yi 1.5 34B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 2.7,
       "quality_by_kind": {
-        "chat": 2.7
+        "chat": 2.7,
+        "arena_coding": 1.4
       }
     },
     {
@@ -10605,11 +13790,20 @@
           "label": "01-ai/Yi-34B-Chat",
           "date": "2024-06-12",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1111.6605422702962,
+          "quality": 0.2,
+          "label": "Yi 34B Chat",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1.4,
       "quality_by_kind": {
-        "chat": 1.4
+        "chat": 1.4,
+        "arena_coding": 0.2
       }
     },
     {
@@ -10732,12 +13926,21 @@
           "label": "Yi Lightning",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1312.266215594864,
+          "quality": 4.2,
+          "label": "Yi Lightning",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
         "coding": 0,
-        "chat": 4.5
+        "chat": 4.5,
+        "arena_coding": 4.2
       }
     },
     {
@@ -10750,11 +13953,20 @@
           "label": "Zephyr 7B Alpha",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1052.6495536380373,
+          "quality": 0,
+          "label": "Zephyr 7B Alpha",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10767,11 +13979,20 @@
           "label": "Zephyr 7B Beta",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1044.5008794282896,
+          "quality": 0,
+          "label": "Zephyr 7B Beta",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 0,
       "quality_by_kind": {
-        "chat": 0
+        "chat": 0,
+        "arena_coding": 0
       }
     },
     {
@@ -10784,11 +14005,20 @@
           "label": "Zephyr ORPO 141B A35B v0.1",
           "date": "2026-12-15",
           "fetched": "2026-12-16"
+        },
+        {
+          "source": "lmarena-text-coding",
+          "raw": 1129.1169159285532,
+          "quality": 0.6,
+          "label": "Zephyr ORPO 141B A35B v0.1",
+          "date": "2026-12-24",
+          "fetched": "2026-12-27"
         }
       ],
       "quality": 1,
       "quality_by_kind": {
-        "chat": 1
+        "chat": 1,
+        "arena_coding": 0.6
       }
     }
   ]

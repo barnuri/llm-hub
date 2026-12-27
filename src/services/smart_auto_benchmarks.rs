@@ -13,6 +13,8 @@ pub enum BenchKind {
     Coding,
     /// Chat and general use: the `LMArena` text rating and the AA index.
     Chat,
+    /// The `LMArena` coding-category rating alone. It ranks local coding agents, never routes.
+    ArenaCoding,
 }
 
 /// The sourced qualities of one model, 0 to 10 each. `overall` is the coding value, or the chat
@@ -22,6 +24,7 @@ struct SourcedQuality {
     overall: f64,
     coding: Option<f64>,
     chat: Option<f64>,
+    arena_coding: Option<f64>,
 }
 
 /// File name of an override of the embedded benchmarks, kept in the data directory.
@@ -77,6 +80,7 @@ impl SmartAutoBenchmarks {
         match kind {
             BenchKind::Coding => quality.coding,
             BenchKind::Chat => quality.chat,
+            BenchKind::ArenaCoding => quality.arena_coding,
         }
     }
 
@@ -274,6 +278,7 @@ impl SmartAutoBenchmarks {
                         } else {
                             (Some(overall), None)
                         };
+                        let arena_coding = kind("arena_coding");
                         let sourced =
                             model
                                 .get("scores")
@@ -294,6 +299,7 @@ impl SmartAutoBenchmarks {
                                     overall,
                                     coding,
                                     chat,
+                                    arena_coding,
                                 },
                             )
                         })
@@ -456,18 +462,25 @@ mod tests {
     #[test]
     fn kinds_read_their_own_quality() {
         let data = r#"{"models":[
-            {"key":"both","quality":6,"quality_by_kind":{"coding":6,"chat":8},"scores":[{"source":"s","fetched":"d"}]},
+            {"key":"both","quality":6,"quality_by_kind":{"coding":6,"chat":8,"arena_coding":5},"scores":[{"source":"s","fetched":"d"}]},
             {"key":"chat-only","quality":9,"quality_by_kind":{"chat":9},"scores":[{"source":"s","fetched":"d"}]},
             {"key":"legacy","quality":4,"scores":[{"source":"s","fetched":"d"}]}
         ]}"#;
         let table = SmartAutoBenchmarks::parse(data);
         let both = table["both"];
         assert_eq!((both.coding, both.chat), (Some(6.0), Some(8.0)));
+        assert_eq!(both.arena_coding, Some(5.0));
         let chat_only = table["chat-only"];
         assert_eq!((chat_only.coding, chat_only.chat), (None, Some(9.0)));
         assert!((chat_only.overall - 9.0).abs() < 1e-9);
         let legacy = table["legacy"];
         assert_eq!((legacy.coding, legacy.chat), (Some(4.0), None));
+    }
+
+    #[test]
+    fn the_embedded_file_has_coding_arena_scores() {
+        let arena = SmartAutoBenchmarks::quality_for("qwen/qwen3-32b", BenchKind::ArenaCoding);
+        assert!(arena.is_some());
     }
 
     #[test]

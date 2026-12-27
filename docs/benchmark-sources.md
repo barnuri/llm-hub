@@ -11,6 +11,7 @@ is ever invented.
 | Aider polyglot | <https://aider.chat/docs/leaderboards/> | Share of 225 exercises in 6 languages solved with edits | coding (2) | public YAML on GitHub, no key |
 | Artificial Analysis Intelligence Index | <https://artificialanalysis.ai/leaderboards/models> | Blend of 10 evaluations | coding (2), chat (1) | official free API, optional key |
 | LMArena text, overall | <https://arena.ai/leaderboard> | Human preference votes (Elo rating) | chat (3) | public Hugging Face dataset, no key |
+| LMArena text, coding | <https://arena.ai/leaderboard> | Human preference votes on coding prompts | arena_coding (1): local coding-agent picks only, never routing | public Hugging Face dataset, no key |
 | Hugging Face Open LLM Leaderboard v2 | <https://huggingface.co/spaces/open-llm-leaderboard/open_llm_leaderboard> | Average of 6 evaluations | chat (1) | public Hugging Face dataset, optional `HF_TOKEN` |
 | BridgeBench overall | <https://www.bridgebench.ai/leaderboard> | Coding benchmark rating | coding (2) | user export file |
 
@@ -63,7 +64,7 @@ index any more, so its Intelligence Index is used.
 ## LMArena
 
 Licence: CC-BY-4.0, credit LMArena. Read from the public Hugging Face dataset `lmarena-ai/leaderboard-dataset` (CC-BY-4.0), config
-`text`, split `latest`, category `overall`, through the datasets-server `/filter` API. The
+`text`, split `latest`, categories `overall` and `coding`, through the datasets-server `/filter` API. The
 arena site itself is never fetched.
 
 ## BridgeBench

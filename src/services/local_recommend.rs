@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::smart_auto_benchmarks::SmartAutoBenchmarks;
+use super::smart_auto_benchmarks::{BenchKind, SmartAutoBenchmarks};
 
 pub mod cli;
 pub mod machine;
@@ -20,7 +20,6 @@ const MIN_PARAMS_B: f64 = 7.0;
 const OVERHEAD_GB: f64 = 1.0;
 const DISK_RESERVE_GB: f64 = 10.0;
 const USABLE_TPS: f64 = 8.0;
-const CHAT_ONLY_PENALTY: f64 = 3.0;
 const EXCLUDED: [&str; 6] = ["vl", "guard", "embed", "vision", "ocr", "tts"];
 
 /// Memory bandwidth assumptions for the speed estimate, in GB/s.
@@ -85,19 +84,40 @@ impl SpeedClass {
     }
 }
 
-/// One ranked model with its best quantization for the machine.
+/// One fitting model with its best quantization for the machine.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Recommendation {
     pub key: String,
     pub quant: &'static str,
     pub params_b: f64,
     pub size_gb: f64,
-    pub quality: f64,
-    pub chat_only: bool,
-    pub score: f64,
+    /// The `LMArena` coding score, 0 to 10.
+    pub agent_quality: Option<f64>,
+    /// The chat score, else the coding benchmark score, 0 to 10.
+    pub chat_quality: Option<f64>,
+    pub good_for: &'static str,
     pub placement: Placement,
     pub tokens_per_second: f64,
     pub speed: SpeedClass,
+}
+
+impl Recommendation {
+    /// A coding agent needs a coding arena score and at least a usable speed.
+    #[must_use]
+    pub fn is_coding_agent(&self) -> bool {
+        self.agent_quality.is_some() && matches!(self.speed, SpeedClass::Fast | SpeedClass::Usable)
+    }
+}
+
+/// The two ranked lists for a machine.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Suggestions {
+    /// Ranked by the coding arena score.
+    pub coding_agent: Vec<Recommendation>,
+    /// Why `coding_agent` is empty and what to try.
+    pub coding_agent_note: Option<String>,
+    /// Chat and simple tasks, ranked by the chat score.
+    pub models: Vec<Recommendation>,
 }
 
 /// Ranks local models that fit a machine.
@@ -167,7 +187,98 @@ impl LocalRecommend {
         bandwidth.efficiency / seconds
     }
 
-    /// Every fitting model, best first: highest quality, then fastest. The best quantization
+    /// Both lists, at most `limit` rows each. `include_too_slow` keeps too-slow chat rows.
+    #[must_use]
+    pub fn suggest(
+        machine: &Machine,
+        bandwidth: Bandwidth,
+        limit: usize,
+        include_too_slow: bool,
+    ) -> Suggestions {
+        let fitting = Self::rank(machine, bandwidth);
+        let coding_agent: Vec<_> = Self::best_first(&fitting, |row| {
+            row.agent_quality.filter(|_| row.is_coding_agent())
+        })
+        .into_iter()
+        .take(limit)
+        .collect();
+        let coding_agent_note = (!fitting.iter().any(Recommendation::is_coding_agent))
+            .then(|| Self::no_agent_note(&fitting, machine, bandwidth));
+        let models = Self::best_first(&fitting, |row| {
+            row.chat_quality
+                .filter(|_| include_too_slow || row.speed != SpeedClass::TooSlow)
+        })
+        .into_iter()
+        .take(limit)
+        .collect();
+        Suggestions {
+            coding_agent,
+            coding_agent_note,
+            models,
+        }
+    }
+
+    /// The rows that have a score, highest first, then fastest.
+    fn best_first(
+        rows: &[Recommendation],
+        score: impl Fn(&Recommendation) -> Option<f64>,
+    ) -> Vec<Recommendation> {
+        let mut scored: Vec<_> = rows
+            .iter()
+            .filter_map(|row| Some((score(row)?, row)))
+            .collect();
+        scored.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then(b.1.tokens_per_second.total_cmp(&a.1.tokens_per_second))
+                .then(a.1.key.cmp(&b.1.key))
+        });
+        scored.into_iter().map(|(_, row)| row.clone()).collect()
+    }
+
+    /// Names what stops every model from being a coding agent here: disk, memory, score or speed.
+    fn no_agent_note(
+        fitting: &[Recommendation],
+        machine: &Machine,
+        bandwidth: Bandwidth,
+    ) -> String {
+        let lead = "No model fits this machine as a coding agent";
+        let remote = "or use a hosted model for agent work";
+        if let Some(disk) = machine.disk_gb {
+            let unlimited = Machine {
+                disk_gb: None,
+                ..*machine
+            };
+            if Self::rank(&unlimited, bandwidth)
+                .iter()
+                .any(Recommendation::is_coding_agent)
+            {
+                return format!(
+                    "{lead}: not enough free disk ({disk:.0} GB, {DISK_RESERVE_GB:.0} GB stays free). Free some disk, {remote}."
+                );
+            }
+        }
+        if fitting.is_empty() {
+            return format!(
+                "{lead}: no model of {MIN_PARAMS_B:.0}B or more fits in memory ({:.0} GB RAM, {:.0} GB VRAM) and disk. Try a machine with more memory, {remote}.",
+                machine.ram_gb, machine.vram_gb
+            );
+        }
+        let fastest = fitting
+            .iter()
+            .filter(|row| row.agent_quality.is_some())
+            .max_by(|a, b| a.tokens_per_second.total_cmp(&b.tokens_per_second));
+        match fastest {
+            Some(row) => format!(
+                "{lead}: speed. None with a coding score reaches {USABLE_TPS:.0} tokens per second (fastest: {} at about {:.1}). Try more GPU or unified memory, {remote}.",
+                row.key, row.tokens_per_second
+            ),
+            None => format!(
+                "{lead}: none of the models that fit has a coding score. Try a machine with more memory, {remote}."
+            ),
+        }
+    }
+
+    /// Every fitting model in key order. The best quantization
     /// of a model is the largest one that fits memory and disk and runs at 8 tokens per second or more, else the smallest that fits.
     #[must_use]
     pub fn rank(machine: &Machine, bandwidth: Bandwidth) -> Vec<Recommendation> {
@@ -176,12 +287,11 @@ impl LocalRecommend {
             let Some(params) = Self::parameters(key).filter(|p| *p >= MIN_PARAMS_B) else {
                 continue;
             };
-            let Some((quality, chat_only)) = coding
-                .map(|q| (q, false))
-                .or_else(|| chat.map(|q| (q, true)))
-            else {
+            let agent_quality = SmartAutoBenchmarks::quality_for(key, BenchKind::ArenaCoding);
+            let chat_quality = chat.or(coding);
+            if agent_quality.is_none() && chat_quality.is_none() {
                 continue;
-            };
+            }
             let active = Self::active_parameters(key, params) / params;
             let fits: Vec<_> = QUANTS
                 .iter()
@@ -206,30 +316,23 @@ impl LocalRecommend {
             let Some((quant, size_gb, placement, tokens_per_second)) = pick else {
                 continue;
             };
-            let score = if chat_only {
-                quality - CHAT_ONLY_PENALTY
-            } else {
-                quality
-            };
-            out.push(Recommendation {
+            let mut row = Recommendation {
                 key: key.to_owned(),
                 quant,
                 params_b: params,
                 size_gb,
-                quality,
-                chat_only,
-                score,
+                agent_quality,
+                chat_quality,
+                good_for: "chat and simple tasks",
                 placement,
                 tokens_per_second,
                 speed: SpeedClass::of(tokens_per_second),
-            });
+            };
+            if row.is_coding_agent() {
+                row.good_for = "coding agent and chat";
+            }
+            out.push(row);
         }
-        out.sort_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then(b.tokens_per_second.total_cmp(&a.tokens_per_second))
-                .then(a.key.cmp(&b.key))
-        });
         out
     }
 }
@@ -303,16 +406,103 @@ mod tests {
     }
 
     #[test]
-    fn rank_only_returns_fitting_models_best_first() {
+    fn rank_only_returns_fitting_models() {
         let ranked = LocalRecommend::rank(&pc(), Bandwidth::default());
         assert!(!ranked.is_empty());
-        for pair in ranked.windows(2) {
-            assert!(pair[0].score >= pair[1].score);
-        }
         for row in &ranked {
             assert!(row.params_b >= MIN_PARAMS_B);
             assert!(row.size_gb <= 70.0 - DISK_RESERVE_GB);
         }
+    }
+
+    fn mac() -> Machine {
+        Machine {
+            ram_gb: 128.0,
+            vram_gb: 96.0,
+            unified: true,
+            disk_gb: None,
+            cpus: 16,
+        }
+    }
+
+    #[test]
+    fn each_list_is_ranked_by_its_own_score() {
+        let out = LocalRecommend::suggest(&mac(), Bandwidth::default(), 8, false);
+        assert!(!out.coding_agent.is_empty() && out.coding_agent.len() <= 8);
+        assert!(out.coding_agent_note.is_none());
+        assert!(
+            out.coding_agent
+                .windows(2)
+                .all(|pair| pair[0].agent_quality >= pair[1].agent_quality)
+        );
+        assert!(
+            out.coding_agent
+                .iter()
+                .all(|row| row.is_coding_agent() && row.good_for == "coding agent and chat")
+        );
+        assert!(
+            out.models
+                .windows(2)
+                .all(|pair| pair[0].chat_quality >= pair[1].chat_quality)
+        );
+        assert!(
+            out.models
+                .iter()
+                .all(|row| row.speed != SpeedClass::TooSlow)
+        );
+    }
+
+    fn note(machine: &Machine, bandwidth: Bandwidth) -> String {
+        let out = LocalRecommend::suggest(machine, bandwidth, 8, false);
+        assert!(out.coding_agent.is_empty());
+        out.coding_agent_note.unwrap()
+    }
+
+    #[test]
+    fn a_machine_without_memory_says_why_no_agent_fits() {
+        let tiny = Machine {
+            ram_gb: 8.0,
+            vram_gb: 0.0,
+            disk_gb: None,
+            ..pc()
+        };
+        let text = note(&tiny, Bandwidth::default());
+        assert!(text.starts_with("No model fits this machine as a coding agent"));
+        assert!(text.contains("memory") && text.contains("hosted model"));
+    }
+
+    #[test]
+    fn a_full_disk_is_named_as_the_reason() {
+        let full = Machine {
+            disk_gb: Some(11.0),
+            ..mac()
+        };
+        assert!(note(&full, Bandwidth::default()).contains("free disk"));
+    }
+
+    #[test]
+    fn a_slow_machine_is_told_about_speed() {
+        let slow = Bandwidth {
+            gpu: 1.0,
+            ram: 1.0,
+            efficiency: 0.5,
+        };
+        let text = note(&mac(), slow);
+        assert!(text.contains("speed") && text.contains("fastest:"));
+    }
+
+    #[test]
+    fn fitting_models_without_a_coding_score_are_named_as_the_reason() {
+        let unscored = Recommendation {
+            agent_quality: None,
+            ..LocalRecommend::rank(&pc(), Bandwidth::default())[0].clone()
+        };
+        let machine = Machine {
+            disk_gb: None,
+            ..pc()
+        };
+        let text = LocalRecommend::no_agent_note(&[unscored], &machine, Bandwidth::default());
+        assert!(text.contains("has a coding score"));
     }
 
     #[test]

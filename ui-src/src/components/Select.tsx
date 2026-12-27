@@ -1,10 +1,13 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
+import { ModelIcon } from "./ModelIcon";
 import "./Select.css";
 
 export interface SelectOption {
   readonly value: string;
   readonly label: string;
+  /** When set, the option shows this model's vendor icon. */
+  readonly modelId?: string;
 }
 
 interface SelectProps {
@@ -38,6 +41,7 @@ export function Select({
   const listId = useId();
   const selectedIndex = options.findIndex((option) => option.value === value);
   const label = options[selectedIndex]?.label ?? placeholder;
+  const selectedModel = options[selectedIndex]?.modelId;
 
   useEffect(() => {
     if (!open) {
@@ -134,7 +138,10 @@ export function Select({
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={handleKey}
       >
-        <span className="select-label">{label}</span>
+        <span className="select-label model-inline">
+          {selectedModel ? <ModelIcon id={selectedModel} /> : null}
+          {label}
+        </span>
         <svg className="select-chevron" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M4 6.5 8 10.5 12 6.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
@@ -158,7 +165,10 @@ export function Select({
               onPointerEnter={() => setActive(index)}
               onClick={() => choose(index)}
             >
-              <span className="select-option-label">{option.label}</span>
+              <span className="select-option-label model-inline">
+                {option.modelId ? <ModelIcon id={option.modelId} /> : null}
+                {option.label}
+              </span>
               {index === selectedIndex ? (
                 <svg className="select-check" viewBox="0 0 16 16" aria-hidden="true">
                   <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />

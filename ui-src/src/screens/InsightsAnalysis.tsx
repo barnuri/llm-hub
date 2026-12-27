@@ -98,7 +98,7 @@ export function InsightsAnalysis({ query }: { readonly query: string }) {
         <Select
           ariaLabel="Model for the analysis"
           value={model}
-          options={models.candidates.map((candidate) => ({ value: candidate.model, label: optionLabel(candidate) }))}
+          options={models.candidates.map((candidate) => ({ value: candidate.model, label: optionLabel(candidate), modelId: candidate.model }))}
           onChange={setModel}
           className="insights-analysis-model"
         />

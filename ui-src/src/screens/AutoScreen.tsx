@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { KpiCard } from "../components/KpiCard";
 import { MixTable, type MixRow } from "../components/MixTable";
+import { ModelIcon } from "../components/ModelIcon";
 import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
 import { Pill, type PillTone } from "../components/Pill";
@@ -152,7 +153,7 @@ export function AutoScreen({ models }: { readonly models: readonly HubModel[] })
         <div className="auto-tier-guide">
           {models.filter((model) => model.auto_tier !== undefined).map((model) => (
             <article className="auto-tier-row" key={model.id}>
-              <div className="auto-tier-name">{model.display_name ?? model.id}</div>
+              <div className="auto-tier-name model-inline"><ModelIcon id={model.id} />{model.display_name ?? model.id}</div>
               <p>{model.description}</p>
             </article>
           ))}
@@ -207,7 +208,9 @@ export function AutoScreen({ models }: { readonly models: readonly HubModel[] })
             <MixTable
               labelHeading="Model"
               countHeading="Turns"
-              rows={mixRows(rows, (row) => row.model, MODEL_MIX_ROWS)}
+              rows={mixRows(rows, (row) => row.model, MODEL_MIX_ROWS).map((mix) =>
+                rows.some((row) => row.model === mix.key) ? { ...mix, modelId: mix.key } : mix,
+              )}
             />
           </Panel>
         </div>
