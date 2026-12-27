@@ -49,8 +49,7 @@ impl Extension for UpstreamLimits {
             BodyHint::OutOfCredits(message) => {
                 let reason = format!("out of credits: {message}");
                 ctx.state_mut().insert(AttemptNote(reason.clone()));
-                // No balance or plan: cool the profile for the longest cooldown, not until the next request.
-                let wait = is_entitlement(&reason).then_some(HINT_CAP);
+                let wait = wait.or_else(|| is_entitlement(&reason).then_some(HINT_CAP));
                 ctx.state_mut().insert(CooldownHint {
                     scope: CooldownScope::Profile,
                     wait,
