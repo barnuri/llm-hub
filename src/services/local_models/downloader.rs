@@ -4,9 +4,11 @@ use std::fmt;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bytes::Bytes;
 use futures_util::StreamExt;
 use reqwest::header::{CONTENT_RANGE, RANGE};
 use reqwest::{Response, StatusCode};
@@ -23,6 +25,15 @@ pub const DISK_RESERVE_BYTES: u64 = 10 * 1_073_741_824;
 
 /// How long a transfer may stay silent before it fails.
 const STALL_TIMEOUT: Duration = Duration::from_mins(1);
+
+/// Size of one range request of a parallel transfer. The window holds these in memory.
+const CHUNK_BYTES: u64 = 16 << 20;
+
+/// Range requests one file runs at the same time.
+const CONNECTIONS: usize = 8;
+
+/// Tries of one range request before the download fails.
+const CHUNK_TRIES: u32 = 3;
 
 /// One file to download.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -114,6 +125,7 @@ pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
 pub struct Downloader {
     client: reqwest::Client,
     free_disk: fn(&Path) -> Option<u64>,
+    chunk_bytes: u64,
 }
 
 impl Downloader {
@@ -132,7 +144,11 @@ impl Downloader {
             .connect_timeout(STALL_TIMEOUT)
             .read_timeout(STALL_TIMEOUT)
             .build()?;
-        Ok(Self { client, free_disk })
+        Ok(Self {
+            client,
+            free_disk,
+            chunk_bytes: CHUNK_BYTES,
+        })
     }
 
     /// Checks that `remaining` bytes plus the reserve fit on the disk of `dir`. An unknown free
@@ -181,7 +197,11 @@ impl Downloader {
         }
         if have > 0 && spec.size == Some(have) {
             progress(have, spec.size);
-        } else {
+        } else if !self
+            .fetch_parallel(&mut file, have, spec, token, progress, stop)
+            .await?
+        {
+            let have = file.metadata().await?.len();
             self.fetch(&mut file, have, spec, token, progress, stop)
                 .await?;
         }
@@ -200,6 +220,48 @@ impl Downloader {
         };
         tokio::fs::rename(&part, &spec.dest).await?;
         Ok(Outcome::Downloaded)
+    }
+
+    /// Fetches ranges side by side and appends them in order, so the part length stays the
+    /// resume offset. Returns false when one stream has to do the transfer.
+    async fn fetch_parallel(
+        &self,
+        file: &mut tokio::fs::File,
+        mut have: u64,
+        spec: &FileSpec,
+        token: Option<&str>,
+        progress: Progress<'_>,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<bool, DownloadError> {
+        let Some(size) = spec.size.filter(|size| size - have > self.chunk_bytes) else {
+            return Ok(false);
+        };
+        if let Some(dir) = spec.dest.parent() {
+            self.preflight(dir, size - have)?;
+        }
+        let stride = usize::try_from(self.chunk_bytes).unwrap_or(usize::MAX);
+        let requests = (have..size).step_by(stride).map(|start| {
+            fetch_chunk(
+                self.client.clone(),
+                spec.url.clone(),
+                token.map(str::to_owned),
+                start..size.min(start + self.chunk_bytes),
+            )
+        });
+        let mut chunks = futures_util::stream::iter(requests).buffered(CONNECTIONS);
+        file.seek(SeekFrom::Start(have)).await?;
+        progress(have, spec.size);
+        while let Some(chunk) = stoppable(stop, chunks.next()).await? {
+            let Some(chunk) = chunk? else {
+                return Ok(false);
+            };
+            file.write_all(&chunk).await?;
+            // A flush ends the pending write, so no write runs after this function returns.
+            file.flush().await?;
+            have += chunk.len() as u64;
+            progress(have, spec.size);
+        }
+        Ok(true)
     }
 
     async fn fetch(
@@ -261,6 +323,55 @@ impl Downloader {
             _ => Ok(()),
         }
     }
+}
+
+/// One range of a file, tried again after a transport error. `None` means the server ignores
+/// ranges.
+async fn fetch_chunk(
+    client: reqwest::Client,
+    url: String,
+    token: Option<String>,
+    range: Range<u64>,
+) -> Result<Option<Bytes>, DownloadError> {
+    let mut tries = 1;
+    loop {
+        let result = request_chunk(&client, &url, token.as_deref(), &range).await;
+        match result {
+            Err(DownloadError::Http(_) | DownloadError::Incomplete { .. })
+                if tries < CHUNK_TRIES =>
+            {
+                tries += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
+async fn request_chunk(
+    client: &reqwest::Client,
+    url: &str,
+    token: Option<&str>,
+    range: &Range<u64>,
+) -> Result<Option<Bytes>, DownloadError> {
+    let mut request = client
+        .get(url)
+        .header(RANGE, format!("bytes={}-{}", range.start, range.end - 1));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await?;
+    match response.status() {
+        StatusCode::PARTIAL_CONTENT if range_start(&response) == Some(range.start) => {}
+        StatusCode::PARTIAL_CONTENT => return Err(DownloadError::BadRange),
+        status if status.is_success() => return Ok(None),
+        status => return Err(DownloadError::Status(status)),
+    }
+    let body = response.bytes().await?;
+    let (got, expected) = (body.len() as u64, range.end - range.start);
+    if got != expected {
+        return Err(DownloadError::Incomplete { got, expected });
+    }
+    Ok(Some(body))
 }
 
 async fn write_body(
@@ -389,6 +500,8 @@ fn unsatisfied_length(response: &Response) -> Option<u64> {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
     use wiremock::matchers::{header, method, path};
@@ -453,6 +566,81 @@ pub(super) mod tests {
     async fn run(spec: &FileSpec) -> Result<Outcome, DownloadError> {
         let (_tx, mut rx) = watch::channel(false);
         downloader().download(spec, None, &|_, _| {}, &mut rx).await
+    }
+
+    /// Serves `BODY` by range, and answers `short` requests with a cut body first.
+    async fn ranged(short: usize) -> MockServer {
+        let left = AtomicUsize::new(short);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(move |request: &Request| {
+                let value = request.headers.get("range").unwrap().to_str().unwrap();
+                let (start, end) = value["bytes=".len()..].split_once('-').unwrap();
+                let start: usize = start.parse().unwrap();
+                let mut end = end.parse::<usize>().unwrap() + 1;
+                let range = format!("bytes {start}-{}/{}", end - 1, BODY.len());
+                if left
+                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                    .is_ok()
+                {
+                    end -= 1;
+                }
+                ResponseTemplate::new(206)
+                    .insert_header("content-range", range.as_str())
+                    .set_body_bytes(&BODY[start..end])
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn run_chunked(spec: &FileSpec) -> Result<Outcome, DownloadError> {
+        let (_tx, mut rx) = watch::channel(false);
+        let mut downloader = downloader();
+        downloader.chunk_bytes = 3;
+        downloader
+            .download(spec, Some("secret"), &|_, _| {}, &mut rx)
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_large_file_resumes_in_parallel_ranges_and_retries_a_short_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = ranged(1).await;
+        let spec = spec(dir.path(), server.uri());
+        part_with(&spec, &BODY[..2]);
+        assert_eq!(run_chunked(&spec).await.unwrap(), Outcome::Downloaded);
+        assert_eq!(std::fs::read(&spec.dest).unwrap(), BODY);
+        let requests = requests(&server).await;
+        assert_eq!(requests.len(), 4);
+        for request in requests {
+            assert_eq!(request.headers["authorization"], "Bearer secret");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_range_that_stays_short_or_fails_ends_the_download() {
+        let dir = tempfile::tempdir().unwrap();
+        let short = ranged(usize::MAX).await;
+        let failed = server(ResponseTemplate::new(404)).await;
+        let spec_short = spec(dir.path(), short.uri());
+        assert!(matches!(
+            run_chunked(&spec_short).await,
+            Err(DownloadError::Incomplete { .. })
+        ));
+        assert!(matches!(
+            run_chunked(&spec(dir.path(), failed.uri())).await,
+            Err(DownloadError::Status(StatusCode::NOT_FOUND))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_ranges_gets_one_stream() {
+        let dir = tempfile::tempdir().unwrap();
+        let server = server(ResponseTemplate::new(200).set_body_bytes(BODY)).await;
+        let spec = spec(dir.path(), server.uri());
+        assert_eq!(run_chunked(&spec).await.unwrap(), Outcome::Downloaded);
+        assert_eq!(std::fs::read(&spec.dest).unwrap(), BODY);
     }
 
     async fn requests(server: &MockServer) -> Vec<Request> {
