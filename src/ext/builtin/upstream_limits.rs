@@ -91,7 +91,14 @@ mod tests {
     use crate::ext::{Api, ResponseTarget};
 
     fn run(status: u16, body: Option<Value>) -> (bool, ResponseFlow, Extensions) {
-        let mut headers = HeaderMap::new();
+        run_with_headers(status, body, HeaderMap::new())
+    }
+
+    fn run_with_headers(
+        status: u16,
+        body: Option<Value>,
+        mut headers: HeaderMap,
+    ) -> (bool, ResponseFlow, Extensions) {
         let mut state = Extensions::new();
         let target = ResponseTarget {
             profile: "openai",
@@ -108,6 +115,32 @@ mod tests {
         let flow = UpstreamLimits.on_response(&mut ctx);
         drop(ctx);
         (wants, flow, state)
+    }
+
+    #[test]
+    fn credit_cooldown_prefers_the_upstream_reset_over_both_fallbacks() {
+        for (status, message) in [(402, "Payment required"), (429, "Insufficient balance")] {
+            let mut headers = HeaderMap::new();
+            headers.insert("retry-after", "120".parse().unwrap());
+            let body = json!({"error": {"message": message}});
+            let (_, flow, state) = run_with_headers(status, Some(body), headers);
+
+            assert_eq!(flow, ResponseFlow::RetryNext);
+            let hint = state.get::<CooldownHint>().unwrap();
+            assert_eq!(hint.scope, CooldownScope::Profile);
+            assert_eq!(hint.wait, Some(Duration::from_secs(120)), "HTTP {status}");
+        }
+    }
+
+    #[test]
+    fn invalid_credit_reset_defers_to_the_configured_cooldown() {
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", "soon".parse().unwrap());
+        let body = json!({"error": {"message": "Payment required"}});
+        let (_, _, state) = run_with_headers(402, Some(body), headers);
+
+        let hint = state.get::<CooldownHint>().unwrap();
+        assert_eq!((hint.scope, hint.wait), (CooldownScope::Profile, None));
     }
 
     #[test]
