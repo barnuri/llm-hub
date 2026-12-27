@@ -127,7 +127,7 @@ mod tests {
             assert_eq!(flow, ResponseFlow::RetryNext);
             let hint = state.get::<CooldownHint>().unwrap();
             assert_eq!(hint.scope, CooldownScope::Profile);
-            assert_eq!(hint.wait, Some(Duration::from_secs(120)), "HTTP {status}");
+            assert_eq!(hint.wait, Some(Duration::from_mins(2)), "HTTP {status}");
         }
     }
 
