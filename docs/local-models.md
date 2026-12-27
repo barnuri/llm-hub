@@ -50,6 +50,8 @@ The Local Models page downloads GGUF models from Hugging Face into a `KIND=local
 - Files go to `<HF_CACHE>/models--<org>--<repo>/snapshots/<commit>/`. A split model is one download
   of all its shards. The hub writes `<file>.part`, resumes it with a range request and checks the
   SHA-256 of an LFS file.
+- A file with more than 16 MiB missing downloads as 16 MiB ranges, 8 at a time, which holds up to
+  128 MiB in memory. A server that ignores ranges gets one stream.
 - After the last file the hub appends `id|repo|file|size_gb|ctx|quant|` to the profile's registry,
   records the model in `<HF_CACHE>/llm-hub-downloads.json` and reloads the registry. `ctx` is 8192
   when the request gives none.
