@@ -1,6 +1,8 @@
-import repoPackage from "../../package.json";
+import { repository } from "../../package.json";
 import { bugReportUrl, repoUrl, type RepoMeta } from "../lib/bug-report";
 import { Icon } from "./Icon";
+
+const repoPackage: RepoMeta = { repository };
 
 /** Opens the repo's issues in a new tab, or the repo homepage when no issues URL resolves. Renders nothing when no URL resolves. */
 export function BugReportLink({ meta = repoPackage }: { meta?: RepoMeta }) {

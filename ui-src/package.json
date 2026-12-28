@@ -6,6 +6,9 @@
   "repository": "https://github.com/barnuri/llm-hub.git",
   "scripts": {
     "dev": "vite",
+    "storybook": "storybook dev --host 127.0.0.1 --port 6006 --disable-telemetry",
+    "build-storybook": "tsc -p .storybook && storybook build --output-dir dist/storybook --disable-telemetry",
+    "test-storybook": "vitest run --config vitest.config.ts",
     "build": "tsc -b && vite build",
     "test": "bun test",
     "lint": "oxlint",
@@ -18,12 +21,19 @@
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@storybook/addon-a11y": "11.1.0",
+    "@storybook/addon-vitest": "11.1.0",
+    "@storybook/react-vite": "11.1.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.4",
     "@vitejs/plugin-react": "^6.1.0",
+    "@vitest/browser-playwright": "5.1.2",
     "oxlint": "^1.79.0",
+    "playwright": "1.66.1",
+    "storybook": "11.1.0",
     "typescript": "~6.0.2",
-    "vite": "^8.2.1"
+    "vite": "^8.2.1",
+    "vitest": "5.1.2"
   }
 }
