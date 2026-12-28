@@ -1,4 +1,3 @@
-import type { Preview } from "@storybook/react-vite";
 import "@fontsource/ibm-plex-sans/latin-400.css";
 import "@fontsource/ibm-plex-sans/latin-500.css";
 import "@fontsource/ibm-plex-sans/latin-600.css";
@@ -6,6 +5,8 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "@fontsource/ibm-plex-mono/latin-500.css";
 import "@fontsource/ibm-plex-mono/latin-600.css";
 import "../src/index.css";
+
+import type { Preview } from "@storybook/react-vite";
 
 export default {
   globalTypes: {
