@@ -25,7 +25,8 @@ pub enum Outcome {
     Ok,
     Error,
     Quota,
-    Budget,
+    Unavailable,
+    Unsupported,
     InvalidModel,
     Timeout,
     Cancelled,
@@ -37,7 +38,8 @@ impl Outcome {
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Quota => "quota",
-            Self::Budget => "budget",
+            Self::Unavailable => "unavailable",
+            Self::Unsupported => "unsupported",
             Self::InvalidModel => "invalid_model",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
@@ -55,8 +57,9 @@ impl Outcome {
         match status {
             408 | 504 => Self::Timeout,
             400..=599 => match classify(reason, status) {
-                ErrorClass::Quota | ErrorClass::Entitlement => Self::Quota,
-                ErrorClass::Budget => Self::Budget,
+                ErrorClass::Quota | ErrorClass::Entitlement | ErrorClass::Budget => Self::Quota,
+                ErrorClass::Unavailable => Self::Unavailable,
+                ErrorClass::Unsupported => Self::Unsupported,
                 ErrorClass::InvalidModel => Self::InvalidModel,
                 ErrorClass::Real | ErrorClass::Recovered => Self::Error,
             },
@@ -214,7 +217,7 @@ pub fn traces_body(batch: &[Finished]) -> Value {
                 "endTimeUnixNano": d.end_ns.to_string(),
                 "attributes": attrs(d),
                 "status": { "code": match d.outcome {
-                    Outcome::Quota | Outcome::Budget | Outcome::InvalidModel => 0,
+                    Outcome::Quota | Outcome::Unavailable | Outcome::Unsupported | Outcome::InvalidModel => 0,
                     Outcome::Ok => 1,
                     Outcome::Error | Outcome::Timeout | Outcome::Cancelled => 2,
                 } },
@@ -450,6 +453,29 @@ mod tests {
     }
 
     #[test]
+    fn model_call_warnings_keep_their_outcomes_and_unset_status() {
+        for (status, reason, label) in [
+            (503, "High demand", "unavailable"),
+            (404, "Provider returned error", "unavailable"),
+            (
+                400,
+                "Model requires a non-empty 'tools' array",
+                "unsupported",
+            ),
+            (404, "page not found", "invalid_model"),
+            (402, "You need a subscription", "quota"),
+        ] {
+            let outcome = Outcome::from_response(status, Some(reason));
+            assert_eq!(outcome.label(), label);
+            let body = traces_body(&[done(SpanCtx::child_of(Some(PARENT)), outcome)]);
+            assert_eq!(
+                body["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["status"]["code"],
+                0
+            );
+        }
+    }
+
+    #[test]
     fn payloads_follow_contract_and_leak_nothing() {
         let ctx = SpanCtx::child_of(Some(PARENT));
         let body = metrics_body(&[done(ctx.clone(), Outcome::Quota)]);
@@ -469,7 +495,7 @@ mod tests {
         let budget = traces_body(&[done(ctx.clone(), Outcome::from_status(402))]);
         let warning = &budget["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         assert_eq!(warning["status"]["code"], 0);
-        assert!(warning["attributes"].to_string().contains("budget"));
+        assert!(warning["attributes"].to_string().contains("quota"));
         let model = Outcome::from_response(404, Some("model_not_found"));
         let trace = traces_body(&[done(ctx.clone(), model)]);
         let span = &trace["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
@@ -504,7 +530,7 @@ mod tests {
         assert_eq!(Outcome::from_status(429), Outcome::Quota);
         assert_eq!(
             Outcome::from_response(502, Some("Budget exceeded")),
-            Outcome::Budget
+            Outcome::Quota
         );
         assert_eq!(
             Outcome::from_response(403, Some("insufficient_quota")),

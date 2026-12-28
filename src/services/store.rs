@@ -486,24 +486,28 @@ impl Store {
         };
         if !state.totals.classified_payments {
             use crate::services::error_class::{ErrorClass, classify, classify_for_report};
-            let newly_hidden = state
-                .recent
-                .iter()
-                .filter(|row| {
-                    if is_keep_warm_row(row) || row.status < ERROR_STATUS_MIN {
-                        return false;
-                    }
-                    let reason = row.error.as_deref();
-                    let previous = classify_for_report(reason, row.status, false);
-                    let already_hidden = match previous {
-                        ErrorClass::Real => false,
-                        ErrorClass::Recovered | ErrorClass::Entitlement => true,
-                        _ => state.totals.classified_warnings,
+            let mut hidden = state.totals.hidden_failures;
+            for row in &state.recent {
+                if is_keep_warm_row(row) || row.status < ERROR_STATUS_MIN {
+                    continue;
+                }
+                let reason = row.error.as_deref();
+                let previous = classify_for_report(reason, row.status, false);
+                let already_hidden = match previous {
+                    ErrorClass::Real => false,
+                    ErrorClass::Recovered | ErrorClass::Entitlement => true,
+                    _ => state.totals.classified_warnings,
+                };
+                let now_hidden = classify(reason, row.status) != ErrorClass::Real;
+                if now_hidden != already_hidden {
+                    hidden = if now_hidden {
+                        hidden.saturating_add(1)
+                    } else {
+                        hidden.saturating_sub(1)
                     };
-                    !already_hidden && classify(reason, row.status) != ErrorClass::Real
-                })
-                .count();
-            state.totals.hidden_failures += u64::try_from(newly_hidden).unwrap_or_default();
+                }
+            }
+            state.totals.hidden_failures = hidden;
             state.totals.classified_warnings = true;
             state.totals.classified_payments = true;
         }
@@ -4968,6 +4972,9 @@ mod tests {
         let mut row = sample_outcome();
         for (status, reason) in [
             (402, "Payment required"),
+            (404, "Provider returned error"),
+            (400, "Model requires a non-empty 'tools' array"),
+            (500, "Rate limit exceeded"),
             (402, "Budget exceeded"),
             (429, "Insufficient balance"),
             (400, "Bad request"),
@@ -4983,11 +4990,11 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("classified_payments");
-        saved["totals"]["hidden_failures"] = 2.into();
+        saved["totals"]["hidden_failures"] = 3.into();
         std::fs::write(&path, saved.to_string()).unwrap();
         let store = Store::open("json", path.to_str()).unwrap();
-        assert_eq!(store.usage().unwrap().total_errors, 1);
-        assert_eq!(store.errors(None).unwrap().0, 4);
+        assert_eq!(store.usage().unwrap().total_errors, 2);
+        assert_eq!(store.errors(None).unwrap().0, 7);
     }
 
     #[test]

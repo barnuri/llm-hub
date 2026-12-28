@@ -5,6 +5,8 @@ export const warningFilters = [
   { value: "quota", label: "Quota & rate limits" },
   { value: "budget", label: "Budget & credits" },
   { value: "invalid_model", label: "Invalid models" },
+  { value: "unavailable", label: "Unavailable" },
+  { value: "unsupported", label: "Unsupported" },
 ] as const;
 
 export type WarningFilter = (typeof warningFilters)[number]["value"];
@@ -33,12 +35,15 @@ export function categoryCount(report: ErrorsReport, category: Category, solved: 
     case "quota": return report.quota_errors + report.entitlement_errors;
     case "budget": return report.budget_errors;
     case "invalid_model": return report.invalid_model_errors;
+    case "unavailable": return report.unavailable_errors;
+    case "unsupported": return report.unsupported_errors;
   }
 }
 
 export const classLabels: Record<ErrorClass, string> = {
   real: "Error", recovered: "Recovered", entitlement: "Entitlement", quota: "Quota / rate limit",
   budget: "Budget / credits", invalid_model: "Invalid model",
+  unavailable: "Provider unavailable", unsupported: "Unsupported request",
 };
 
 export function statusTone(row: Pick<UsageRow, "failure_class" | "status">) {

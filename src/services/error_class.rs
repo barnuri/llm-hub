@@ -37,6 +37,8 @@ pub enum ErrorClass {
     Quota,
     /// The provider rejected a model identifier or retired the model.
     InvalidModel,
+    Unavailable,
+    Unsupported,
     /// A provider spending limit or credit balance ran out.
     Budget,
 }
@@ -59,6 +61,8 @@ impl ErrorClass {
             Self::Quota => "quota",
             Self::Budget => "budget",
             Self::InvalidModel => "invalid_model",
+            Self::Unavailable => "unavailable",
+            Self::Unsupported => "unsupported",
         }
     }
 }
@@ -119,43 +123,44 @@ pub(crate) fn classify_for_report(
     if matches!(
         code,
         Some(StatusCode::UNAUTHORIZED | StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT)
-    ) || [
-        "request too large",
-        "request entity too large",
-        "payload too large",
-        "context length exceeded",
-        "context_length_exceeded",
-        "invalid api key",
-        "invalid token",
-        "invalid credentials",
-        "authentication_error",
-        "forbidden",
-        "invalid_api_key",
-        "invalid request",
-        "timed out",
-        "timeout",
-        "invalid configuration",
-        "unauthorized",
-        "authentication failed",
-        "permission denied",
-        "access denied",
-        "do not have access",
-        "not authorized",
-        "invalid_model_config",
-        "invalid_model_format",
-        "invalid_model_parameter",
-        "unknown_model_architecture",
-        "invalid model config",
-        "invalid model name format",
-        "invalid model format",
-        "invalid model path",
-        "invalid model settings",
-        "invalid model parameter",
-        "unknown model architecture",
-        "invalid model response",
-    ]
-    .iter()
-    .any(|reason| text.contains(reason))
+    ) || (payment_warnings && matches!(status, 500 | 422))
+        || [
+            "request too large",
+            "request entity too large",
+            "payload too large",
+            "context length exceeded",
+            "context_length_exceeded",
+            "invalid api key",
+            "invalid token",
+            "invalid credentials",
+            "authentication_error",
+            "forbidden",
+            "invalid_api_key",
+            "invalid request",
+            "timed out",
+            "timeout",
+            "invalid configuration",
+            "unauthorized",
+            "authentication failed",
+            "permission denied",
+            "access denied",
+            "do not have access",
+            "not authorized",
+            "invalid_model_config",
+            "invalid_model_format",
+            "invalid_model_parameter",
+            "unknown_model_architecture",
+            "invalid model config",
+            "invalid model name format",
+            "invalid model format",
+            "invalid model path",
+            "invalid model settings",
+            "invalid model parameter",
+            "unknown model architecture",
+            "invalid model response",
+        ]
+        .iter()
+        .any(|reason| text.contains(reason))
     {
         return ErrorClass::Real;
     }
@@ -165,6 +170,9 @@ pub(crate) fn classify_for_report(
             || budget_reason(&text))
     {
         return ErrorClass::Budget;
+    }
+    if payment_warnings && let Some(class) = model_call_warning(status, text.trim()) {
+        return class;
     }
     if ENTITLEMENT_PHRASES.iter().any(|p| text.contains(p)) {
         return ErrorClass::Entitlement;
@@ -179,6 +187,26 @@ pub(crate) fn classify_for_report(
         return ErrorClass::Quota;
     }
     ErrorClass::Real
+}
+
+/// Only upstream model attempts enter the request history. Match the entire generic
+/// 404 body so that messages about an unrelated URL stay visible as errors.
+fn model_call_warning(status: u16, text: &str) -> Option<ErrorClass> {
+    match status {
+        503 if text.contains("high demand") => Some(ErrorClass::Unavailable),
+        400 | 503 if text.contains("degraded function cannot be invoked") => {
+            Some(ErrorClass::Unavailable)
+        }
+        404 if text == "provider returned error" => Some(ErrorClass::Unavailable),
+        404 if matches!(text, "404 page not found" | "page not found")
+            || (text.starts_with("function ") && text.contains("not found for account"))
+            || (text.contains("specified function ") && text.contains(" is not found")) =>
+        {
+            Some(ErrorClass::InvalidModel)
+        }
+        400 if text.contains("requires a non-empty 'tools' array") => Some(ErrorClass::Unsupported),
+        _ => None,
+    }
 }
 
 fn invalid_model(text: &str) -> bool {
@@ -532,7 +560,7 @@ mod tests {
                 ErrorClass::Entitlement => entitlement += tally.count,
                 ErrorClass::Quota => quota += tally.count,
                 ErrorClass::Budget => budget += tally.count,
-                ErrorClass::InvalidModel => {
+                ErrorClass::InvalidModel | ErrorClass::Unsupported | ErrorClass::Unavailable => {
                     unreachable!("unexpected fixture class")
                 }
             }

@@ -19,10 +19,14 @@ Stats exclude these attempts from request counts, error counts, success rates an
 **Errors → Warnings** shows the last two categories. The Errors badge counts unsolved real errors today.
 **Budget & credits** includes HTTP 402, explicit `budget_exceeded` messages and insufficient balances
 that need a top-up or billing reset. **Quota & rate limits** includes ordinary HTTP 429 throttling.
-OTLP distinguishes `budget` and `quota` with unset span status for both.
+**Unavailable** covers high demand, degraded functions and provider error responses on HTTP 404.
+**Unsupported** covers models that require a non-empty tools array. Missing model functions and
+plain page-not-found responses on upstream model calls are **Invalid models**.
+OTLP uses `quota` for both budget and quota, plus `invalid_model`, `unavailable` and `unsupported`.
+All warning outcomes have unset span status.
 `/api/errors` returns `total_errors` (raw), `real_errors` (including solved), `open_errors` (unsolved real),
-`recovered_errors` and `warning_errors`. Warnings sum `quota_errors`, `entitlement_errors`, `budget_errors`
-and `invalid_model_errors`. SQLite counts the full window. The JSON store retains only 200 recent rows
+`recovered_errors` and `warning_errors`. Warnings sum `quota_errors`, `entitlement_errors`, `budget_errors`,
+`unavailable_errors`, `unsupported_errors` and `invalid_model_errors`. SQLite counts the full window. The JSON store retains only 200 recent rows
 for classification; its all-time raw total can include older attempts whose reasons are no longer available.
 
 `reset_ms` is the provider's reset time in Unix milliseconds when available. A group shows the

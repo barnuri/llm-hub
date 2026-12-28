@@ -6972,6 +6972,8 @@
           "entitlement",
           "quota",
           "invalid_model",
+          "unavailable",
+          "unsupported",
           "budget"
         ]
       },

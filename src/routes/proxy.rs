@@ -6519,7 +6519,10 @@ fn error_reason(status: u16, body: &[u8]) -> String {
                 }
                 ErrorClass::Budget => return Some(format!("Budget exceeded: {message}")),
                 ErrorClass::InvalidModel => return Some(format!("Invalid model: {message}")),
-                ErrorClass::Real | ErrorClass::Recovered => {}
+                ErrorClass::Real
+                | ErrorClass::Recovered
+                | ErrorClass::Unsupported
+                | ErrorClass::Unavailable => {}
             }
         }
         Some(message)
