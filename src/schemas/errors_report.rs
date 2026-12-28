@@ -45,6 +45,8 @@ pub struct ErrorsReport {
     /// Quota, entitlement and invalid model warnings, including solved ones.
     pub warning_errors: u64,
     pub invalid_model_errors: u64,
+    pub unavailable_errors: u64,
+    pub unsupported_errors: u64,
     pub budget_errors: u64,
     /// Rate, credit and budget warnings outside the legacy entitlement class.
     pub quota_errors: u64,

@@ -280,7 +280,7 @@ export interface ErrorEntry extends UsageRow {
   readonly class: ErrorClass;
 }
 
-export type ErrorClass = "real" | "recovered" | "entitlement" | "quota" | "budget" | "invalid_model";
+export type ErrorClass = "real" | "recovered" | "entitlement" | "quota" | "budget" | "invalid_model" | "unavailable" | "unsupported";
 
 export interface ErrorsReport {
   readonly real_errors: number;
@@ -288,6 +288,8 @@ export interface ErrorsReport {
   readonly quota_errors: number;
   readonly budget_errors: number;
   readonly invalid_model_errors: number;
+  readonly unavailable_errors: number;
+  readonly unsupported_errors: number;
   readonly range: string;
   /** All failed calls in the window, solved included. */
   readonly total_errors: number;

@@ -1132,12 +1132,23 @@ pub struct ErrorsQuery {
 }
 
 fn report_classes(category: Option<&str>) -> Result<&'static [ErrorClass], AppError> {
-    use ErrorClass::{Budget, Entitlement, InvalidModel, Quota, Real, Recovered};
+    use ErrorClass::{
+        Budget, Entitlement, InvalidModel, Quota, Real, Recovered, Unavailable, Unsupported,
+    };
     match category {
         None => Ok(&[]),
         Some("errors") => Ok(&[Real]),
         Some("recovered") => Ok(&[Recovered]),
-        Some("warnings") => Ok(&[Quota, Entitlement, Budget, InvalidModel]),
+        Some("warnings") => Ok(&[
+            Quota,
+            Entitlement,
+            Budget,
+            InvalidModel,
+            Unavailable,
+            Unsupported,
+        ]),
+        Some("unavailable") => Ok(&[Unavailable]),
+        Some("unsupported") => Ok(&[Unsupported]),
         Some("quota") => Ok(&[Quota, Entitlement]),
         Some("budget") => Ok(&[Budget]),
         Some("invalid_model") => Ok(&[InvalidModel]),
@@ -1199,7 +1210,14 @@ pub async fn errors(
         total_errors,
         open_errors: counts.real_open,
         real_errors: counts.real,
-        warning_errors: counts.quota + counts.entitlement + counts.invalid_model + counts.budget,
+        warning_errors: counts.quota
+            + counts.entitlement
+            + counts.invalid_model
+            + counts.budget
+            + counts.unavailable
+            + counts.unsupported,
+        unavailable_errors: counts.unavailable,
+        unsupported_errors: counts.unsupported,
         budget_errors: counts.budget,
         invalid_model_errors: counts.invalid_model,
         quota_errors: counts.quota,
@@ -1218,6 +1236,8 @@ struct ClassCounts {
     real: u64,
     quota: u64,
     invalid_model: u64,
+    unavailable: u64,
+    unsupported: u64,
     budget: u64,
     real_open: u64,
     recovered: u64,
@@ -1235,6 +1255,8 @@ impl ClassCounts {
                 }
                 ErrorClass::Quota => counts.quota += tally.count,
                 ErrorClass::InvalidModel => counts.invalid_model += tally.count,
+                ErrorClass::Unavailable => counts.unavailable += tally.count,
+                ErrorClass::Unsupported => counts.unsupported += tally.count,
                 ErrorClass::Budget => counts.budget += tally.count,
                 ErrorClass::Recovered => counts.recovered += tally.count,
                 ErrorClass::Entitlement => counts.entitlement += tally.count,
@@ -1779,10 +1801,12 @@ mod tests {
                 real: 9,
                 quota: 5,
                 invalid_model: 12,
-                budget: 8,
+                unavailable: 0,
+                unsupported: 0,
+                budget: 12,
                 real_open: 3,
                 recovered: 7,
-                entitlement: 4
+                entitlement: 0
             }
         );
     }
@@ -3243,11 +3267,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn historical_provider_failures_are_filtered_by_status_and_reason() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        for (status, reason) in [
+            (503, "[{\nHigh demand; try again later"),
+            (400, "Function id 'x': DEGRADED function cannot be invoked"),
+            (404, "Provider returned error"),
+            (429, "Provider returned error"),
+            (404, "Function 'x': Not found for account 'a'"),
+            (
+                404,
+                "Function id 'x': Specified function in account 'a' is not found",
+            ),
+            (404, "404 page not found"),
+            (400, "The model requires a non-empty 'tools' array"),
+            (400, "Bad request"),
+            (401, "Provider returned error"),
+            (422, "input rejected by content safety screening"),
+            (500, "Provider returned error"),
+            (599, "timeout"),
+            (503, "timeout during high demand"),
+            (404, "docs page not found"),
+        ] {
+            let mut row = outcome("a/m", status);
+            row.error = Some(reason.into());
+            record(&state, &[row]);
+        }
+        for (category, count) in [
+            ("unavailable", 3),
+            ("unsupported", 1),
+            ("invalid_model", 3),
+            ("quota", 1),
+            ("errors", 7),
+        ] {
+            let query = ErrorsQuery {
+                category: Some(category.into()),
+                ..Default::default()
+            };
+            let Json(body) = errors(State(state.clone()), Query(query)).await.unwrap();
+            assert_eq!(body["total_errors"], 15);
+            assert_eq!(body["open_errors"], 7);
+            assert_eq!(body["warning_errors"], 8);
+            assert_eq!(body["unavailable_errors"], 3);
+            assert_eq!(body["unsupported_errors"], 1);
+            assert_eq!(body["recent"].as_array().unwrap().len(), count);
+            let class = if category == "errors" {
+                "real"
+            } else {
+                category
+            };
+            for key in ["recent", "groups"] {
+                assert!(
+                    body[key]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|row| row["class"] == class)
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn payment_required_and_spent_credits_stay_out_of_quota() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        for (status, reason) in [
+            (402, "You need a subscription to access this API."),
+            (400, "budget_exceeded"),
+            (429, "Insufficient balance. Please recharge."),
+            (429, "Rate limit exceeded"),
+            (400, "Subscription required to access the API"),
+            (402, "HTTP 402; retried on the next fallback"),
+        ] {
+            let mut row = outcome("a/m", status);
+            row.error = Some(reason.into());
+            record(&state, &[row]);
+        }
+        for (category, count) in [("budget", 3), ("quota", 1)] {
+            let query = ErrorsQuery {
+                category: Some(category.into()),
+                ..Default::default()
+            };
+            let Json(body) = errors(State(state.clone()), Query(query)).await.unwrap();
+            assert_eq!(body["total_errors"], 6);
+            assert_eq!(body["open_errors"], 1);
+            assert_eq!(body["recovered_errors"], 1);
+            assert_eq!(body["warning_errors"], 4);
+            assert_eq!(body["budget_errors"], 3);
+            assert_eq!(body["quota_errors"], 1);
+            assert_eq!(body["groups"][0]["class"], category);
+            assert_eq!(body["groups"][0]["count"], count);
+            let recent = body["recent"].as_array().unwrap();
+            assert_eq!(recent.len(), count);
+            assert!(recent.iter().all(|row| row["class"] == category));
+        }
+    }
+
+    #[tokio::test]
     async fn mixed_signatures_keep_counts_and_group_actions_separate() {
         let (_dir, state) = persistent_state("sqlite", &[]);
         let read = || errors(State(state.clone()), Query(ErrorsQuery::default()));
         for signature in ["[{", "Provider returned error"] {
-            for status in [404, 429, 429] {
+            for status in [500, 429, 429] {
                 let mut row = outcome("a/m", status);
                 row.error = Some(signature.into());
                 record(&state, &[row]);
@@ -3260,7 +3381,7 @@ mod tests {
         let groups = report["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 4);
         for signature in ["[{", "Provider returned error"] {
-            for (class, status, count) in [("real", 404, 1), ("quota", 429, 2)] {
+            for (class, status, count) in [("real", 500, 1), ("quota", 429, 2)] {
                 let group = groups
                     .iter()
                     .find(|g| g["signature"] == signature && g["class"] == class)
