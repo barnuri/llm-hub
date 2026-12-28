@@ -510,7 +510,7 @@ mod tests {
             assert_eq!(signature, BUDGET_EXCEEDED_SIGNATURE);
         }
         assert_ne!(sig("token limit exceeded"), BUDGET_EXCEEDED_SIGNATURE);
-        assert_ne!(error_signature(None, 402), BUDGET_EXCEEDED_SIGNATURE);
+        assert_eq!(error_signature(None, 402), BUDGET_EXCEEDED_SIGNATURE);
     }
 
     #[test]

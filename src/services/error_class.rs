@@ -102,6 +102,15 @@ pub fn is_entitlement(message: &str) -> bool {
 /// The class of one failed row.
 #[must_use]
 pub fn classify(error: Option<&str>, status: u16) -> ErrorClass {
+    classify_for_report(error, status, true)
+}
+
+/// The JSON store needs the previous classification to avoid subtracting a warning twice.
+pub(crate) fn classify_for_report(
+    error: Option<&str>,
+    status: u16,
+    payment_warnings: bool,
+) -> ErrorClass {
     let text = error.unwrap_or_default().to_ascii_lowercase();
     if text.contains(FALLBACK_MARK) {
         return ErrorClass::Recovered;
@@ -150,13 +159,20 @@ pub fn classify(error: Option<&str>, status: u16) -> ErrorClass {
     {
         return ErrorClass::Real;
     }
+    if payment_warnings
+        && (code == Some(StatusCode::PAYMENT_REQUIRED)
+            || text.contains("insufficient balance")
+            || budget_reason(&text))
+    {
+        return ErrorClass::Budget;
+    }
     if ENTITLEMENT_PHRASES.iter().any(|p| text.contains(p)) {
         return ErrorClass::Entitlement;
     }
     if code != Some(StatusCode::FORBIDDEN) && text.contains("model") && invalid_model(&text) {
         return ErrorClass::InvalidModel;
     }
-    if budget_reason(&text) {
+    if !payment_warnings && budget_reason(&text) {
         return ErrorClass::Budget;
     }
     if code == Some(StatusCode::TOO_MANY_REQUESTS) || quota_reason(&text) {
@@ -344,10 +360,10 @@ mod tests {
     }
 
     #[test]
-    fn missing_balance_and_spent_free_plans_are_entitlement() {
+    fn spent_balance_and_free_usage_limits_are_distinct() {
         assert_eq!(
             class("Insufficient balance or no resource package. Please recharge."),
-            ErrorClass::Entitlement
+            ErrorClass::Budget
         );
         assert_eq!(
             class("Free usage limit reached. Free models work in OpenCode"),
@@ -398,7 +414,6 @@ mod tests {
         for (status, reason) in [
             (401, "quota exceeded"),
             (403, "forbidden"),
-            (402, "payment required"),
             (504, "rate limited"),
             (400, "invalid request"),
             (500, "quota configuration"),
@@ -509,20 +524,24 @@ mod tests {
 
     #[test]
     fn replaying_the_214_errors_splits_them_by_class() {
-        let (mut real, mut recovered, mut entitlement, mut quota) = (0, 0, 0, 0);
+        let (mut real, mut recovered, mut entitlement, mut quota, mut budget) = (0, 0, 0, 0, 0);
         for tally in replay() {
             match classify(tally.error.as_deref(), tally.status) {
                 ErrorClass::Real => real += tally.count,
                 ErrorClass::Recovered => recovered += tally.count,
                 ErrorClass::Entitlement => entitlement += tally.count,
                 ErrorClass::Quota => quota += tally.count,
-                ErrorClass::InvalidModel | ErrorClass::Budget => {
+                ErrorClass::Budget => budget += tally.count,
+                ErrorClass::InvalidModel => {
                     unreachable!("unexpected fixture class")
                 }
             }
         }
-        assert_eq!((real, recovered, entitlement, quota), (29, 101, 20, 64));
-        assert_eq!(real + recovered + entitlement + quota, 214);
+        assert_eq!(
+            (real, recovered, entitlement, quota, budget),
+            (29, 101, 1, 64, 19)
+        );
+        assert_eq!(real + recovered + entitlement + quota + budget, 214);
     }
 
     #[test]

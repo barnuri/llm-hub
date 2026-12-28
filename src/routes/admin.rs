@@ -1779,10 +1779,10 @@ mod tests {
                 real: 9,
                 quota: 5,
                 invalid_model: 12,
-                budget: 8,
+                budget: 12,
                 real_open: 3,
                 recovered: 7,
-                entitlement: 4
+                entitlement: 0
             }
         );
     }
@@ -3240,6 +3240,41 @@ mod tests {
         )
         .await;
         assert!(matches!(unknown, Err(AppError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn payment_required_and_spent_credits_stay_out_of_quota() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        for (status, reason) in [
+            (402, "Subscription required to access the API"),
+            (400, "budget_exceeded"),
+            (429, "Insufficient balance. Please recharge."),
+            (429, "Rate limit exceeded"),
+            (400, "Subscription required to access the API"),
+            (402, "HTTP 402; retried on the next fallback"),
+        ] {
+            let mut row = outcome("a/m", status);
+            row.error = Some(reason.into());
+            record(&state, &[row]);
+        }
+        for (category, count) in [("budget", 3), ("quota", 1)] {
+            let query = ErrorsQuery {
+                category: Some(category.into()),
+                ..Default::default()
+            };
+            let Json(body) = errors(State(state.clone()), Query(query)).await.unwrap();
+            assert_eq!(body["total_errors"], 6);
+            assert_eq!(body["open_errors"], 1);
+            assert_eq!(body["recovered_errors"], 1);
+            assert_eq!(body["warning_errors"], 4);
+            assert_eq!(body["budget_errors"], 3);
+            assert_eq!(body["quota_errors"], 1);
+            assert_eq!(body["groups"][0]["class"], category);
+            assert_eq!(body["groups"][0]["count"], count);
+            let recent = body["recent"].as_array().unwrap();
+            assert_eq!(recent.len(), count);
+            assert!(recent.iter().all(|row| row["class"] == category));
+        }
     }
 
     #[tokio::test]
