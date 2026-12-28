@@ -338,8 +338,15 @@ pub(crate) async fn attempt_loop(
     )
     .await;
     let outcome = match &result {
-        Ok(response) => apm::Outcome::from_status(response.status().as_u16()),
-        Err(_) => apm::Outcome::Error,
+        Ok(response) if response.extensions().get::<DeferredRouteSpan>().is_some() => {
+            return result;
+        }
+        Ok(response) => response
+            .extensions()
+            .get::<apm::Outcome>()
+            .copied()
+            .unwrap_or_else(|| apm::Outcome::from_status(response.status().as_u16())),
+        Err(error) => apm::Outcome::from_response(error.status().as_u16(), Some(&error.message())),
     };
     apm::finish(ctx, apm::OP_ROUTE, outcome, "unknown", started);
     result
@@ -5092,6 +5099,10 @@ fn save_text(
     }
 }
 
+/// The stream-end observer finishes the route span once it has the failure reason.
+#[derive(Clone, Copy)]
+struct DeferredRouteSpan;
+
 /// Streams the upstream response through, scraping usage from a rolling tail and recording stats at stream end.
 /// `transform` rewrites frames when `Some`; `None` passes bytes through untouched, and `finish()` output ends the body.
 // Each input is a separate per-response value, so bundling them would only rename them.
@@ -5250,17 +5261,31 @@ fn build_response(
         pump,
     );
 
-    let provider_span = apm::current().map(|route| route.child());
+    let route_span = apm::current();
+    let defer_route = route_span.is_some() && status.as_u16() >= ERROR_STATUS_MIN;
     let provider_model = model_id.qualified();
     tokio::spawn(async move {
         let mut summary = summary_receiver.await.unwrap_or_default();
-        if let Some(ctx) = provider_span {
+        let error = (outcome_seed.status >= ERROR_STATUS_MIN)
+            .then(|| error_reason(outcome_seed.status, &summary.tail));
+        if let Some(route) = route_span {
             let outcome = match summary.upstream_end {
                 UpstreamEnd::Error => apm::Outcome::Error,
                 UpstreamEnd::Cutoff | UpstreamEnd::Open => apm::Outcome::Cancelled,
-                UpstreamEnd::Complete => apm::Outcome::from_status(outcome_seed.status),
+                UpstreamEnd::Complete => {
+                    apm::Outcome::from_response(outcome_seed.status, error.as_deref())
+                }
             };
-            apm::finish(ctx, apm::OP_PROVIDER, outcome, &provider_model, started);
+            apm::finish(
+                route.child(),
+                apm::OP_PROVIDER,
+                outcome,
+                &provider_model,
+                started,
+            );
+            if defer_route {
+                apm::finish(route, apm::OP_ROUTE, outcome, "unknown", started);
+            }
         }
         if let Some(model) = &limit_model {
             state_for_stats.learn_prompt_limit(&outcome_seed.profile, model, &summary.tail);
@@ -5314,8 +5339,7 @@ fn build_response(
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
             uncached_input_tokens,
-            error: (outcome_seed.status >= ERROR_STATUS_MIN)
-                .then(|| error_reason(outcome_seed.status, &summary.tail)),
+            error,
             ..outcome_seed
         };
         let logs = LogPaths {
@@ -5374,6 +5398,9 @@ fn build_response(
     });
 
     let mut builder = Response::builder().status(status);
+    if defer_route {
+        builder = builder.extension(DeferredRouteSpan);
+    }
     if let Some(headers_mut) = builder.headers_mut() {
         *headers_mut = response_headers;
     }
@@ -5908,6 +5935,8 @@ async fn build_anthropic_response(
         upstream_end,
     );
     let state_for_stats = state.clone();
+    let span_outcome = apm::current()
+        .map(|_| apm::Outcome::from_response(outcome.status, outcome.error.as_deref()));
     let answer_attempt = selection.as_ref().and_then(|event| event.attempt.clone());
     let learn_model = model_id.clone();
     let client_path = client_path.to_owned();
@@ -5940,6 +5969,9 @@ async fn build_anthropic_response(
     });
 
     let mut builder = Response::builder().status(status);
+    if let Some(result) = span_outcome {
+        builder = builder.extension(result);
+    }
     if let Some(headers_mut) = builder.headers_mut() {
         *headers_mut = response_headers;
     }
@@ -6411,12 +6443,13 @@ fn extract_model_prefix(buffered: &Bytes) -> Option<String> {
 /// Short, human-readable reason for a failed upstream body: the JSON
 /// `error.message` / `message` / `detail` when present, else the raw text.
 fn error_reason(status: u16, body: &[u8]) -> String {
+    use crate::services::error_class::{ErrorClass, classify};
     let body = crate::utils::decode::decode_body(body);
     let text = String::from_utf8_lossy(&body);
     let trimmed = text.trim();
     let from_json = serde_json::from_str::<Value>(trimmed).ok().and_then(|v| {
         let error = v.get("error");
-        error
+        let message = error
             .and_then(|e| e.get("message"))
             .or(error)
             .or_else(|| v.get("message"))
@@ -6425,7 +6458,18 @@ fn error_reason(status: u16, body: &[u8]) -> String {
                 Value::String(s) => Some(s.clone()),
                 Value::Null => None,
                 other => Some(other.to_string()),
-            })
+            })?;
+        if classify(Some(&message), status) == ErrorClass::Real {
+            match classify(Some(trimmed), status) {
+                ErrorClass::Quota | ErrorClass::Entitlement => {
+                    return Some(format!("Provider quota exceeded: {message}"));
+                }
+                ErrorClass::Budget => return Some(format!("Budget exceeded: {message}")),
+                ErrorClass::InvalidModel => return Some(format!("Invalid model: {message}")),
+                ErrorClass::Real | ErrorClass::Recovered => {}
+            }
+        }
+        Some(message)
     });
     let reason = from_json.unwrap_or_else(|| trimmed.to_string());
     let reason = if reason.is_empty() {
@@ -7398,6 +7442,14 @@ mod tests {
 
     #[test]
     fn error_reason_prefers_the_json_message() {
+        let model = br#"{"error":{"message":"not found","code":"model_not_found"}}"#;
+        assert_eq!(error_reason(404, model), "Invalid model: not found");
+        let wrapped = br#"{"error":{"message":"retry later","status":429}}"#;
+        let reason = error_reason(502, wrapped);
+        assert_eq!(
+            apm::Outcome::from_response(502, Some(&reason)),
+            apm::Outcome::Quota
+        );
         let body = br#"{"error":{"code":400,"message":"request (69657 tokens) exceeds the available context size (65536 tokens)","type":"exceed_context_size_error"}}"#;
         assert_eq!(
             error_reason(400, body),

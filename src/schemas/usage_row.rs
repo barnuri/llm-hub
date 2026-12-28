@@ -2,6 +2,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::schemas::cache_write_source::CacheWriteSource;
 
+#[derive(Serialize)]
+pub struct ReportedUsage<'a> {
+    #[serde(flatten)]
+    row: &'a UsageRow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure_class: Option<crate::services::error_class::ErrorClass>,
+}
+
+impl UsageRow {
+    pub fn reported(&self) -> ReportedUsage<'_> {
+        ReportedUsage {
+            row: self,
+            failure_class: (self.status >= crate::consts::ERROR_STATUS_MIN).then(|| {
+                crate::services::error_class::classify(self.error.as_deref(), self.status)
+            }),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct UsageRow {
     pub ts_ms: u64,

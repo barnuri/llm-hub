@@ -1277,7 +1277,7 @@ mod tests {
             "Insufficient balance",
             "boom",
         ] {
-            let mut failed = call("p/m", 429, 10, 100);
+            let mut failed = call("p/m", 502, 10, 100);
             failed.error = Some(error.into());
             calls.push(failed);
         }

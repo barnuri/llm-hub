@@ -176,6 +176,12 @@ impl Notifier {
             let signatures: Vec<String> = match store.error_tallies(None) {
                 Ok(tallies) => tallies
                     .iter()
+                    .filter(|row| {
+                        !crate::services::error_class::is_hidden_failure(
+                            row.status,
+                            row.error.as_deref(),
+                        )
+                    })
                     .map(|tally| error_signature(tally.error.as_deref(), tally.status))
                     .collect(),
                 Err(error) => {

@@ -119,6 +119,8 @@ struct JsonState {
 
 #[derive(Debug, Serialize, Deserialize, Default, Clone)]
 struct Totals {
+    #[serde(default)]
+    classified_warnings: bool,
     requests: u64,
     errors: u64,
     tokens_in: u64,
@@ -275,6 +277,7 @@ impl Store {
     fn open_sqlite(path: &str) -> Result<Store, String> {
         let conn =
             Connection::open(path).map_err(|e| format!("cannot open sqlite at {path}: {e}"))?;
+        crate::services::error_class::register_classifier(&conn).map_err(|e| e.to_string())?;
         // WAL with NORMAL syncing: a commit no longer waits for an fsync (about 1 s of fsyncs per open on a Mac). A crash can lose the last
         // few request rows, never corrupt the file; this store holds statistics and learned limits, not accounts.
         // Unit tests never sync: fsync stalls on a busy CI disk pushed SQLite tests from 30 ms past 1 s.
@@ -474,10 +477,31 @@ impl Store {
 
     fn open_json(path: &str) -> Store {
         let path_buf = PathBuf::from(path);
-        let state = match std::fs::read(&path_buf) {
+        let mut state = match std::fs::read(&path_buf) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(_) => JsonState::default(),
         };
+        if !state.totals.classified_warnings {
+            let newly_hidden = state
+                .recent
+                .iter()
+                .filter(|row| {
+                    !is_keep_warm_row(row)
+                        && row.status >= ERROR_STATUS_MIN
+                        && matches!(
+                            crate::services::error_class::classify(
+                                row.error.as_deref(),
+                                row.status
+                            ),
+                            crate::services::error_class::ErrorClass::Quota
+                                | crate::services::error_class::ErrorClass::Budget
+                                | crate::services::error_class::ErrorClass::InvalidModel
+                        )
+                })
+                .count();
+            state.totals.hidden_failures += u64::try_from(newly_hidden).unwrap_or_default();
+            state.totals.classified_warnings = true;
+        }
         Store::Json(Box::new(Mutex::new(JsonStore {
             path: path_buf,
             state,
@@ -759,6 +783,15 @@ impl Store {
 
     /// Failed requests (`status >= 400`) newest first, optional `since_ms` window.
     pub fn errors(&self, since_ms: Option<u64>) -> Result<(u64, Vec<ErrorEntry>), String> {
+        self.filtered_errors(since_ms, &[])
+    }
+
+    /// Keep the raw total, but select the requested classes before limiting recent detail.
+    pub fn filtered_errors(
+        &self,
+        since_ms: Option<u64>,
+        classes: &[crate::services::error_class::ErrorClass],
+    ) -> Result<(u64, Vec<ErrorEntry>), String> {
         match self {
             Store::Sqlite(conn) => {
                 let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
@@ -786,6 +819,16 @@ impl Store {
                 );
                 if since_ms.is_some() {
                     list_sql.push_str(" AND ts_ms >= ?");
+                }
+                if !classes.is_empty() {
+                    let labels = classes
+                        .iter()
+                        .map(|class| format!("'{}'", class.label()))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    list_sql.push_str(" AND hub_class(status,error) IN (");
+                    list_sql.push_str(&labels);
+                    list_sql.push(')');
                 }
                 list_sql.push_str(" ORDER BY id DESC LIMIT ?");
                 let mut list_params: Vec<rusqlite::types::Value> = Vec::new();
@@ -829,6 +872,10 @@ impl Store {
                 } else {
                     u64::try_from(recent.len()).unwrap_or(u64::MAX)
                 };
+                let recent = recent
+                    .into_iter()
+                    .filter(|entry| classes.is_empty() || classes.contains(&entry.class))
+                    .collect();
                 Ok((total_errors, recent))
             }
         }
@@ -3483,9 +3530,10 @@ mod tests {
             let path = dir.path().join("hidden");
             let store = Store::open(kind, Some(path.to_str().unwrap())).unwrap();
             let mut outcome = sample_outcome();
-            outcome.status = 429;
+            outcome.status = 502;
             for error in [
                 "HTTP 429; retried on the next fallback",
+                r#"{"error":{"status":429}}"#,
                 "Insufficient balance",
                 "boom",
             ] {
@@ -3500,7 +3548,7 @@ mod tests {
                 HashMap::from([("openai/gpt-4o".into(), 1)]),
                 "{kind}"
             );
-            assert_eq!(store.errors(None).unwrap().0, 3, "{kind}");
+            assert_eq!(store.errors(None).unwrap().0, 4, "{kind}");
         }
     }
 

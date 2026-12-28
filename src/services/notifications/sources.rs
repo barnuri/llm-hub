@@ -101,6 +101,10 @@ fn counts_as_error(outcome: &RequestOutcome) -> bool {
     StatusCode::from_u16(outcome.status)
         .is_ok_and(|status| status.is_client_error() || status.is_server_error())
         && !is_keep_warm(outcome.client.as_deref())
+        && !crate::services::error_class::is_hidden_failure(
+            outcome.status,
+            outcome.error.as_deref(),
+        )
 }
 
 /// The notification for the first failure of the group `signature`. Its id hashes the
@@ -290,6 +294,8 @@ mod tests {
         let watch = seeded();
         assert!(watch.observe(&failure(200, "fine"), 1).is_none());
         assert!(watch.observe(&failure(399, "redirect"), 1).is_none());
+        assert!(watch.observe(&failure(429, "rate limited"), 1).is_none());
+        assert!(watch.observe(&failure(400, "invalid model"), 1).is_none());
         let mut ping = failure(500, "down");
         ping.client = Some(KEEP_WARM_CLIENT.into());
         assert!(watch.observe(&ping, 1).is_none());
