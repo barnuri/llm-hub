@@ -4,9 +4,11 @@ import { KpiCard } from "../components/KpiCard";
 import { ModelList } from "../components/ModelIcon";
 import { ModelName } from "../components/ModelName";
 import { Panel } from "../components/Panel";
+import { Pill } from "../components/Pill";
 import { Segmented, type SegmentedOption } from "../components/Segmented";
 import { ShareBar } from "../components/ShareBar";
 import { api } from "../lib/api";
+import { categoryCount, categoryFor, classLabels, reportUrl, warningFilters, type Category, type WarningFilter } from "../lib/errorReport";
 import { formatCompact, formatDateTime, formatMs, formatNumber, formatPct } from "../lib/format";
 import { useLive } from "../lib/live";
 import { navigate, useRoute } from "../lib/router";
@@ -97,17 +99,23 @@ export function ErrorsScreen() {
   const route = useRoute();
   const range = parseRange(route.query.get("range"));
   const view = parseView(route.query.get("view"));
-  const go = (nextRange: ErrorsRange, nextView: ErrorsView) =>
-    navigate(`/errors?range=${nextRange}${nextView === "calls" ? "&view=calls" : ""}`);
-  const [report, setReport] = useState<ErrorsReport | null>(null);
+  const category = categoryFor(route.path, route.query.get("filter"));
+  const warnings = category !== "errors" && category !== "recovered";
+  const recovered = category === "recovered";
+  const title = warnings ? "Warnings" : recovered ? "Recovered" : "Errors";
+  const go = (nextRange: ErrorsRange, nextView: ErrorsView, nextCategory: Category = category) =>
+    navigate(reportUrl(nextRange, nextView, nextCategory));
+  const [loaded, setLoaded] = useState<{ category: Category; report: ErrorsReport } | null>(null);
+  const totals = loaded?.report.range === range ? loaded.report : null;
+  const report = loaded?.category === category ? totals : null;
   const [loadedAtMs, setLoadedAtMs] = useState(0);
   const [unavailable, setUnavailable] = useState(false);
   const [page, setPage] = useState(0);
   const [reasonFilter, setReasonFilter] = useState<string | null>(null);
   const [showAllReasons, setShowAllReasons] = useState(false);
   const [calls, setCalls] = useState<StatsSnapshot | null>(null);
-  const [showSolved, setShowSolved] = useState(false);
-  const [showHandled, setShowHandled] = useState(false);
+  const [includeSolved, setShowSolved] = useState(false);
+  const showSolved = warnings || recovered || includeSolved;
   const [reloadKey, setReloadKey] = useState(0);
   const [busy, setBusy] = useState(false);
   const [solveError, setSolveError] = useState<string | null>(null);
@@ -116,17 +124,17 @@ export function ErrorsScreen() {
   useEffect(() => {
     let cancelled = false;
     setUnavailable(false);
-    api<ErrorsReport>(`/api/errors?range=${range}`)
+    api<ErrorsReport>(`/api/errors?range=${range}&category=${category}`)
       .then((body) => {
         if (!cancelled) {
-          setReport(body);
+          setLoaded({ category, report: body });
           setLoadedAtMs(Date.now());
         }
       })
       .catch(() => {
         if (!cancelled) {
           setUnavailable(true);
-          setReport(null);
+          setLoaded(null);
         }
       });
     api<StatsSnapshot>(`/api/stats?range=${range}`)
@@ -144,11 +152,13 @@ export function ErrorsScreen() {
     return () => {
       cancelled = true;
     };
-  }, [range, tick, reloadKey]);
+  }, [range, category, tick, reloadKey]);
 
   useEffect(() => {
     setPage(0);
-  }, [range]);
+    setReasonFilter(null);
+    setSolveError(null);
+  }, [range, category]);
 
   if (unavailable) {
     return (
@@ -162,9 +172,8 @@ export function ErrorsScreen() {
     );
   }
 
-  const handledCount = (report?.recovered_errors ?? 0) + (report?.entitlement_errors ?? 0);
-  const allRows: readonly ErrorEntry[] = (report?.recent ?? []).filter((row) => showHandled || row.class === "real");
-  const solvedCount = (report?.total_errors ?? 0) - (report?.open_errors ?? 0) - handledCount;
+  const allRows: readonly ErrorEntry[] = report?.recent ?? [];
+  const solvedCount = totals ? totals.real_errors - totals.open_errors : 0;
   const scopedRows = showSolved ? allRows : allRows.filter((row) => row.resolved_ms === null);
   const reasons = groupReasons(scopedRows);
   const rows = reasonFilter ? scopedRows.filter((row) => reasonOf(row) === reasonFilter) : scopedRows;
@@ -188,9 +197,9 @@ export function ErrorsScreen() {
   };
   const solve = (ids: readonly number[], solved: boolean) => post("/api/errors/resolve", { ids, solved });
   const solveGroup = (group: ErrorGroup, solved: boolean) =>
-    post("/api/errors/resolve-group", { signature: group.signature, range, solved });
+    post("/api/errors/resolve-group", { signature: group.signature, class: group.class, range, solved });
 
-  const allGroups: readonly ErrorGroup[] = (report?.groups ?? []).filter((group) => showHandled || group.class === "real");
+  const allGroups: readonly ErrorGroup[] = report?.groups ?? [];
   // The server ranks by total count; with solved hidden, rank by the open count shown.
   const groups = showSolved
     ? allGroups
@@ -199,11 +208,8 @@ export function ErrorsScreen() {
   // The JSON store keeps no row ids, so it cannot mark errors solved.
   const canSolve = allRows.some((row) => row.id !== null);
 
-  const totalErrors = report
-    ? showSolved
-      ? report.total_errors - (showHandled ? 0 : handledCount)
-      : report.open_errors
-    : 0;
+  const totalErrors = report ? categoryCount(report, category, showSolved) : 0;
+  const empty = !report ? "Loading…" : totalErrors ? "No matching calls in the recent sample." : `No ${recovered ? "recovered calls" : title.toLowerCase()} in this window.`;
   const modelsAffected = new Set(scopedRows.map((row) => row.model)).size;
   const lastError = scopedRows.reduce<UsageRow | null>(
     (latest, row) => (latest === null || row.ts_ms > latest.ts_ms ? row : latest),
@@ -212,7 +218,7 @@ export function ErrorsScreen() {
   const rangeLabel = RANGES.find((option) => option.value === range)?.label ?? range;
   const totalCalls = calls?.filterable && calls.range === range ? calls.overview.requests : 0;
   const errorsSub =
-    totalCalls > 0
+    category === "errors" && totalCalls > 0
       ? `${rangeLabel} · ${formatPct((totalErrors / totalCalls) * PERCENT)} of ${formatNumber(totalCalls)} calls`
       : rangeLabel;
   const sparkDays = report && range === "7d" && scopedRows.length === totalErrors ? lastDays(loadedAtMs) : null;
@@ -223,7 +229,26 @@ export function ErrorsScreen() {
       : "Select a reason to show only those calls";
 
   return (
-    <section className="tab active errors" aria-busy={report === null}>
+    <section className={`tab active errors${warnings ? " warning-view" : ""}`} aria-busy={report === null}>
+      <div role="tablist" aria-label="Failure reports" className="report-tabs">
+        {(["errors", "warnings"] as const).map((tab) => {
+          const active = (tab === "warnings") === warnings;
+          return <button key={tab} id={`tab-${tab}`} type="button" role="tab" aria-selected={active}
+            aria-controls="failure-report" tabIndex={active ? 0 : -1}
+            onClick={() => go(range, view, tab)}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === "Home" ? "errors" : event.key === "End" ? "warnings" : warnings ? "errors" : "warnings";
+              document.getElementById(`tab-${next}`)?.focus();
+              if (next !== tab) go(range, view, next);
+            }}>
+            {tab === "warnings" ? "Warnings" : "Errors"}
+            <Pill tone={tab === "warnings" ? "warn" : "danger"}>{totals ? formatNumber(tab === "warnings" ? totals.warning_errors : totals.open_errors) : "…"}</Pill>
+          </button>;
+        })}
+      </div>
+      <div role="tabpanel" id="failure-report" aria-labelledby={warnings ? "tab-warnings" : "tab-errors"}>
       <div className="toolbar errors-toolbar">
         <Segmented
           label="Errors period"
@@ -232,8 +257,8 @@ export function ErrorsScreen() {
           onChange={(value) => go(value, view)}
         />
         <Segmented label="Errors view" options={VIEWS} value={view} onChange={(value) => go(range, value)} />
-        <span className="dim">Failed calls (HTTP 400+) in the selected window</span>
-        <button
+        {warnings ? <Segmented<WarningFilter> label="Warning type" options={warningFilters} value={category} onChange={(next) => go(range, view, next)} /> : <>
+        {!recovered && <button
           type="button"
           className="btn small"
           aria-pressed={showSolved}
@@ -243,31 +268,32 @@ export function ErrorsScreen() {
           }}
         >
           {showSolved ? "Hide solved" : `Show solved (${formatNumber(solvedCount)})`}
-        </button>
+        </button>}
         <button
           type="button"
           className="btn small"
-          aria-pressed={showHandled}
-          title="Recovered: a fallback answered, the client saw no error. Entitlement: a key without balance or plan, cooled for hours."
-          onClick={() => setShowHandled((current) => !current)}
+          aria-pressed={recovered}
+          title="Attempts retried on a fallback"
+          onClick={() => go(range, view, recovered ? "errors" : "recovered")}
         >
-          {showHandled ? "Hide recovered" : `Show recovered and entitlement (${formatNumber(handledCount)})`}
-        </button>
+          {recovered ? "Back to errors" : `Recovered (${formatNumber(totals?.recovered_errors ?? 0)})`}
+        </button></>}
       </div>
 
+      <p className="dim report-summary" role="status">{totals ? `${formatNumber(totals.total_errors)} failed attempts · ${formatNumber(totals.real_errors)} errors including solved · ${formatNumber(totals.warning_errors)} warnings · ${formatNumber(totals.recovered_errors)} recovered` : "Loading report…"}</p>
       <div className="errors-kpis">
         <KpiCard
-          label="Errors"
+          label={title}
           value={report ? formatNumber(totalErrors) : "…"}
           sub={errorsSub}
-          tone={totalErrors > 0 ? "danger" : "default"}
+          tone={totalErrors > 0 ? warnings ? "warn" : recovered ? "info" : "danger" : "default"}
           series={sparkDays ? dailyErrors(sparkDays, scopedRows) : undefined}
-          seriesLabel="Errors per day, last 7 days"
+          seriesLabel={`${title} per day, last 7 days`}
         />
         <KpiCard
           label="Distinct reasons"
           value={report ? formatNumber(view === "groups" ? groups.length : reasons.length) : "…"}
-          sub={view === "groups" ? "Error groups in this window" : "In recent failures"}
+          sub={view === "groups" ? "In displayed groups" : "In recent calls"}
         />
         <KpiCard
           label="Models affected"
@@ -277,9 +303,9 @@ export function ErrorsScreen() {
           seriesLabel="Models with a failure per day, last 7 days"
         />
         <KpiCard
-          label="Last error"
-          value={lastError ? formatDateTime(lastError.ts_ms) : "None"}
-          sub={lastError ? `Most recent failed call · ${lastError.model}` : "No failures in this window"}
+          label="Last occurrence"
+          value={!report ? "…" : lastError ? formatDateTime(lastError.ts_ms) : "None"}
+          sub={lastError ? `Most recent call · ${lastError.model}` : "In recent calls"}
         />
       </div>
 
@@ -291,8 +317,8 @@ export function ErrorsScreen() {
             </p>
           ) : null}
           <Panel
-            title="Error groups"
-            sub="Failures with the same reason once ids, numbers and timestamps are masked"
+            title={warnings ? "Warning groups" : recovered ? "Recovered groups" : "Error groups"}
+            sub={`Grouped by reason · ${formatNumber(groupTotal)} of ${formatNumber(totalErrors)} attempts shown`}
           >
             <div className="table-scroll">
               <table className="table errors-reasons errors-groups">
@@ -301,18 +327,19 @@ export function ErrorsScreen() {
                     <th className="num">Count</th>
                     <th>Share</th>
                     <th>Signature</th>
+                    {warnings && <th>Provider</th>}
                     <th>Models</th>
                     <th>Last seen</th>
-                    <th>
+                    {warnings ? <th>Reset</th> : <th>
                       <span className="sr-only">Action</span>
-                    </th>
+                    </th>}
                   </tr>
                 </thead>
                 <tbody>
                   {groups.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="dim errors-empty">
-                        {report === null ? "Loading…" : "No errors in this window."}
+                      <td colSpan={warnings ? 7 : 6} className="dim errors-empty" role="status">
+                        {empty}
                       </td>
                     </tr>
                   ) : (
@@ -320,7 +347,7 @@ export function ErrorsScreen() {
                       const shown = showSolved ? group.count : group.open;
                       const share = groupTotal > 0 ? shown / groupTotal : 0;
                       return (
-                        <tr key={group.signature}>
+                        <tr key={`${group.class}:${group.signature}`}>
                           <td
                             className="num errors-reason-count"
                             title={`${formatNumber(group.open)} open, ${formatNumber(group.resolved)} solved`}
@@ -331,18 +358,20 @@ export function ErrorsScreen() {
                             <ShareBar fraction={share} label={`${formatPct(share * PERCENT)} of failures`} />
                           </td>
                           <td className="mono errors-reason-text" title={group.sample ?? group.signature}>
-                            {group.signature}
+                            {warnings && <Pill tone="warn">{classLabels[group.class]}</Pill>} {group.signature}
                           </td>
+                          {warnings && <td data-label="Provider">{namesLabel(group.profiles, group.profile_count)}</td>}
                           <td
                             className="mono errors-reason-models"
+                            data-label="Models"
                             title={`Profiles: ${namesLabel(group.profiles, group.profile_count)}`}
                           >
                             <ModelList ids={group.models.map((entry) => entry.name)} />
                             {group.model_count > group.models.length ? ` +${formatNumber(group.model_count - group.models.length)}` : null}
                           </td>
-                          <td className="nowrap errors-reason-last">{formatDateTime(group.last_ts_ms)}</td>
-                          <td className="nowrap">
-                            {!canSolve ? (
+                          <td className="nowrap errors-reason-last" data-label="Last seen">{formatDateTime(group.last_ts_ms)}</td>
+                          <td className="nowrap" data-label="Reset">
+                            {warnings ? group.reset_ms ? formatDateTime(group.reset_ms) : "Unknown" : !canSolve ? (
                               <span className="dim" title="Solved state needs the SQLite store">
                                 n/a
                               </span>
@@ -383,7 +412,7 @@ export function ErrorsScreen() {
               sub={reasonsSub}
               actions={
                 <>
-                  {reasonFilter && openInReason.length > 0 ? (
+                  {!warnings && reasonFilter && openInReason.length > 0 ? (
                     <button
                       type="button"
                       className="btn small"
@@ -468,7 +497,7 @@ export function ErrorsScreen() {
           ) : null}
 
           <Panel
-            title="Failed calls"
+            title={warnings ? "Warning calls" : recovered ? "Recovered calls" : "Failed calls"}
             sub={`${formatNumber(rows.length)} shown${reasonFilter ? ", filtered by reason" : ""}`}
             actions={
               <div className="usage-pager">
@@ -499,32 +528,34 @@ export function ErrorsScreen() {
                 <thead>
                   <tr>
                     <th>Time</th>
+                    {warnings && <th>Provider</th>}
                     <th>Model</th>
                     <th className="num">Status</th>
                     <th className="num">Latency</th>
                     <th>Reason</th>
-                    <th>Solved</th>
+                    <th>{warnings ? "Reset" : "Solved"}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {pageRows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="dim errors-empty">
-                        {report === null ? "Loading…" : "No errors in this window."}
+                      <td colSpan={warnings ? 7 : 6} className="dim errors-empty" role="status">
+                        {empty}
                       </td>
                     </tr>
                   ) : (
                     pageRows.map((row) => (
                       <tr key={`${row.ts_ms}-${row.model}-${row.status}-${row.latency_ms}`}>
-                        <td className="mono nowrap">{formatDateTime(row.ts_ms)}</td>
-                        <td className="mono nowrap"><ModelName id={row.model} profile={row.profile} /></td>
-                        <td className="num t-err">{row.status}</td>
-                        <td className="num nowrap">{formatMs(row.latency_ms)}</td>
+                        <td className="mono nowrap" data-label="Time">{formatDateTime(row.ts_ms)}</td>
+                        {warnings && <td data-label="Provider">{row.served_provider ?? row.profile}</td>}
+                        <td className="mono nowrap" data-label="Model"><ModelName id={row.model} profile={row.profile} /></td>
+                        <td data-label="Status" className={warnings || recovered ? "num" : "num t-err"}>{row.status}</td>
+                        <td className="num nowrap" data-label="Latency">{formatMs(row.latency_ms)}</td>
                         <td className="mono errors-call-reason" title={row.error ?? undefined}>
-                          {row.error ?? <span className="dim">not recorded</span>}
+                          {warnings && <Pill tone="warn">{classLabels[row.class]}</Pill>} {row.error ?? <span className="dim">not recorded</span>}
                         </td>
-                        <td className="nowrap">
-                          {row.id === null ? (
+                        <td className="nowrap" data-label="Reset">
+                          {warnings ? row.reset_ms ? formatDateTime(row.reset_ms) : "Unknown" : row.id === null ? (
                             <span className="dim" title="Solved state needs the SQLite store">
                               n/a
                             </span>
@@ -547,6 +578,7 @@ export function ErrorsScreen() {
           </Panel>
         </div>
       )}
+      </div>
     </section>
   );
 }
