@@ -868,7 +868,10 @@ async fn attempt_loop_inner(
                     apm::finish(
                         route.child(),
                         apm::OP_PROVIDER,
-                        apm::Outcome::from_status(status),
+                        apm::Outcome::from_response(
+                            status,
+                            note.as_ref().map(|value| value.0.as_str()),
+                        ),
                         &model_id.qualified(),
                         attempt_started,
                     );

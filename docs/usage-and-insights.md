@@ -10,11 +10,17 @@ Each request records its client from the User-Agent (plus a marker for Copilot C
 
 ## Which failures count
 
-Stats count only the failures the client saw. Two kinds of failed row are left out of request
-counts, error counts, success rates, failure streaks, token totals and session figures:
+Stats exclude these attempts from request counts, error counts, success rates and session figures:
 
 - an attempt the hub retried on a fallback,
-- an entitlement failure: no balance, no package, or a spent free plan.
+- entitlement failures, exhausted budgets or credits, quota and rate limits,
+- confirmed invalid, unknown or retired models.
+
+**Errors → Warnings** shows the last two categories. The Errors badge counts unsolved real errors today.
+`/api/errors` returns `total_errors` (raw), `real_errors` (including solved), `open_errors` (unsolved real),
+`recovered_errors` and `warning_errors`. Warnings sum `quota_errors`, `entitlement_errors`, `budget_errors`
+and `invalid_model_errors`. SQLite counts the full window. The JSON store retains only 200 recent rows
+for classification; its all-time raw total can include older attempts whose reasons are no longer available.
 
 The store still keeps these rows, and the **Errors** page lists them. The local tuner's advice and
 compaction detection also still read them.

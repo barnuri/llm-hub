@@ -236,10 +236,11 @@ impl Store {
         format!("client IS NOT '{KEEP_WARM_CLIENT}'")
     }
 
-    /// When a failed `requests` row counts as solved: its own mark, or a later solve of the same reason.
+    /// Only real failures share reason-wide marks. Warnings and retries keep their own row marks.
     fn resolved_ms_sql() -> &'static str {
         "COALESCE(requests.resolved_ms, (SELECT e.resolved_ms FROM error_resolutions e
-            WHERE e.reason = COALESCE(requests.error, '') AND e.resolved_ms >= requests.ts_ms))"
+            WHERE e.reason = COALESCE(requests.error, '') AND e.resolved_ms >= requests.ts_ms
+            AND hub_class(requests.status, requests.error) = 'real'))"
     }
 
     /// Runs `ddl` unless `existing` already has the column `name`.
@@ -1039,6 +1040,7 @@ impl Store {
                                     "INSERT INTO error_resolutions (reason, resolved_ms)
                                      SELECT COALESCE(error, ''), ?1 FROM requests
                                      WHERE id = ?2 AND status >= 400
+                                     AND hub_class(status, error) = 'real'
                                      ON CONFLICT(reason) DO UPDATE SET resolved_ms = excluded.resolved_ms",
                                     rusqlite::params![db_i64(ms), id],
                                 )
@@ -1048,7 +1050,8 @@ impl Store {
                             guard
                                 .execute(
                                     "DELETE FROM error_resolutions WHERE reason IN
-                                     (SELECT COALESCE(error, '') FROM requests WHERE id = ?1 AND status >= 400)",
+                                     (SELECT COALESCE(error, '') FROM requests WHERE id = ?1 AND status >= 400
+                                      AND hub_class(status, error) = 'real')",
                                     rusqlite::params![id],
                                 )
                                 .map_err(|e| e.to_string())?;

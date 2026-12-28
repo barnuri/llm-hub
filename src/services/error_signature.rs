@@ -307,6 +307,7 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             .cmp(&a.count)
             .then(b.last_ts_ms.cmp(&a.last_ts_ms))
             .then_with(|| a.signature.cmp(&b.signature))
+            .then_with(|| a.class.label().cmp(b.class.label()))
     });
     out.truncate(max_groups);
     out

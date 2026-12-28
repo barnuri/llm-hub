@@ -1282,7 +1282,7 @@ const MAX_RESOLVE_IDS: usize = 500;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveErrorGroupInput {
-    /// Limit the action to the displayed class when signatures coincide.
+    /// Limit the action to the displayed class. Defaults to real errors.
     pub class: Option<ErrorClass>,
     /// `groups[].signature` from `/api/errors`.
     pub signature: String,
@@ -1313,15 +1313,12 @@ pub async fn resolve_error_group(
         return Err(AppError::BadRequest("signature must not be empty".into()));
     }
     let since_ms = errors_since_ms(input.range.as_deref().unwrap_or("7d"))?;
+    let target_class = input.class.unwrap_or(ErrorClass::Real);
     let ids: Vec<i64> = store
         .error_reasons(since_ms, !input.solved)
         .map_err(AppError::Internal)?
         .into_iter()
-        .filter(|(_, error, status)| {
-            input
-                .class
-                .is_none_or(|class| classify(error.as_deref(), *status) == class)
-        })
+        .filter(|(_, error, status)| classify(error.as_deref(), *status) == target_class)
         .filter(|(_, error, status)| error_signature(error.as_deref(), *status) == input.signature)
         .map(|(id, _, _)| id)
         .collect();
@@ -3242,6 +3239,63 @@ mod tests {
         )
         .await;
         assert!(matches!(unknown, Err(AppError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn mixed_signatures_keep_counts_and_group_actions_separate() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        let read = || errors(State(state.clone()), Query(ErrorsQuery::default()));
+        for signature in ["[{", "Provider returned error"] {
+            for status in [404, 429, 429] {
+                let mut row = outcome("a/m", status);
+                row.error = Some(signature.into());
+                record(&state, &[row]);
+            }
+        }
+        let Json(report) = read().await.unwrap();
+        assert_eq!(report["total_errors"], 6);
+        assert_eq!(report["open_errors"], 2);
+        assert_eq!(report["warning_errors"], 4);
+        let groups = report["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 4);
+        for signature in ["[{", "Provider returned error"] {
+            for (class, status, count) in [("real", 404, 1), ("quota", 429, 2)] {
+                let group = groups
+                    .iter()
+                    .find(|g| g["signature"] == signature && g["class"] == class)
+                    .unwrap();
+                assert_eq!(group["count"], count);
+                assert_eq!(group["sample_status"], status);
+            }
+            let change = |class, solved| {
+                resolve_error_group(
+                    State(state.clone()),
+                    Json(ResolveErrorGroupInput {
+                        signature: signature.into(),
+                        range: None,
+                        class,
+                        solved,
+                    }),
+                )
+            };
+            let Json(result) = change(None, true).await.unwrap();
+            assert_eq!(result["updated"], 1);
+            let Json(solved) = read().await.unwrap();
+            assert_eq!(solved["open_errors"], 1);
+            assert!(
+                solved["groups"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|g| g["class"] == "quota")
+                    .all(|g| g["open"] == 2)
+            );
+            let Json(result) = change(Some(ErrorClass::Real), false).await.unwrap();
+            assert_eq!(result["updated"], 1);
+            let Json(reopened) = read().await.unwrap();
+            assert_eq!(reopened["open_errors"], 2);
+            assert_eq!(reopened["warning_errors"], 4);
+        }
     }
 
     #[tokio::test]

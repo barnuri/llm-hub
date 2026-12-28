@@ -8227,7 +8227,7 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ErrorClass",
-                "description": "Limit the action to the displayed class when signatures coincide."
+                "description": "Limit the action to the displayed class. Defaults to real errors."
               },
               {
                 "type": "null"
