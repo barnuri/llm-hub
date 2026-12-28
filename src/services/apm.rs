@@ -199,7 +199,11 @@ pub fn traces_body(batch: &[Finished]) -> Value {
                 "startTimeUnixNano": d.start_ns.to_string(),
                 "endTimeUnixNano": d.end_ns.to_string(),
                 "attributes": attrs(d),
-                "status": { "code": if d.outcome == Outcome::Ok { 1 } else { 2 } },
+                "status": { "code": match d.outcome {
+                    Outcome::Quota => 0,
+                    Outcome::Ok => 1,
+                    Outcome::Error | Outcome::Timeout | Outcome::Cancelled => 2,
+                } },
             });
             if let Some(parent) = &d.ctx.parent_id {
                 span["parentSpanId"] = json!(parent);
@@ -444,6 +448,10 @@ mod tests {
         assert_eq!(p["explicitBounds"], json!([]));
         let text = p["attributes"].to_string();
         assert!(text.contains("quota") && text.contains(OP_PROVIDER));
+        let quota = traces_body(&[done(ctx.clone(), Outcome::Quota)]);
+        let warning = &quota["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(warning["status"]["code"], 0);
+        assert!(warning["attributes"].to_string().contains("quota"));
         let t = traces_body(&[done(ctx, Outcome::Error)]);
         let span = &t["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         assert_eq!(span["parentSpanId"], "00f067aa0ba902b7");
