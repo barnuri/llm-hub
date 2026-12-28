@@ -17,6 +17,9 @@ Stats exclude these attempts from request counts, error counts, success rates an
 - confirmed invalid, unknown or retired models.
 
 **Errors → Warnings** shows the last two categories. The Errors badge counts unsolved real errors today.
+**Budget & credits** includes HTTP 402, explicit `budget_exceeded` messages and insufficient balances
+that need a top-up or billing reset. **Quota & rate limits** includes ordinary HTTP 429 throttling.
+OTLP distinguishes `budget` and `quota` with unset span status for both.
 `/api/errors` returns `total_errors` (raw), `real_errors` (including solved), `open_errors` (unsolved real),
 `recovered_errors` and `warning_errors`. Warnings sum `quota_errors`, `entitlement_errors`, `budget_errors`
 and `invalid_model_errors`. SQLite counts the full window. The JSON store retains only 200 recent rows

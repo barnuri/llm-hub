@@ -25,6 +25,7 @@ pub enum Outcome {
     Ok,
     Error,
     Quota,
+    Budget,
     InvalidModel,
     Timeout,
     Cancelled,
@@ -36,6 +37,7 @@ impl Outcome {
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Quota => "quota",
+            Self::Budget => "budget",
             Self::InvalidModel => "invalid_model",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
@@ -53,7 +55,8 @@ impl Outcome {
         match status {
             408 | 504 => Self::Timeout,
             400..=599 => match classify(reason, status) {
-                ErrorClass::Quota | ErrorClass::Budget | ErrorClass::Entitlement => Self::Quota,
+                ErrorClass::Quota | ErrorClass::Entitlement => Self::Quota,
+                ErrorClass::Budget => Self::Budget,
                 ErrorClass::InvalidModel => Self::InvalidModel,
                 ErrorClass::Real | ErrorClass::Recovered => Self::Error,
             },
@@ -211,7 +214,7 @@ pub fn traces_body(batch: &[Finished]) -> Value {
                 "endTimeUnixNano": d.end_ns.to_string(),
                 "attributes": attrs(d),
                 "status": { "code": match d.outcome {
-                    Outcome::Quota | Outcome::InvalidModel => 0,
+                    Outcome::Quota | Outcome::Budget | Outcome::InvalidModel => 0,
                     Outcome::Ok => 1,
                     Outcome::Error | Outcome::Timeout | Outcome::Cancelled => 2,
                 } },
@@ -463,6 +466,10 @@ mod tests {
         let warning = &quota["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         assert_eq!(warning["status"]["code"], 0);
         assert!(warning["attributes"].to_string().contains("quota"));
+        let budget = traces_body(&[done(ctx.clone(), Outcome::from_status(402))]);
+        let warning = &budget["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(warning["status"]["code"], 0);
+        assert!(warning["attributes"].to_string().contains("budget"));
         let model = Outcome::from_response(404, Some("model_not_found"));
         let trace = traces_body(&[done(ctx.clone(), model)]);
         let span = &trace["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
@@ -497,7 +504,7 @@ mod tests {
         assert_eq!(Outcome::from_status(429), Outcome::Quota);
         assert_eq!(
             Outcome::from_response(502, Some("Budget exceeded")),
-            Outcome::Quota
+            Outcome::Budget
         );
         assert_eq!(
             Outcome::from_response(403, Some("insufficient_quota")),

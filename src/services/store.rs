@@ -121,6 +121,8 @@ struct JsonState {
 struct Totals {
     #[serde(default)]
     classified_warnings: bool,
+    #[serde(default)]
+    classified_payments: bool,
     requests: u64,
     errors: u64,
     tokens_in: u64,
@@ -482,26 +484,28 @@ impl Store {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(_) => JsonState::default(),
         };
-        if !state.totals.classified_warnings {
+        if !state.totals.classified_payments {
+            use crate::services::error_class::{ErrorClass, classify, classify_for_report};
             let newly_hidden = state
                 .recent
                 .iter()
                 .filter(|row| {
-                    !is_keep_warm_row(row)
-                        && row.status >= ERROR_STATUS_MIN
-                        && matches!(
-                            crate::services::error_class::classify(
-                                row.error.as_deref(),
-                                row.status
-                            ),
-                            crate::services::error_class::ErrorClass::Quota
-                                | crate::services::error_class::ErrorClass::Budget
-                                | crate::services::error_class::ErrorClass::InvalidModel
-                        )
+                    if is_keep_warm_row(row) || row.status < ERROR_STATUS_MIN {
+                        return false;
+                    }
+                    let reason = row.error.as_deref();
+                    let previous = classify_for_report(reason, row.status, false);
+                    let already_hidden = match previous {
+                        ErrorClass::Real => false,
+                        ErrorClass::Recovered | ErrorClass::Entitlement => true,
+                        _ => state.totals.classified_warnings,
+                    };
+                    !already_hidden && classify(reason, row.status) != ErrorClass::Real
                 })
                 .count();
             state.totals.hidden_failures += u64::try_from(newly_hidden).unwrap_or_default();
             state.totals.classified_warnings = true;
+            state.totals.classified_payments = true;
         }
         Store::Json(Box::new(Mutex::new(JsonStore {
             path: path_buf,
@@ -4940,6 +4944,10 @@ mod tests {
         let mut saved: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         saved["totals"]["classified_warnings"] = false.into();
+        saved["totals"]
+            .as_object_mut()
+            .unwrap()
+            .remove("classified_payments");
         saved["totals"]["hidden_failures"] = 0.into();
         std::fs::write(&path, saved.to_string()).unwrap();
         let store = Store::open("json", path.to_str()).unwrap();
@@ -4950,6 +4958,36 @@ mod tests {
         let store = Store::open("json", path.to_str()).unwrap();
         assert_eq!(store.usage().unwrap().total_errors, 1);
         assert_eq!(store.errors(None).unwrap().0, 2);
+    }
+
+    #[test]
+    fn payment_migration_only_hides_previously_counted_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        let store = Store::open("json", path.to_str()).unwrap();
+        let mut row = sample_outcome();
+        for (status, reason) in [
+            (402, "Payment required"),
+            (402, "Budget exceeded"),
+            (429, "Insufficient balance"),
+            (400, "Bad request"),
+        ] {
+            row.status = status;
+            row.error = Some(reason.into());
+            store.record(&row).unwrap();
+        }
+        drop(store);
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        saved["totals"]
+            .as_object_mut()
+            .unwrap()
+            .remove("classified_payments");
+        saved["totals"]["hidden_failures"] = 2.into();
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let store = Store::open("json", path.to_str()).unwrap();
+        assert_eq!(store.usage().unwrap().total_errors, 1);
+        assert_eq!(store.errors(None).unwrap().0, 4);
     }
 
     #[test]
