@@ -239,6 +239,7 @@ fn is_id(word: &str) -> bool {
 /// Failed rows that share an exact reason, status, model and profile in the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorTally {
+    pub reset_ms: Option<u64>,
     pub error: Option<String>,
     pub status: u16,
     pub model: String,
@@ -251,6 +252,7 @@ pub struct ErrorTally {
 
 #[derive(Default)]
 struct GroupAcc {
+    reset_ms: Option<u64>,
     count: u64,
     open: u64,
     first_ts_ms: u64,
@@ -277,6 +279,7 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             acc.last_ts_ms = tally.last_ts_ms;
             acc.sample.clone_from(&tally.error);
             acc.sample_status = tally.status;
+            acc.reset_ms = tally.reset_ms;
         }
         acc.count += tally.count;
         acc.open += tally.open;
@@ -286,7 +289,9 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
     let mut out: Vec<ErrorGroup> = groups
         .into_iter()
         .map(|((signature, class), acc)| ErrorGroup {
-            reset_ms: class.reset_ms(acc.sample.as_deref(), acc.last_ts_ms),
+            reset_ms: acc
+                .reset_ms
+                .or_else(|| class.reset_ms(acc.sample.as_deref(), acc.last_ts_ms)),
             signature,
             count: acc.count,
             open: acc.open,
@@ -532,6 +537,7 @@ mod tests {
         ts: u64,
     ) -> ErrorTally {
         ErrorTally {
+            reset_ms: None,
             error: Some(error.into()),
             status: 400,
             model: model.into(),

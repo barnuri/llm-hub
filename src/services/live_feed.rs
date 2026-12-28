@@ -26,6 +26,15 @@ impl LiveFeed {
     /// Sends a usage row for a finished request. Without a listener it returns before it reads
     /// `pricing`, and keep-warm pings are never sent.
     pub fn publish(&self, outcome: &RequestOutcome, pricing: impl FnOnce() -> PricingBook) {
+        self.publish_with_reset(outcome, None, pricing);
+    }
+
+    pub(crate) fn publish_with_reset(
+        &self,
+        outcome: &RequestOutcome,
+        reset_ms: Option<u64>,
+        pricing: impl FnOnce() -> PricingBook,
+    ) {
         if self.sender.receiver_count() == 0 || is_keep_warm(outcome.client.as_deref()) {
             return;
         }
@@ -35,6 +44,7 @@ impl LiveFeed {
             crate::services::stats::cache_write_label(outcome);
         let peer = outcome.source.as_deref() == Some("peer");
         let row = UsageRow {
+            reset_ms,
             ts_ms: now_ms(),
             model: outcome.model_key.clone(),
             profile: outcome.profile.clone(),
@@ -108,6 +118,18 @@ mod tests {
 
     fn book() -> PricingBook {
         PricingBook::from_hub(&HubConfig::from_map(&HashMap::new()).unwrap())
+    }
+
+    #[test]
+    fn reported_warning_includes_reset() {
+        let feed = LiveFeed::default();
+        let mut receiver = feed.subscribe();
+        let mut row = outcome(None);
+        row.status = 429;
+        feed.publish_with_reset(&row, Some(123_456), book);
+        let json = serde_json::to_value(receiver.try_recv().unwrap().reported()).unwrap();
+        assert_eq!(json["failure_class"], "quota");
+        assert_eq!(json["reset_ms"], 123_456);
     }
 
     #[test]

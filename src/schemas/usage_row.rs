@@ -23,6 +23,8 @@ impl UsageRow {
 
 #[derive(Debug, Serialize, Clone)]
 pub struct UsageRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_ms: Option<u64>,
     pub ts_ms: u64,
     pub model: String,
     pub profile: String,
@@ -68,6 +70,7 @@ impl<'de> Deserialize<'de> for UsageRow {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
         struct Raw {
+            reset_ms: Option<u64>,
             ts_ms: u64,
             model: String,
             profile: String,
@@ -110,6 +113,7 @@ impl<'de> Deserialize<'de> for UsageRow {
         }
         let raw = Raw::deserialize(d)?;
         Ok(UsageRow {
+            reset_ms: raw.reset_ms,
             ts_ms: raw.ts_ms,
             model: raw.model,
             profile: raw.profile,

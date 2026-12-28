@@ -6,7 +6,6 @@ use crate::services::error_class::{ErrorClass, classify, readable};
 /// One failed request. `id` is `None` for the JSON store, which cannot mark rows solved.
 #[derive(Serialize)]
 pub struct ErrorEntry {
-    pub reset_ms: Option<u64>,
     pub id: Option<i64>,
     /// Unix ms when a person marked the error solved. `None` while open.
     pub resolved_ms: Option<u64>,
@@ -21,9 +20,11 @@ impl ErrorEntry {
     #[must_use]
     pub fn new(id: Option<i64>, resolved_ms: Option<u64>, mut row: UsageRow) -> Self {
         let class = classify(row.error.as_deref(), row.status);
+        row.reset_ms = row
+            .reset_ms
+            .or_else(|| class.reset_ms(row.error.as_deref(), row.ts_ms));
         row.error = readable(row.error.take());
         Self {
-            reset_ms: class.reset_ms(row.error.as_deref(), row.ts_ms),
             id,
             resolved_ms,
             class,

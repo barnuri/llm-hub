@@ -243,6 +243,7 @@ export interface SeriesPoint {
 export type StatsRange = "live" | "1d" | "7d" | "30d" | "all";
 
 export interface UsageRow {
+  readonly reset_ms?: number | null;
   readonly failure_class?: ErrorClass;
   readonly served_provider?: string | null;
   readonly ts_ms: number;
@@ -272,7 +273,6 @@ export interface UsageReport {
 }
 
 export interface ErrorEntry extends UsageRow {
-  readonly reset_ms?: number | null;
   /** Request id for `POST /api/errors/resolve`. Null for the JSON store, which cannot mark rows. */
   readonly id: number | null;
   /** Unix ms when the error was marked solved. Null while open. */

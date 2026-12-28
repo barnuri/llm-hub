@@ -511,11 +511,20 @@ impl Store {
 
     /// Writes the request row and returns its id. The json store keeps no row ids and returns `None`.
     pub fn record(&self, outcome: &RequestOutcome) -> Result<Option<i64>, String> {
+        self.record_with_reset(outcome, None)
+    }
+
+    pub(crate) fn record_with_reset(
+        &self,
+        outcome: &RequestOutcome,
+        reset_ms: Option<u64>,
+    ) -> Result<Option<i64>, String> {
         let (cache_write_source, uncached_input_tokens) =
             crate::services::stats::cache_write_label(outcome);
         let cache_uncached_input_tokens = crate::services::stats::uncached_input_for(outcome);
         let peer = outcome.source.as_deref() == Some("peer");
         let row = UsageRow {
+            reset_ms,
             ts_ms: now_ms(),
             model: outcome.model_key.clone(),
             profile: outcome.profile.clone(),
@@ -549,8 +558,8 @@ impl Store {
                             ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
                             routed_by, attempt, role, cache_write_source, uncached_input_tokens,
-                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider, source, hub_sha, hub_version
-                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                            cache_uncached_input_tokens, traceparent, task_id, data_policy, served_provider, source, hub_sha, hub_version, reset_ms
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
                         rusqlite::params![
                             db_i64(row.ts_ms),
                             row.model,
@@ -579,6 +588,7 @@ impl Store {
                             row.source,
                             row.hub_sha,
                             row.hub_version,
+                            row.reset_ms.map(db_i64),
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -742,7 +752,7 @@ impl Store {
                     .prepare(&format!(
                         "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                                 ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                                cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version
+                                cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version, reset_ms
                          FROM requests WHERE {} ORDER BY id DESC LIMIT ?1",
                         Self::not_keep_warm_sql()
                     ))
@@ -813,7 +823,7 @@ impl Store {
                 let mut list_sql = format!(
                     "SELECT ts_ms, model, profile, status, latency_ms, tokens_in, tokens_out,
                             ttft_ms, cache_read_tokens, cache_write_tokens, error, client, session_id, worker,
-                            cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version, id, {}
+                            cache_write_source, uncached_input_tokens, data_policy, served_provider, source, hub_sha, hub_version, id, {}, reset_ms
                      FROM requests WHERE status >= {ERROR_STATUS_MIN} AND {}",
                     Self::resolved_ms_sql(),
                     Self::not_keep_warm_sql()
@@ -917,7 +927,7 @@ impl Store {
                 let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
                 let mut sql = format!(
                     "SELECT error, status, model, profile, COUNT(*),
-                            SUM(CASE WHEN {} IS NULL THEN 1 ELSE 0 END), MIN(ts_ms), MAX(ts_ms)
+                            SUM(CASE WHEN {} IS NULL THEN 1 ELSE 0 END), MIN(ts_ms), MAX(ts_ms), reset_ms
                      FROM requests WHERE status >= {ERROR_STATUS_MIN} AND {}",
                     Self::resolved_ms_sql(),
                     Self::not_keep_warm_sql()
@@ -927,11 +937,12 @@ impl Store {
                     sql.push_str(" AND ts_ms >= ?");
                     params.push(rusqlite::types::Value::Integer(db_i64(since)));
                 }
-                sql.push_str(" GROUP BY error, status, model, profile");
+                sql.push_str(" GROUP BY error, status, model, profile, reset_ms");
                 let mut stmt = guard.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
                     .query_map(rusqlite::params_from_iter(params.iter()), |r| {
                         Ok(ErrorTally {
+                            reset_ms: r.get::<_, Option<i64>>(8)?.map(db_u64),
                             error: r.get(0)?,
                             status: u16::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
                             model: r.get(2)?,
@@ -952,6 +963,7 @@ impl Store {
                 Ok(recent
                     .into_iter()
                     .map(|entry| ErrorTally {
+                        reset_ms: entry.row.reset_ms,
                         error: entry.row.error,
                         status: entry.row.status,
                         model: entry.row.model,
@@ -3143,6 +3155,10 @@ fn migrate_requests_columns(conn: &Connection) -> Result<(), String> {
         "ALTER TABLE requests ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0",
     )?;
     add("error", "ALTER TABLE requests ADD COLUMN error TEXT")?;
+    add(
+        "reset_ms",
+        "ALTER TABLE requests ADD COLUMN reset_ms INTEGER",
+    )?;
     add("client", "ALTER TABLE requests ADD COLUMN client TEXT")?;
     add(
         "session_id",
@@ -3327,6 +3343,11 @@ fn parse_cache_write_source(
 
 fn map_usage_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UsageRow> {
     Ok(UsageRow {
+        reset_ms: r
+            .get::<_, Option<i64>>("reset_ms")
+            .ok()
+            .flatten()
+            .map(db_u64),
         ts_ms: db_u64(r.get::<_, i64>(0)?),
         model: r.get(1)?,
         profile: r.get(2)?,
@@ -4904,6 +4925,51 @@ mod tests {
         let columns = table_columns(&conn.lock().unwrap(), "requests").unwrap();
         assert!(columns.iter().any(|c| c == "cache_write_source"));
         assert!(columns.iter().any(|c| c == "uncached_input_tokens"));
+    }
+
+    #[test]
+    fn legacy_json_reclassifies_retained_warnings_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy.json");
+        let store = Store::open("json", path.to_str()).unwrap();
+        let mut row = sample_outcome();
+        row.status = 400;
+        row.error = Some("Invalid model: old".into());
+        store.record(&row).unwrap();
+        drop(store);
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        saved["totals"]["classified_warnings"] = false.into();
+        saved["totals"]["hidden_failures"] = 0.into();
+        std::fs::write(&path, saved.to_string()).unwrap();
+        let store = Store::open("json", path.to_str()).unwrap();
+        assert_eq!(store.usage().unwrap().total_errors, 0);
+        row.error = Some("invalid request".into());
+        store.record(&row).unwrap();
+        drop(store);
+        let store = Store::open("json", path.to_str()).unwrap();
+        assert_eq!(store.usage().unwrap().total_errors, 1);
+        assert_eq!(store.errors(None).unwrap().0, 2);
+    }
+
+    #[test]
+    fn warning_reset_survives_reopen_and_grouping() {
+        for kind in ["sqlite", "json"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history");
+            let store = Store::open(kind, path.to_str()).unwrap();
+            let mut row = sample_outcome();
+            row.status = 429;
+            store.record_with_reset(&row, Some(123_456)).unwrap();
+            drop(store);
+            let store = Store::open(kind, path.to_str()).unwrap();
+            assert_eq!(store.errors(None).unwrap().1[0].row.reset_ms, Some(123_456));
+            let groups = crate::services::error_signature::group_errors(
+                &store.error_tallies(None).unwrap(),
+                10,
+            );
+            assert_eq!(groups[0].reset_ms, Some(123_456));
+        }
     }
 
     #[test]

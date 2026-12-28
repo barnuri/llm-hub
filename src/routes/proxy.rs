@@ -4326,7 +4326,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         crate::services::pricing::outcome_cost_parts(&state.pricing_book(), &outcome).total();
     state.record_outcome(&outcome, None);
     state.publish_live(&outcome);
-    record_request(state, &outcome, None).await;
+    record_request(state, &outcome, None, None).await;
     cost_usd
 }
 
@@ -5135,6 +5135,7 @@ fn build_response(
     metadata: RequestMetadata,
 ) -> Response {
     let status = upstream.status();
+    let reset = reset_hint(&upstream);
     let limit_model =
         prompt_limit_model(state, status, upstream.headers(), model_id, upstream_path);
     let rejected_model =
@@ -5396,8 +5397,17 @@ fn build_response(
         );
         finish_selection(&state_for_stats, selection, &outcome, stop);
         state_for_stats.record_outcome(&outcome, request_state.as_ref());
-        state_for_stats.publish_live(&outcome);
-        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
+        let reset_ms = warning_reset(&outcome, reset, &summary.tail);
+        state_for_stats
+            .live_feed()
+            .publish_with_reset(&outcome, reset_ms, || state_for_stats.pricing_book());
+        record_request(
+            &state_for_stats,
+            &outcome,
+            prompt_body.map(|b| (b, logs)),
+            reset_ms,
+        )
+        .await;
     });
 
     let mut builder = Response::builder().status(status);
@@ -5803,6 +5813,7 @@ async fn build_anthropic_response(
     metadata: RequestMetadata,
 ) -> Response {
     let upstream_status = upstream.status();
+    let reset = reset_hint(&upstream);
     let limit_model = prompt_limit_model(
         state,
         upstream_status,
@@ -5963,12 +5974,21 @@ async fn build_anthropic_response(
             save_answer(&state_for_stats, &attempt, &raw);
         }
         state_for_stats.record_outcome(&outcome, request_state.as_ref());
-        state_for_stats.publish_live(&outcome);
+        let reset_ms = warning_reset(&outcome, reset, &raw);
+        state_for_stats
+            .live_feed()
+            .publish_with_reset(&outcome, reset_ms, || state_for_stats.pricing_book());
         if let Some(mut commit) = commit.filter(|_| outcome.error.is_none()) {
             commit.prefix_tokens = outcome.cache_read_tokens + outcome.cache_write_tokens;
             commit.apply(&state_for_stats);
         }
-        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
+        record_request(
+            &state_for_stats,
+            &outcome,
+            prompt_body.map(|b| (b, logs)),
+            reset_ms,
+        )
+        .await;
     });
 
     let mut builder = Response::builder().status(status);
@@ -6130,11 +6150,12 @@ async fn record_request(
     state: &AppState,
     outcome: &RequestOutcome,
     prompt: Option<(Bytes, LogPaths<'_>)>,
+    reset_ms: Option<u64>,
 ) {
     let Some(store) = state.store() else {
         return;
     };
-    match store.record(outcome) {
+    match store.record_with_reset(outcome, reset_ms) {
         Ok(Some(request_id)) => {
             if let Some((body, paths)) = prompt {
                 record_prompt_shape(state.clone(), request_id, body, outcome, paths).await;
@@ -6441,6 +6462,35 @@ fn extract_model_prefix(buffered: &Bytes) -> Option<String> {
     let start = after.find('"')? + 1;
     let end = after[start..].find('"')? + start;
     Some(after[start..end].to_string())
+}
+
+fn reset_hint(upstream: &reqwest::Response) -> Option<u64> {
+    if upstream.status().as_u16() < ERROR_STATUS_MIN {
+        return None;
+    }
+    let now = unix_ms_now();
+    let (wait, _) = reset_after(upstream.headers(), now)?;
+    if wait >= HINT_CAP {
+        return None;
+    }
+    u64::try_from(now)
+        .ok()?
+        .checked_add(u64::try_from(wait.as_millis()).ok()?)
+}
+
+fn warning_reset(outcome: &RequestOutcome, hint: Option<u64>, raw: &[u8]) -> Option<u64> {
+    use crate::services::error_class::{ErrorClass, classify, provider_reset};
+    let message = outcome.error.as_deref()?;
+    if !matches!(
+        classify(Some(message), outcome.status),
+        ErrorClass::Quota | ErrorClass::Budget | ErrorClass::Entitlement
+    ) {
+        return None;
+    }
+    hint.or_else(|| {
+        let body = serde_json::from_slice(&crate::utils::decode::decode_body(raw)).ok()?;
+        provider_reset(&body, message, now_ms())
+    })
 }
 
 /// Short, human-readable reason for a failed upstream body: the JSON
@@ -7441,6 +7491,28 @@ mod tests {
             error_reason(429, &enc.finish().unwrap()),
             "quota exceeded for this key"
         );
+    }
+
+    #[test]
+    fn warning_reset_uses_the_provider_hint_only_for_limit_failures() {
+        let response = axum::http::Response::builder()
+            .status(429)
+            .header("retry-after", "20")
+            .body(Vec::<u8>::new())
+            .unwrap();
+        let now = now_ms();
+        let hint = reset_hint(&response.into()).unwrap();
+        assert!(hint >= now + 20_000 && hint <= now_ms() + 20_000);
+        let mut outcome = RequestOutcome {
+            status: 429,
+            error: Some("rate limited".into()),
+            ..Default::default()
+        };
+        assert_eq!(warning_reset(&outcome, Some(hint), b""), Some(hint));
+        let body = br#"{"error":{"reset_at_ms":1800000000123}}"#;
+        assert_eq!(warning_reset(&outcome, None, body), Some(1_800_000_000_123));
+        outcome.status = 401;
+        assert_eq!(warning_reset(&outcome, Some(hint), body), None);
     }
 
     #[test]

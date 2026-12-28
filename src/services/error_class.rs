@@ -48,8 +48,7 @@ impl ErrorClass {
         }
         let text = reason?;
         let body = serde_json::from_str(text).unwrap_or(Value::Null);
-        let wait = crate::services::rate_limit::body_retry_delay(&body, text)?;
-        timestamp.checked_add(u64::try_from(wait.as_millis()).ok()?)
+        provider_reset(&body, text, timestamp)
     }
 
     pub fn label(self) -> &'static str {
@@ -62,6 +61,35 @@ impl ErrorClass {
             Self::InvalidModel => "invalid_model",
         }
     }
+}
+
+/// Use explicit provider hints only. Routing also supplies default cooldowns, which are estimates.
+pub fn provider_reset(body: &Value, text: &str, timestamp: u64) -> Option<u64> {
+    for path in [
+        "/error/reset_at_ms",
+        "/reset_at_ms",
+        "/error/resets_at",
+        "/resets_at",
+        "/error/metadata/headers/X-RateLimit-Reset",
+    ] {
+        if let Some(raw) = body
+            .pointer(path)
+            .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+        {
+            return if path.ends_with("_ms") || raw > 100_000_000_000 {
+                Some(raw)
+            } else if raw > 1_000_000_000 {
+                raw.checked_mul(1000)
+            } else {
+                timestamp.checked_add(raw.checked_mul(1000)?)
+            };
+        }
+    }
+    let wait = crate::services::rate_limit::body_retry_delay(body, text)?;
+    if wait >= crate::services::rate_limit::HINT_CAP {
+        return None;
+    }
+    timestamp.checked_add(u64::try_from(wait.as_millis()).ok()?)
 }
 
 /// True when `message` says the key has no balance or plan, so retrying cannot help for hours.
@@ -84,9 +112,15 @@ pub fn classify(error: Option<&str>, status: u16) -> ErrorClass {
         Some(StatusCode::UNAUTHORIZED | StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT)
     ) || [
         "request too large",
+        "request entity too large",
+        "payload too large",
         "context length exceeded",
         "context_length_exceeded",
         "invalid api key",
+        "invalid token",
+        "invalid credentials",
+        "authentication_error",
+        "forbidden",
         "invalid_api_key",
         "invalid request",
         "timed out",
@@ -98,7 +132,15 @@ pub fn classify(error: Option<&str>, status: u16) -> ErrorClass {
         "access denied",
         "do not have access",
         "not authorized",
-        "invalid model configuration",
+        "invalid_model_config",
+        "invalid_model_format",
+        "invalid_model_parameter",
+        "unknown_model_architecture",
+        "invalid model config",
+        "invalid model name format",
+        "invalid model format",
+        "invalid model path",
+        "invalid model settings",
         "invalid model parameter",
         "unknown model architecture",
         "invalid model response",
@@ -132,6 +174,8 @@ fn invalid_model(text: &str) -> bool {
         "model retired",
         "retired model",
         "model decommissioned",
+        "model has been retired",
+        "model does not exist",
         "not a valid model",
     ]
     .iter()
@@ -164,6 +208,9 @@ fn budget_reason(text: &str) -> bool {
     [
         "budget exceeded",
         "budget exhausted",
+        "budget has been exhausted",
+        "budget limit reached",
+        "budget limit exceeded",
         "exceeded your budget",
         "budget has been exceeded",
         "billing hard limit reached",
@@ -171,6 +218,8 @@ fn budget_reason(text: &str) -> bool {
         "insufficient credit",
         "credit balance is too low",
         "credits exhausted",
+        "credits have been exhausted",
+        "not enough credits",
         "no credits left",
         "credit limit reached",
         "spending limit reached",
@@ -184,11 +233,15 @@ fn quota_reason(text: &str) -> bool {
     if [
         "rate limit reached",
         "rate limit exceeded",
+        "rate limit has been exceeded",
         "rate limited",
         "rate limit error",
         "too many requests",
         "quota exceeded",
         "quota exhausted",
+        "quota has been exhausted",
+        "quota has been exceeded",
+        "quota limit reached",
         "exceeded your current quota",
         "exceeded your quota",
         "insufficient quota",
@@ -199,8 +252,11 @@ fn quota_reason(text: &str) -> bool {
     {
         return true;
     }
-    text.find('{').is_some_and(|start| {
-        serde_json::from_str::<Value>(&text[start..]).is_ok_and(|value| nested_rate_limit(&value))
+    text.find(['{', '[']).is_some_and(|start| {
+        serde_json::Deserializer::from_str(&text[start..])
+            .into_iter::<Value>()
+            .next()
+            .is_some_and(|result| result.is_ok_and(|value| nested_rate_limit(&value)))
     })
 }
 
@@ -307,6 +363,14 @@ mod tests {
         );
         assert_eq!(ErrorClass::Quota.reset_ms(Some("rate limited"), 100), None);
         assert_eq!(
+            ErrorClass::Quota.reset_ms(Some(r#"{"error":{"resets_at":1800000000}}"#), 100),
+            Some(1_800_000_000_000)
+        );
+        assert_eq!(
+            ErrorClass::Quota.reset_ms(Some("Try again in 36h"), 100),
+            None
+        );
+        assert_eq!(
             class("Rate limit reached for model `m` on tokens per minute (TPM): Limit 8000"),
             ErrorClass::Quota
         );
@@ -326,6 +390,7 @@ mod tests {
             "Too Many Requests",
             r#"gateway: {"error":[{"status":"429"}]}"#,
             r#"{"error":{"code":429}}"#,
+            r#"[{"error":{"status":429}}]"#,
         ] {
             assert_eq!(classify(Some(reason), 502), ErrorClass::Quota, "{reason}");
             assert!(!is_entitlement(reason));
@@ -365,6 +430,9 @@ mod tests {
             (404, "not found"),
             (404, "model endpoint not found"),
             (400, "invalid model configuration"),
+            (400, "invalid model format"),
+            (400, "invalid_model_configuration"),
+            (404, "forbidden: model not found"),
             (400, "unknown model architecture"),
             (400, "invalid models list"),
             (401, "invalid model"),
@@ -426,6 +494,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/fixtures/hub_errors_1d.json")).unwrap();
         rows.iter()
             .map(|row| crate::services::error_signature::ErrorTally {
+                reset_ms: None,
                 error: row["error"].as_str().map(str::to_owned),
                 status: u16::try_from(row["status"].as_u64().unwrap()).unwrap(),
                 model: row["model"].as_str().unwrap().to_owned(),

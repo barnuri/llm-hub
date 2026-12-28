@@ -1755,6 +1755,7 @@ mod tests {
     fn open_errors_count_only_real_unsolved_failures() {
         use crate::services::error_signature::ErrorTally;
         let tally = |error: &str, count: u64, open: u64| ErrorTally {
+            reset_ms: None,
             error: Some(error.to_owned()),
             status: 502,
             model: "m".into(),

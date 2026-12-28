@@ -22,6 +22,10 @@ Stats exclude these attempts from request counts, error counts, success rates an
 and `invalid_model_errors`. SQLite counts the full window. The JSON store retains only 200 recent rows
 for classification; its all-time raw total can include older attempts whose reasons are no longer available.
 
+`reset_ms` is the provider's reset time in Unix milliseconds when available. A group shows the
+newest sample's reset. The UI shows **Unknown** when the provider gave no usable hint. The hub
+does not substitute its own routing cooldown. Usage and live rows report `failure_class` for failures.
+
 The store still keeps these rows, and the **Errors** page lists them. The local tuner's advice and
 compaction detection also still read them.
 
