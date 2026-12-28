@@ -187,7 +187,7 @@ pub fn body_hint(status: u16, body: &Value) -> Option<BodyHint> {
 }
 
 /// Gemini's `error.details[].retryDelay`, or "try again in 6m0s" in the message.
-fn body_retry_delay(body: &Value, message: &str) -> Option<Duration> {
+pub(crate) fn body_retry_delay(body: &Value, message: &str) -> Option<Duration> {
     let detail = body
         .pointer("/error/details")
         .and_then(Value::as_array)

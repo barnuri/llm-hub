@@ -338,8 +338,15 @@ pub(crate) async fn attempt_loop(
     )
     .await;
     let outcome = match &result {
-        Ok(response) => apm::Outcome::from_status(response.status().as_u16()),
-        Err(_) => apm::Outcome::Error,
+        Ok(response) if response.extensions().get::<DeferredRouteSpan>().is_some() => {
+            return result;
+        }
+        Ok(response) => response
+            .extensions()
+            .get::<apm::Outcome>()
+            .copied()
+            .unwrap_or_else(|| apm::Outcome::from_status(response.status().as_u16())),
+        Err(error) => apm::Outcome::from_response(error.status().as_u16(), Some(&error.message())),
     };
     apm::finish(ctx, apm::OP_ROUTE, outcome, "unknown", started);
     result
@@ -861,7 +868,10 @@ async fn attempt_loop_inner(
                     apm::finish(
                         route.child(),
                         apm::OP_PROVIDER,
-                        apm::Outcome::from_status(status),
+                        apm::Outcome::from_response(
+                            status,
+                            note.as_ref().map(|value| value.0.as_str()),
+                        ),
                         &model_id.qualified(),
                         attempt_started,
                     );
@@ -4316,7 +4326,7 @@ async fn record_internal_call(state: &AppState, model_id: &ModelId, call: Intern
         crate::services::pricing::outcome_cost_parts(&state.pricing_book(), &outcome).total();
     state.record_outcome(&outcome, None);
     state.publish_live(&outcome);
-    record_request(state, &outcome, None).await;
+    record_request(state, &outcome, None, None).await;
     cost_usd
 }
 
@@ -5092,6 +5102,10 @@ fn save_text(
     }
 }
 
+/// The stream-end observer finishes the route span once it has the failure reason.
+#[derive(Clone, Copy)]
+struct DeferredRouteSpan;
+
 /// Streams the upstream response through, scraping usage from a rolling tail and recording stats at stream end.
 /// `transform` rewrites frames when `Some`; `None` passes bytes through untouched, and `finish()` output ends the body.
 // Each input is a separate per-response value, so bundling them would only rename them.
@@ -5121,6 +5135,7 @@ fn build_response(
     metadata: RequestMetadata,
 ) -> Response {
     let status = upstream.status();
+    let reset = reset_hint(&upstream);
     let limit_model =
         prompt_limit_model(state, status, upstream.headers(), model_id, upstream_path);
     let rejected_model =
@@ -5250,17 +5265,31 @@ fn build_response(
         pump,
     );
 
-    let provider_span = apm::current().map(|route| route.child());
+    let route_span = apm::current();
+    let defer_route = route_span.is_some() && status.as_u16() >= ERROR_STATUS_MIN;
     let provider_model = model_id.qualified();
     tokio::spawn(async move {
         let mut summary = summary_receiver.await.unwrap_or_default();
-        if let Some(ctx) = provider_span {
+        let error = (outcome_seed.status >= ERROR_STATUS_MIN)
+            .then(|| error_reason(outcome_seed.status, &summary.tail));
+        if let Some(route) = route_span {
             let outcome = match summary.upstream_end {
                 UpstreamEnd::Error => apm::Outcome::Error,
                 UpstreamEnd::Cutoff | UpstreamEnd::Open => apm::Outcome::Cancelled,
-                UpstreamEnd::Complete => apm::Outcome::from_status(outcome_seed.status),
+                UpstreamEnd::Complete => {
+                    apm::Outcome::from_response(outcome_seed.status, error.as_deref())
+                }
             };
-            apm::finish(ctx, apm::OP_PROVIDER, outcome, &provider_model, started);
+            apm::finish(
+                route.child(),
+                apm::OP_PROVIDER,
+                outcome,
+                &provider_model,
+                started,
+            );
+            if defer_route {
+                apm::finish(route, apm::OP_ROUTE, outcome, "unknown", started);
+            }
         }
         if let Some(model) = &limit_model {
             state_for_stats.learn_prompt_limit(&outcome_seed.profile, model, &summary.tail);
@@ -5314,8 +5343,7 @@ fn build_response(
             cache_read_tokens: usage.cache_read_tokens,
             cache_write_tokens: usage.cache_write_tokens,
             uncached_input_tokens,
-            error: (outcome_seed.status >= ERROR_STATUS_MIN)
-                .then(|| error_reason(outcome_seed.status, &summary.tail)),
+            error,
             ..outcome_seed
         };
         let logs = LogPaths {
@@ -5369,11 +5397,23 @@ fn build_response(
         );
         finish_selection(&state_for_stats, selection, &outcome, stop);
         state_for_stats.record_outcome(&outcome, request_state.as_ref());
-        state_for_stats.publish_live(&outcome);
-        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
+        let reset_ms = warning_reset(&outcome, reset, &summary.tail);
+        state_for_stats
+            .live_feed()
+            .publish_with_reset(&outcome, reset_ms, || state_for_stats.pricing_book());
+        record_request(
+            &state_for_stats,
+            &outcome,
+            prompt_body.map(|b| (b, logs)),
+            reset_ms,
+        )
+        .await;
     });
 
     let mut builder = Response::builder().status(status);
+    if defer_route {
+        builder = builder.extension(DeferredRouteSpan);
+    }
     if let Some(headers_mut) = builder.headers_mut() {
         *headers_mut = response_headers;
     }
@@ -5773,6 +5813,7 @@ async fn build_anthropic_response(
     metadata: RequestMetadata,
 ) -> Response {
     let upstream_status = upstream.status();
+    let reset = reset_hint(&upstream);
     let limit_model = prompt_limit_model(
         state,
         upstream_status,
@@ -5908,6 +5949,8 @@ async fn build_anthropic_response(
         upstream_end,
     );
     let state_for_stats = state.clone();
+    let span_outcome = apm::current()
+        .map(|_| apm::Outcome::from_response(outcome.status, outcome.error.as_deref()));
     let answer_attempt = selection.as_ref().and_then(|event| event.attempt.clone());
     let learn_model = model_id.clone();
     let client_path = client_path.to_owned();
@@ -5931,15 +5974,27 @@ async fn build_anthropic_response(
             save_answer(&state_for_stats, &attempt, &raw);
         }
         state_for_stats.record_outcome(&outcome, request_state.as_ref());
-        state_for_stats.publish_live(&outcome);
+        let reset_ms = warning_reset(&outcome, reset, &raw);
+        state_for_stats
+            .live_feed()
+            .publish_with_reset(&outcome, reset_ms, || state_for_stats.pricing_book());
         if let Some(mut commit) = commit.filter(|_| outcome.error.is_none()) {
             commit.prefix_tokens = outcome.cache_read_tokens + outcome.cache_write_tokens;
             commit.apply(&state_for_stats);
         }
-        record_request(&state_for_stats, &outcome, prompt_body.map(|b| (b, logs))).await;
+        record_request(
+            &state_for_stats,
+            &outcome,
+            prompt_body.map(|b| (b, logs)),
+            reset_ms,
+        )
+        .await;
     });
 
     let mut builder = Response::builder().status(status);
+    if let Some(result) = span_outcome {
+        builder = builder.extension(result);
+    }
     if let Some(headers_mut) = builder.headers_mut() {
         *headers_mut = response_headers;
     }
@@ -6095,11 +6150,12 @@ async fn record_request(
     state: &AppState,
     outcome: &RequestOutcome,
     prompt: Option<(Bytes, LogPaths<'_>)>,
+    reset_ms: Option<u64>,
 ) {
     let Some(store) = state.store() else {
         return;
     };
-    match store.record(outcome) {
+    match store.record_with_reset(outcome, reset_ms) {
         Ok(Some(request_id)) => {
             if let Some((body, paths)) = prompt {
                 record_prompt_shape(state.clone(), request_id, body, outcome, paths).await;
@@ -6408,15 +6464,45 @@ fn extract_model_prefix(buffered: &Bytes) -> Option<String> {
     Some(after[start..end].to_string())
 }
 
+fn reset_hint(upstream: &reqwest::Response) -> Option<u64> {
+    if upstream.status().as_u16() < ERROR_STATUS_MIN {
+        return None;
+    }
+    let now = unix_ms_now();
+    let (wait, _) = reset_after(upstream.headers(), now)?;
+    if wait >= HINT_CAP {
+        return None;
+    }
+    u64::try_from(now)
+        .ok()?
+        .checked_add(u64::try_from(wait.as_millis()).ok()?)
+}
+
+fn warning_reset(outcome: &RequestOutcome, hint: Option<u64>, raw: &[u8]) -> Option<u64> {
+    use crate::services::error_class::{ErrorClass, classify, provider_reset};
+    let message = outcome.error.as_deref()?;
+    if !matches!(
+        classify(Some(message), outcome.status),
+        ErrorClass::Quota | ErrorClass::Budget | ErrorClass::Entitlement
+    ) {
+        return None;
+    }
+    hint.or_else(|| {
+        let body = serde_json::from_slice(&crate::utils::decode::decode_body(raw)).ok()?;
+        provider_reset(&body, message, now_ms())
+    })
+}
+
 /// Short, human-readable reason for a failed upstream body: the JSON
 /// `error.message` / `message` / `detail` when present, else the raw text.
 fn error_reason(status: u16, body: &[u8]) -> String {
+    use crate::services::error_class::{ErrorClass, classify};
     let body = crate::utils::decode::decode_body(body);
     let text = String::from_utf8_lossy(&body);
     let trimmed = text.trim();
     let from_json = serde_json::from_str::<Value>(trimmed).ok().and_then(|v| {
         let error = v.get("error");
-        error
+        let message = error
             .and_then(|e| e.get("message"))
             .or(error)
             .or_else(|| v.get("message"))
@@ -6425,7 +6511,18 @@ fn error_reason(status: u16, body: &[u8]) -> String {
                 Value::String(s) => Some(s.clone()),
                 Value::Null => None,
                 other => Some(other.to_string()),
-            })
+            })?;
+        if classify(Some(&message), status) == ErrorClass::Real {
+            match classify(Some(trimmed), status) {
+                ErrorClass::Quota | ErrorClass::Entitlement => {
+                    return Some(format!("Provider quota exceeded: {message}"));
+                }
+                ErrorClass::Budget => return Some(format!("Budget exceeded: {message}")),
+                ErrorClass::InvalidModel => return Some(format!("Invalid model: {message}")),
+                ErrorClass::Real | ErrorClass::Recovered => {}
+            }
+        }
+        Some(message)
     });
     let reason = from_json.unwrap_or_else(|| trimmed.to_string());
     let reason = if reason.is_empty() {
@@ -7397,7 +7494,37 @@ mod tests {
     }
 
     #[test]
+    fn warning_reset_uses_the_provider_hint_only_for_limit_failures() {
+        let response = axum::http::Response::builder()
+            .status(429)
+            .header("retry-after", "20")
+            .body(Vec::<u8>::new())
+            .unwrap();
+        let now = now_ms();
+        let hint = reset_hint(&response.into()).unwrap();
+        assert!(hint >= now + 20_000 && hint <= now_ms() + 20_000);
+        let mut outcome = RequestOutcome {
+            status: 429,
+            error: Some("rate limited".into()),
+            ..Default::default()
+        };
+        assert_eq!(warning_reset(&outcome, Some(hint), b""), Some(hint));
+        let body = br#"{"error":{"reset_at_ms":1800000000123}}"#;
+        assert_eq!(warning_reset(&outcome, None, body), Some(1_800_000_000_123));
+        outcome.status = 401;
+        assert_eq!(warning_reset(&outcome, Some(hint), body), None);
+    }
+
+    #[test]
     fn error_reason_prefers_the_json_message() {
+        let model = br#"{"error":{"message":"not found","code":"model_not_found"}}"#;
+        assert_eq!(error_reason(404, model), "Invalid model: not found");
+        let wrapped = br#"{"error":{"message":"retry later","status":429}}"#;
+        let reason = error_reason(502, wrapped);
+        assert_eq!(
+            apm::Outcome::from_response(502, Some(&reason)),
+            apm::Outcome::Quota
+        );
         let body = br#"{"error":{"code":400,"message":"request (69657 tokens) exceeds the available context size (65536 tokens)","type":"exceed_context_size_error"}}"#;
         assert_eq!(
             error_reason(400, body),

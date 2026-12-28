@@ -243,6 +243,9 @@ export interface SeriesPoint {
 export type StatsRange = "live" | "1d" | "7d" | "30d" | "all";
 
 export interface UsageRow {
+  readonly reset_ms?: number | null;
+  readonly failure_class?: ErrorClass;
+  readonly served_provider?: string | null;
   readonly ts_ms: number;
   readonly model: string;
   readonly profile: string;
@@ -277,10 +280,14 @@ export interface ErrorEntry extends UsageRow {
   readonly class: ErrorClass;
 }
 
-/** `real`: the client saw it. `recovered`: a fallback absorbed it. `entitlement`: the key has no balance or plan. */
-export type ErrorClass = "real" | "recovered" | "entitlement";
+export type ErrorClass = "real" | "recovered" | "entitlement" | "quota" | "budget" | "invalid_model";
 
 export interface ErrorsReport {
+  readonly real_errors: number;
+  readonly warning_errors: number;
+  readonly quota_errors: number;
+  readonly budget_errors: number;
+  readonly invalid_model_errors: number;
   readonly range: string;
   /** All failed calls in the window, solved included. */
   readonly total_errors: number;
@@ -301,6 +308,7 @@ export interface NameCount {
 }
 
 export interface ErrorGroup {
+  readonly reset_ms?: number | null;
   /** Key for `POST /api/errors/resolve-group`. */
   readonly signature: string;
   readonly count: number;

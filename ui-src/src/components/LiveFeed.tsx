@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { savedKey } from "../lib/api";
+import { statusTone } from "../lib/errorReport";
 import { latencyHeat, ttftHeat } from "../lib/colors";
 import { formatMs, formatNumber, formatTime } from "../lib/format";
 import { useLive } from "../lib/live";
@@ -16,7 +17,6 @@ import "./LiveFeed.css";
 const MAX_EVENTS = 30;
 const RECONNECT_MIN_MS = 2_000;
 const RECONNECT_MAX_MS = 15_000;
-const ERROR_STATUS = 400;
 const EVENT_SEPARATOR = "\n\n";
 const DATA_PREFIX = "data:";
 
@@ -135,7 +135,7 @@ export function LiveFeed() {
                   <ModelName id={row.model} profile={row.profile} />
                 </ModelTag>
               </span>
-              <Pill tone={row.status >= ERROR_STATUS ? "danger" : "ok"} title={row.error ?? undefined}>
+              <Pill tone={statusTone(row)} title={row.error ?? undefined}>
                 {row.status}
               </Pill>
               <span className="live-feed-meta mono">

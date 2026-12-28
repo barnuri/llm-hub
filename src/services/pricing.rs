@@ -1150,6 +1150,7 @@ mod tests {
         tokens_out: u64,
     ) -> crate::schemas::usage_row::UsageRow {
         crate::schemas::usage_row::UsageRow {
+            reset_ms: None,
             ts_ms: 0,
             model: model.into(),
             profile: "test".into(),

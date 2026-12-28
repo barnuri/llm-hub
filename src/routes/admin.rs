@@ -1114,8 +1114,10 @@ pub async fn usage(State(state): State<AppState>) -> Result<Json<Value>, AppErro
     let mut report = store.usage().map_err(AppError::Internal)?;
     let book = state.pricing_book();
     crate::services::pricing::apply_usage_costs(&mut report, &book);
-    let body = serde_json::to_value(report)
+    let recent = std::mem::take(&mut report.recent);
+    let mut body = serde_json::to_value(report)
         .map_err(|e| AppError::Internal(format!("serialize usage report failed: {e}")))?;
+    body["recent"] = json!(recent.iter().map(|row| row.reported()).collect::<Vec<_>>());
     Ok(Json(body))
 }
 
@@ -1125,6 +1127,22 @@ pub struct ErrorsQuery {
     /// `1d`, `7d` (default), `30d`, or `all`.
     #[serde(default)]
     pub range: Option<String>,
+    /// Filter detail before truncation. Totals always cover the full window.
+    pub category: Option<String>,
+}
+
+fn report_classes(category: Option<&str>) -> Result<&'static [ErrorClass], AppError> {
+    use ErrorClass::{Budget, Entitlement, InvalidModel, Quota, Real, Recovered};
+    match category {
+        None => Ok(&[]),
+        Some("errors") => Ok(&[Real]),
+        Some("recovered") => Ok(&[Recovered]),
+        Some("warnings") => Ok(&[Quota, Entitlement, Budget, InvalidModel]),
+        Some("quota") => Ok(&[Quota, Entitlement]),
+        Some("budget") => Ok(&[Budget]),
+        Some("invalid_model") => Ok(&[InvalidModel]),
+        Some(_) => Err(AppError::BadRequest("Unknown error category".into())),
+    }
 }
 
 /// Start of an errors window: `1d`, `7d`, `30d`, or `all` (no start).
@@ -1155,8 +1173,11 @@ pub async fn errors(
     };
     let range = query.range.as_deref().unwrap_or("7d");
     let since_ms = errors_since_ms(range)?;
-    let (total_errors, mut recent) = store.errors(since_ms).map_err(AppError::Internal)?;
-    let tallies = store.error_tallies(since_ms).map_err(AppError::Internal)?;
+    let classes = report_classes(query.category.as_deref())?;
+    let (total_errors, mut recent) = store
+        .filtered_errors(since_ms, classes)
+        .map_err(AppError::Internal)?;
+    let mut tallies = store.error_tallies(since_ms).map_err(AppError::Internal)?;
     let mut priced = UsageReport {
         total_requests: total_errors,
         total_errors,
@@ -1167,6 +1188,9 @@ pub async fn errors(
     let book = state.pricing_book();
     crate::services::pricing::apply_usage_costs(&mut priced, &book);
     let counts = ClassCounts::from_tallies(&tallies);
+    if !classes.is_empty() {
+        tallies.retain(|row| classes.contains(&classify(row.error.as_deref(), row.status)));
+    }
     for (entry, row) in recent.iter_mut().zip(priced.recent) {
         entry.row = row;
     }
@@ -1174,6 +1198,11 @@ pub async fn errors(
         range: range.to_string(),
         total_errors,
         open_errors: counts.real_open,
+        real_errors: counts.real,
+        warning_errors: counts.quota + counts.entitlement + counts.invalid_model + counts.budget,
+        budget_errors: counts.budget,
+        invalid_model_errors: counts.invalid_model,
+        quota_errors: counts.quota,
         recovered_errors: counts.recovered,
         entitlement_errors: counts.entitlement,
         recent,
@@ -1186,6 +1215,10 @@ pub async fn errors(
 /// Failure counts of a window by class, from the grouped tallies.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ClassCounts {
+    real: u64,
+    quota: u64,
+    invalid_model: u64,
+    budget: u64,
     real_open: u64,
     recovered: u64,
     entitlement: u64,
@@ -1196,7 +1229,13 @@ impl ClassCounts {
         let mut counts = Self::default();
         for tally in tallies {
             match classify(tally.error.as_deref(), tally.status) {
-                ErrorClass::Real => counts.real_open += tally.open,
+                ErrorClass::Real => {
+                    counts.real += tally.count;
+                    counts.real_open += tally.open;
+                }
+                ErrorClass::Quota => counts.quota += tally.count,
+                ErrorClass::InvalidModel => counts.invalid_model += tally.count,
+                ErrorClass::Budget => counts.budget += tally.count,
                 ErrorClass::Recovered => counts.recovered += tally.count,
                 ErrorClass::Entitlement => counts.entitlement += tally.count,
             }
@@ -1243,6 +1282,8 @@ const MAX_RESOLVE_IDS: usize = 500;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ResolveErrorGroupInput {
+    /// Limit the action to the displayed class. Defaults to real errors.
+    pub class: Option<ErrorClass>,
     /// `groups[].signature` from `/api/errors`.
     pub signature: String,
     /// Window the group came from: `1d`, `7d` (default), `30d`, or `all`.
@@ -1272,10 +1313,12 @@ pub async fn resolve_error_group(
         return Err(AppError::BadRequest("signature must not be empty".into()));
     }
     let since_ms = errors_since_ms(input.range.as_deref().unwrap_or("7d"))?;
+    let target_class = input.class.unwrap_or(ErrorClass::Real);
     let ids: Vec<i64> = store
         .error_reasons(since_ms, !input.solved)
         .map_err(AppError::Internal)?
         .into_iter()
+        .filter(|(_, error, status)| classify(error.as_deref(), *status) == target_class)
         .filter(|(_, error, status)| error_signature(error.as_deref(), *status) == input.signature)
         .map(|(id, _, _)| id)
         .collect();
@@ -1712,8 +1755,9 @@ mod tests {
     fn open_errors_count_only_real_unsolved_failures() {
         use crate::services::error_signature::ErrorTally;
         let tally = |error: &str, count: u64, open: u64| ErrorTally {
+            reset_ms: None,
             error: Some(error.to_owned()),
-            status: 429,
+            status: 502,
             model: "m".into(),
             profile: "p".into(),
             count,
@@ -1723,12 +1767,19 @@ mod tests {
         };
         let counts = super::ClassCounts::from_tallies(&[
             tally("Rate limit reached", 5, 3),
+            tally("invalid request", 9, 3),
+            tally("Invalid model: x", 12, 10),
+            tally("Budget exceeded", 8, 8),
             tally("HTTP 429; retried on the next fallback", 7, 7),
             tally("Insufficient balance or no resource package.", 4, 4),
         ]);
         assert_eq!(
             counts,
             super::ClassCounts {
+                real: 9,
+                quota: 5,
+                invalid_model: 12,
+                budget: 8,
                 real_open: 3,
                 recovered: 7,
                 entitlement: 4
@@ -3052,12 +3103,22 @@ mod tests {
     #[tokio::test]
     async fn usage_reports_stored_requests() {
         let (_dir, state) = persistent_state("sqlite", &[]);
-        record(&state, &[outcome("a/m1", 200), outcome("a/m1", 502)]);
+        record(
+            &state,
+            &[
+                outcome("a/m1", 200),
+                outcome("a/m1", 502),
+                outcome("a/m1", 429),
+            ],
+        );
 
         let Json(body) = usage(State(state)).await.unwrap();
 
         assert_eq!(body["total_requests"], 2);
         assert_eq!(body["total_errors"], 1);
+        assert_eq!(body["recent"][0]["failure_class"], "quota");
+        assert_eq!(body["recent"][1]["failure_class"], "real");
+        assert!(body["recent"][2].get("failure_class").is_none());
     }
 
     #[tokio::test]
@@ -3084,6 +3145,7 @@ mod tests {
         let Json(report) = errors(
             State(state.clone()),
             Query(ErrorsQuery {
+                category: None,
                 range: Some("all".into()),
             }),
         )
@@ -3102,9 +3164,54 @@ mod tests {
         assert_eq!(solved, json!({"updated": 1, "solved": true}));
         assert_eq!(report["range"], "all");
         assert_eq!(report["total_errors"], 2);
-        assert_eq!(report["open_errors"], 1);
+        assert_eq!(report["open_errors"], 0);
+        assert_eq!(report["real_errors"], 1);
+        assert_eq!(report["warning_errors"], 1);
+        assert_eq!(report["quota_errors"], 1);
+        assert_eq!(report["recent"][0]["class"], "quota");
         assert_eq!(report["recent"].as_array().unwrap().len(), 2);
         assert_eq!(reopened, json!({"updated": 1, "solved": false}));
+    }
+
+    #[tokio::test]
+    async fn full_window_counts_survive_recent_and_group_limits() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        let mut rows = vec![outcome("a/m", 401)];
+        for index in 0..220 {
+            let mut row = outcome("a/m", 502);
+            row.error = Some(format!("Invalid model: m{index}"));
+            rows.push(row);
+        }
+        record(&state, &rows);
+        let Json(real) = errors(
+            State(state.clone()),
+            Query(ErrorsQuery {
+                range: Some("all".into()),
+                category: Some("errors".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(real["recent"][0]["status"], 401);
+        assert_eq!(real["groups"].as_array().unwrap().len(), 1);
+        assert_eq!(real["warning_errors"], 220);
+        let Json(report) = errors(
+            State(state),
+            Query(ErrorsQuery {
+                category: Some("invalid_model".into()),
+                range: Some("all".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report["total_errors"], 221);
+        assert_eq!(report["open_errors"], 1);
+        assert_eq!(report["warning_errors"], 220);
+        assert_eq!(report["recent"].as_array().unwrap().len(), 200);
+        assert_eq!(report["groups"][0]["sample_status"], 502);
+        assert_eq!(report["groups"].as_array().unwrap().len(), MAX_ERROR_GROUPS);
+        assert_eq!(report["invalid_model_errors"], 220);
+        assert_eq!(report["groups"][0]["class"], "invalid_model");
     }
 
     #[tokio::test]
@@ -3116,6 +3223,7 @@ mod tests {
             let Json(body) = errors(
                 State(state.clone()),
                 Query(ErrorsQuery {
+                    category: None,
                     range: range.map(str::to_string),
                 }),
             )
@@ -3126,11 +3234,69 @@ mod tests {
         let unknown = errors(
             State(state),
             Query(ErrorsQuery {
+                category: None,
                 range: Some("90d".into()),
             }),
         )
         .await;
         assert!(matches!(unknown, Err(AppError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn mixed_signatures_keep_counts_and_group_actions_separate() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        let read = || errors(State(state.clone()), Query(ErrorsQuery::default()));
+        for signature in ["[{", "Provider returned error"] {
+            for status in [404, 429, 429] {
+                let mut row = outcome("a/m", status);
+                row.error = Some(signature.into());
+                record(&state, &[row]);
+            }
+        }
+        let Json(report) = read().await.unwrap();
+        assert_eq!(report["total_errors"], 6);
+        assert_eq!(report["open_errors"], 2);
+        assert_eq!(report["warning_errors"], 4);
+        let groups = report["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 4);
+        for signature in ["[{", "Provider returned error"] {
+            for (class, status, count) in [("real", 404, 1), ("quota", 429, 2)] {
+                let group = groups
+                    .iter()
+                    .find(|g| g["signature"] == signature && g["class"] == class)
+                    .unwrap();
+                assert_eq!(group["count"], count);
+                assert_eq!(group["sample_status"], status);
+            }
+            let change = |class, solved| {
+                resolve_error_group(
+                    State(state.clone()),
+                    Json(ResolveErrorGroupInput {
+                        signature: signature.into(),
+                        range: None,
+                        class,
+                        solved,
+                    }),
+                )
+            };
+            let Json(result) = change(None, true).await.unwrap();
+            assert_eq!(result["updated"], 1);
+            let Json(solved) = read().await.unwrap();
+            assert_eq!(solved["open_errors"], 1);
+            assert!(
+                solved["groups"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|g| g["class"] == "quota")
+                    .all(|g| g["open"] == 2)
+            );
+            let Json(result) = change(Some(ErrorClass::Real), false).await.unwrap();
+            assert_eq!(result["updated"], 1);
+            let Json(reopened) = read().await.unwrap();
+            assert_eq!(reopened["open_errors"], 2);
+            assert_eq!(reopened["warning_errors"], 4);
+        }
     }
 
     #[tokio::test]
@@ -3142,6 +3308,7 @@ mod tests {
         second.error = Some("prompt token count of 2300066 exceeds the limit of 372000".into());
         record(&state, &[first, second, outcome("a/m1", 502)]);
         let all = || ErrorsQuery {
+            category: None,
             range: Some("all".into()),
         };
 
@@ -3159,6 +3326,7 @@ mod tests {
             resolve_error_group(
                 State(state.clone()),
                 Json(ResolveErrorGroupInput {
+                    class: Some(ErrorClass::Real),
                     signature: signature.into(),
                     range: Some("all".into()),
                     solved,
@@ -3181,6 +3349,7 @@ mod tests {
     async fn resolve_error_group_rejects_bad_input_and_stores_without_ids() {
         let input = |signature: &str, range: Option<&str>| {
             Json(ResolveErrorGroupInput {
+                class: None,
                 signature: signature.into(),
                 range: range.map(str::to_string),
                 solved: true,

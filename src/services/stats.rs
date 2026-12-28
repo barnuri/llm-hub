@@ -721,9 +721,10 @@ mod tests {
         for (model, error) in [
             ("p/recovered", "HTTP 429; retried on the next fallback"),
             ("p/broke", "Insufficient balance"),
+            ("p/quota", "Budget exceeded"),
             ("p/real", "boom"),
         ] {
-            let mut row = outcome("p", model, 429);
+            let mut row = outcome("p", model, 502);
             row.error = Some(error.into());
             registry.record(&row);
             rows.push(row);

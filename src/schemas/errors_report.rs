@@ -20,6 +20,9 @@ impl ErrorEntry {
     #[must_use]
     pub fn new(id: Option<i64>, resolved_ms: Option<u64>, mut row: UsageRow) -> Self {
         let class = classify(row.error.as_deref(), row.status);
+        row.reset_ms = row
+            .reset_ms
+            .or_else(|| class.reset_ms(row.error.as_deref(), row.ts_ms));
         row.error = readable(row.error.take());
         Self {
             id,
@@ -35,8 +38,16 @@ pub struct ErrorsReport {
     pub range: String,
     /// All failed calls in the window, solved included.
     pub total_errors: u64,
-    /// Real failed calls in the window not yet marked solved. Recovered and entitlement rows are not counted.
+    /// Unsolved real failures only.
     pub open_errors: u64,
+    /// Real failures including solved ones.
+    pub real_errors: u64,
+    /// Quota, entitlement and invalid model warnings, including solved ones.
+    pub warning_errors: u64,
+    pub invalid_model_errors: u64,
+    pub budget_errors: u64,
+    /// Rate, credit and budget warnings outside the legacy entitlement class.
+    pub quota_errors: u64,
     /// Failed attempts a fallback absorbed, so the client did not see them.
     pub recovered_errors: u64,
     /// Failures of a key or model without balance or plan.
@@ -56,6 +67,8 @@ pub struct NameCount {
 /// Failures that share one normalized signature.
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorGroup {
+    /// Reset derived from the newest recorded provider retry delay.
+    pub reset_ms: Option<u64>,
     /// Key for `POST /api/errors/resolve-group`.
     pub signature: String,
     pub count: u64,
@@ -71,6 +84,6 @@ pub struct ErrorGroup {
     /// Raw reason of the newest failure in the group.
     pub sample: Option<String>,
     pub sample_status: u16,
-    /// `real` errors the client saw, `recovered` ones a fallback absorbed, `entitlement` ones of a key without balance.
+    /// Reporting class shared by every row in this group.
     pub class: ErrorClass,
 }

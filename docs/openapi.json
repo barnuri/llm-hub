@@ -647,6 +647,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter detail before truncation. Totals always cover the full window.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6954,6 +6963,18 @@
           }
         }
       },
+      "ErrorClass": {
+        "type": "string",
+        "description": "What a failed row means for the client.",
+        "enum": [
+          "real",
+          "recovered",
+          "entitlement",
+          "quota",
+          "invalid_model",
+          "budget"
+        ]
+      },
       "ErrorDetail": {
         "type": "object",
         "required": [
@@ -8202,6 +8223,17 @@
           "signature"
         ],
         "properties": {
+          "class": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ErrorClass",
+                "description": "Limit the action to the displayed class. Defaults to real errors."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "range": {
             "type": [
               "string",

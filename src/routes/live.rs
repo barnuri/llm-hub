@@ -31,7 +31,7 @@ async fn next_event(
     loop {
         match receiver.recv().await {
             Ok(row) => {
-                if let Ok(event) = Event::default().json_data(&row) {
+                if let Ok(event) = Event::default().json_data(row.reported()) {
                     return Some((Ok(event), receiver));
                 }
             }

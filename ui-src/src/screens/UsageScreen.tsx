@@ -19,6 +19,7 @@ import {
   shortModel,
 } from "../components/UsageModelChart";
 import { api } from "../lib/api";
+import { statusTone } from "../lib/errorReport";
 import { latencyHeat, ttftHeat } from "../lib/colors";
 import { formatDate, formatDateTime, formatHourMinute, formatMs, formatNumber, formatPct, formatUsd } from "../lib/format";
 import { useFreshKeys, useLive } from "../lib/live";
@@ -47,7 +48,6 @@ const TOP_MODELS = 8;
 const PREMIUM_QUOTA_ID = "premium_interactions";
 const QUOTA_WARN_PCT = 20;
 const QUOTA_DANGER_PCT = 5;
-const ERROR_STATUS = 400;
 const KPI_COUNT = 6;
 
 export type OverviewPeriod = "1d" | "7d" | "30d" | "all";
@@ -456,7 +456,8 @@ export function UsageScreen({ period }: UsageScreenProps) {
         setCopilot(copilotResult.value);
       }
       if (errorsResult.status === "fulfilled") {
-        setWeekErrors(errorsResult.value.recent);
+        const open = errorsResult.value.recent.filter((row) => row.class === "real" && row.resolved_ms === null);
+        setWeekErrors(open.length === errorsResult.value.open_errors ? open : null);
         if (errorsTodayResult.status === "fulfilled") {
           setOpenErrors({ today: errorsTodayResult.value.open_errors, week: errorsResult.value.open_errors });
         }
@@ -807,7 +808,7 @@ export function UsageScreen({ period }: UsageScreenProps) {
                         {row.client ?? <span className="dim">—</span>}
                       </td>
                       <td>
-                        <Pill tone={row.status >= ERROR_STATUS ? "danger" : "ok"} title={row.error ?? undefined}>
+                        <Pill tone={statusTone(row)} title={row.error ?? undefined}>
                           {row.status}
                         </Pill>
                       </td>

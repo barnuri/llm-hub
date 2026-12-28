@@ -25,6 +25,7 @@ pub enum Outcome {
     Ok,
     Error,
     Quota,
+    InvalidModel,
     Timeout,
     Cancelled,
 }
@@ -35,6 +36,7 @@ impl Outcome {
             Self::Ok => "ok",
             Self::Error => "error",
             Self::Quota => "quota",
+            Self::InvalidModel => "invalid_model",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
         }
@@ -42,10 +44,19 @@ impl Outcome {
 
     /// Class of an upstream HTTP status.
     pub fn from_status(status: u16) -> Self {
+        Self::from_response(status, None)
+    }
+
+    /// Use the same evidence as the error report without exporting the response text.
+    pub fn from_response(status: u16, reason: Option<&str>) -> Self {
+        use crate::services::error_class::{ErrorClass, classify};
         match status {
-            429 => Self::Quota,
             408 | 504 => Self::Timeout,
-            400..=599 => Self::Error,
+            400..=599 => match classify(reason, status) {
+                ErrorClass::Quota | ErrorClass::Budget | ErrorClass::Entitlement => Self::Quota,
+                ErrorClass::InvalidModel => Self::InvalidModel,
+                ErrorClass::Real | ErrorClass::Recovered => Self::Error,
+            },
             _ => Self::Ok,
         }
     }
@@ -199,7 +210,11 @@ pub fn traces_body(batch: &[Finished]) -> Value {
                 "startTimeUnixNano": d.start_ns.to_string(),
                 "endTimeUnixNano": d.end_ns.to_string(),
                 "attributes": attrs(d),
-                "status": { "code": if d.outcome == Outcome::Ok { 1 } else { 2 } },
+                "status": { "code": match d.outcome {
+                    Outcome::Quota | Outcome::InvalidModel => 0,
+                    Outcome::Ok => 1,
+                    Outcome::Error | Outcome::Timeout | Outcome::Cancelled => 2,
+                } },
             });
             if let Some(parent) = &d.ctx.parent_id {
                 span["parentSpanId"] = json!(parent);
@@ -444,6 +459,16 @@ mod tests {
         assert_eq!(p["explicitBounds"], json!([]));
         let text = p["attributes"].to_string();
         assert!(text.contains("quota") && text.contains(OP_PROVIDER));
+        let quota = traces_body(&[done(ctx.clone(), Outcome::Quota)]);
+        let warning = &quota["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(warning["status"]["code"], 0);
+        assert!(warning["attributes"].to_string().contains("quota"));
+        let model = Outcome::from_response(404, Some("model_not_found"));
+        let trace = traces_body(&[done(ctx.clone(), model)]);
+        let span = &trace["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(span["status"]["code"], 0);
+        assert!(span["attributes"].to_string().contains("invalid_model"));
+        assert_eq!(Outcome::from_status(404), Outcome::Error);
         let t = traces_body(&[done(ctx, Outcome::Error)]);
         let span = &t["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
         assert_eq!(span["parentSpanId"], "00f067aa0ba902b7");
@@ -470,6 +495,22 @@ mod tests {
         }
         assert_eq!(Outcome::from_status(200), Outcome::Ok);
         assert_eq!(Outcome::from_status(429), Outcome::Quota);
+        assert_eq!(
+            Outcome::from_response(502, Some("Budget exceeded")),
+            Outcome::Quota
+        );
+        assert_eq!(
+            Outcome::from_response(403, Some("insufficient_quota")),
+            Outcome::Quota
+        );
+        assert_eq!(
+            Outcome::from_response(429, Some("request too large")),
+            Outcome::Error
+        );
+        assert_eq!(
+            Outcome::from_response(504, Some("rate limited")),
+            Outcome::Timeout
+        );
         assert_eq!(Outcome::from_status(504), Outcome::Timeout);
         assert_eq!(Outcome::from_status(500), Outcome::Error);
     }

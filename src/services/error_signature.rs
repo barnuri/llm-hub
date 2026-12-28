@@ -4,8 +4,6 @@
 
 use std::collections::HashMap;
 
-use axum::http::StatusCode;
-
 use crate::schemas::errors_report::{ErrorGroup, NameCount};
 use crate::services::error_class::{UNREADABLE_REASON, classify, is_binary};
 
@@ -27,16 +25,14 @@ pub const BUDGET_EXCEEDED_SIGNATURE: &str =
 /// Signature of a thinking block bound to another conversation, whatever the message index.
 pub const INVALID_THINKING_SIGNATURE: &str =
     "invalid_thinking_signature: a thinking block is bound to a different conversation";
-/// The phrase gateways use for a spent budget, compared in lower case.
-const BUDGET_EXCEEDED_PHRASE: &str = "budget exceeded";
 
 /// Signature of one failure: the first non-empty line of `error` with ANSI codes,
 /// timestamps, ids, long numbers and URL query strings replaced by placeholders.
-/// A 402 or a "budget exceeded" reason becomes [`BUDGET_EXCEEDED_SIGNATURE`].
+/// A confirmed spending limit becomes [`BUDGET_EXCEEDED_SIGNATURE`].
 /// An empty or missing reason falls back to the HTTP status.
 #[must_use]
 pub fn error_signature(error: Option<&str>, status: u16) -> String {
-    if is_budget_exceeded(error, status) {
+    if classify(error, status) == crate::services::error_class::ErrorClass::Budget {
         return BUDGET_EXCEEDED_SIGNATURE.to_owned();
     }
     if error.is_some_and(is_binary) {
@@ -68,11 +64,6 @@ pub fn error_signature(error: Option<&str>, status: u16) -> String {
 /// so repeats of one limit group together whatever the usage was.
 fn without_limit_figures(line: &str) -> &str {
     line.split_once(": Limit ").map_or(line, |(head, _)| head)
-}
-
-fn is_budget_exceeded(error: Option<&str>, status: u16) -> bool {
-    status == StatusCode::PAYMENT_REQUIRED.as_u16()
-        || error.is_some_and(|text| text.to_ascii_lowercase().contains(BUDGET_EXCEEDED_PHRASE))
 }
 
 fn strip_ansi(text: &str) -> String {
@@ -248,6 +239,7 @@ fn is_id(word: &str) -> bool {
 /// Failed rows that share an exact reason, status, model and profile in the window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorTally {
+    pub reset_ms: Option<u64>,
     pub error: Option<String>,
     pub status: u16,
     pub model: String,
@@ -260,6 +252,7 @@ pub struct ErrorTally {
 
 #[derive(Default)]
 struct GroupAcc {
+    reset_ms: Option<u64>,
     count: u64,
     open: u64,
     first_ts_ms: u64,
@@ -273,10 +266,11 @@ struct GroupAcc {
 /// Merges tallies by signature, largest group first, newest first on a tie.
 #[must_use]
 pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup> {
-    let mut groups: HashMap<String, GroupAcc> = HashMap::new();
+    let mut groups = HashMap::new();
     for tally in tallies {
-        let acc = groups
-            .entry(error_signature(tally.error.as_deref(), tally.status))
+        let class = classify(tally.error.as_deref(), tally.status);
+        let acc: &mut GroupAcc = groups
+            .entry((error_signature(tally.error.as_deref(), tally.status), class))
             .or_default();
         if acc.count == 0 || tally.first_ts_ms < acc.first_ts_ms {
             acc.first_ts_ms = tally.first_ts_ms;
@@ -285,6 +279,7 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             acc.last_ts_ms = tally.last_ts_ms;
             acc.sample.clone_from(&tally.error);
             acc.sample_status = tally.status;
+            acc.reset_ms = tally.reset_ms;
         }
         acc.count += tally.count;
         acc.open += tally.open;
@@ -293,7 +288,10 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
     }
     let mut out: Vec<ErrorGroup> = groups
         .into_iter()
-        .map(|(signature, acc)| ErrorGroup {
+        .map(|((signature, class), acc)| ErrorGroup {
+            reset_ms: acc
+                .reset_ms
+                .or_else(|| class.reset_ms(acc.sample.as_deref(), acc.last_ts_ms)),
             signature,
             count: acc.count,
             open: acc.open,
@@ -304,7 +302,7 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             model_count: acc.models.len(),
             profiles: top_names(acc.profiles),
             models: top_names(acc.models),
-            class: classify(acc.sample.as_deref(), acc.sample_status),
+            class,
             sample: crate::services::error_class::readable(acc.sample),
             sample_status: acc.sample_status,
         })
@@ -314,6 +312,7 @@ pub fn group_errors(tallies: &[ErrorTally], max_groups: usize) -> Vec<ErrorGroup
             .cmp(&a.count)
             .then(b.last_ts_ms.cmp(&a.last_ts_ms))
             .then_with(|| a.signature.cmp(&b.signature))
+            .then_with(|| a.class.label().cmp(b.class.label()))
     });
     out.truncate(max_groups);
     out
@@ -505,14 +504,13 @@ mod tests {
                 402,
             ),
             error_signature(Some("HTTP 402 (out of credits: Budget exceeded)"), 502),
-            error_signature(Some("payment required"), 402),
-            error_signature(None, 402),
         ];
 
         for signature in signatures {
             assert_eq!(signature, BUDGET_EXCEEDED_SIGNATURE);
         }
         assert_ne!(sig("token limit exceeded"), BUDGET_EXCEEDED_SIGNATURE);
+        assert_ne!(error_signature(None, 402), BUDGET_EXCEEDED_SIGNATURE);
     }
 
     #[test]
@@ -539,6 +537,7 @@ mod tests {
         ts: u64,
     ) -> ErrorTally {
         ErrorTally {
+            reset_ms: None,
             error: Some(error.into()),
             status: 400,
             model: model.into(),
