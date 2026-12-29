@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::hub::{InProcessHub, start_hub_with_dir};
+use crate::hub::start_hub_with_dir;
 
 const MODELS: [&str; 2] = ["m", "m2"];
 

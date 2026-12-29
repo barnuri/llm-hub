@@ -3875,7 +3875,7 @@ mod tests {
         served.insert("taken".to_owned());
 
         let duplicate = || alias_input("opus", "openai/gpt-4o");
-        create_alias_apply(&state, &duplicate(), &served).unwrap();
+        let _ = create_alias_apply(&state, &duplicate(), &served).unwrap();
         let cases = [
             create_alias_apply(&state, &duplicate(), &served),
             create_alias_apply(&state, &alias_input("taken", "openai/gpt-4o"), &served),

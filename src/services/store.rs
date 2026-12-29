@@ -1769,7 +1769,7 @@ impl Store {
                 let Some(record) = guard.state.aliases.iter_mut().find(|a| a.name == name) else {
                     return Ok(false);
                 };
-                record.target = target.to_owned();
+                target.clone_into(&mut record.target);
                 record.updated_ms = updated_ms;
                 guard.flush()?;
                 Ok(true)

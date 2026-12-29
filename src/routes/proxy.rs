@@ -6311,6 +6311,16 @@ fn oversized_request_headers(
     Ok(forwarded)
 }
 
+/// The oversized body is streamed unchanged, so the upstream would receive the alias name.
+fn reject_oversized_alias(state: &AppState, model: &str) -> Result<(), AppError> {
+    if state.resolve_alias(model).is_none() {
+        return Ok(());
+    }
+    Err(AppError::BadRequest(format!(
+        "request body is too large to rewrite the alias \"{model}\": send the full <profile>/<model> id"
+    )))
+}
+
 async fn passthrough_oversized(
     state: &AppState,
     method: Method,
@@ -6325,12 +6335,7 @@ async fn passthrough_oversized(
         AppError::BadRequest("could not find \"model\" in request body prefix".to_string())
     })?;
     let config = state.config();
-    // The body is streamed unchanged, so the upstream would receive the alias name.
-    if state.resolve_alias(&model).is_some() {
-        return Err(AppError::BadRequest(format!(
-            "request body is too large to rewrite the alias \"{model}\": send the full <profile>/<model> id"
-        )));
-    }
+    reject_oversized_alias(state, &model)?;
     let model_id = parse_model_or_400(&config, &model)?;
 
     // NOTE: the model field is NOT rewritten in oversized mode (body is not
