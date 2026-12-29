@@ -29,7 +29,8 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - No backend/API/data or Rust contract changes.
 
 ## Summary
-- Counts by severity: 0 critical, 1 high, 2 medium, 0 low (fixed in this audit).
+- Counts by severity: 0 critical, 1 high, 2 medium, 0 low (3 confirmed/probable findings total).
+- Fix status counts: 2 FIXED (F-001, F-002), 1 UNCHANGED (F-003, not fixed yet at this point in the audit record).
 - Counts by confidence: 3 confirmed, 0 probable.
 - Top 3 risks before fixes:
   1. Modal dialogs did not handle Escape, focus placement/trap, or focus restore, making keyboard/screen-reader dialog use unreliable and allowing focus to escape behind a modal.
@@ -42,7 +43,7 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - [x] I checked focus visibility, dialog keyboard behavior, reduced motion, and 200% zoom risk from source. (Runtime confirmation skipped.)
 - [ ] I attached evidence for every finding. (Source evidence attached; no screenshots.)
 - [x] I separated confirmed/probable findings from UX recommendations.
-- [x] I recorded fix status and covering tests for fixed findings.
+- [x] I recorded fix status and covering tests for fixed findings (F-001, F-002 fixed; F-003 pending).
 
 ## Findings
 
@@ -76,17 +77,17 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - Evidence:
   - [ ] screenshot
   - [ ] axe
-  - [x] note: `ui-src/src/components/Toasts.tsx` renders `<div className="toasts" aria-live="polite">` and styles errors only via `toast.error` class (`isError` prop); there is no assertive/alert announcement for error messages.
+  - [x] note: `ui-src/src/components/Toasts.tsx` rendered `<div className="toasts" aria-live="polite">` and styled errors only via `toast.error` class (`isError` prop); there was no assertive/alert announcement for error messages.
   - [x] note: `ui-src/src/App.tsx` emits both success and error toasts through the same `toast(message, isError)` path.
 - Steps to reproduce (source):
   1. Trigger an action that emits an error toast (any `toast(..., true)` path).
-  2. Inspect `Toasts.tsx`: error and non-error toasts share one polite live region.
+  2. Inspect `Toasts.tsx`: before fix, error and non-error toasts shared one polite live region.
 - Expected: Error notifications are announced promptly (assertive live region or `role="alert"`), while non-error status updates may remain polite.
-- Actual: Error toasts are announced politely, same as non-error toasts.
+- Actual (before fix): Error toasts were announced politely, same as non-error toasts.
 - Impact: Screen-reader users may miss failures or hear them late, especially during active navigation.
-- Fix status: UNCHANGED (not fixed yet)
-- Covering test: none yet
-- Notes: Needs smallest UI-only fix (error toasts assertive/alert semantics; non-error polite) with a bun-compatible regression test.
+- Fix status: FIXED
+- Covering test: `ui-src/src/components/Toasts.test.ts` (separates error/non-error toasts via pure `partitionToasts` helper; source contract asserts assertive error group with `role="alert"` and polite notice group)
+- Notes: Fail-before-fix confirmed by temporarily reverting `Toasts.tsx` to the pre-fix polite-only markup and running `cd ui-src && bun test src/components/Toasts.test.ts` (failed on missing assertive/errors-group contract); after restoring the fix the same test passed (2 pass, 0 fail). No backend/API/data changes.
 
 ### F-003 — No skip link to main content
 - Severity: medium
@@ -113,11 +114,12 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - UX-002 — Consider persisting/reflecting active route focus after navigation for keyboard users (focus heading/main on route change) after the skip link lands. Not fixed (UX recommendation; needs product/behavior decision).
 
 ## Fix log
-- F-001 (high, confirmed, a11y): UNCHANGED. Not implemented in this session yet.
-- F-002 (medium, confirmed, a11y): UNCHANGED. Not implemented in this session yet.
-- F-003 (medium, confirmed, a11y): UNCHANGED. Not implemented in this session yet.
+- F-001 (high, confirmed, a11y): FIXED in `550b10f` (`fix(ui): add modal focus management and escape handling (F-001)`). Added `modalA11y.ts` helpers and `Modal.test.ts` regression (`cd ui-src && bun test src/components/Modal.test.ts` pass).
+- F-002 (medium, confirmed, a11y): FIXED (pending commit in this session). Error toasts render in an assertive alert live region; non-error toasts remain polite. Added `toastsA11y.ts` and `Toasts.test.ts`. Fail-before-fix confirmed by temporarily reverting `Toasts.tsx` and running `cd ui-src && bun test src/components/Toasts.test.ts` (failed on missing assertive/errors-group contract); pass after fix (2 pass, 0 fail).
+- F-003 (medium, confirmed, a11y): UNCHANGED. Not implemented yet.
 
 ## Residual risks
-- F-001/F-002/F-003 remain unfixed in source at the time of this draft reconciliation; they must be fixed with regression tests before final delivery.
+- F-003 remains unfixed at this point and must be fixed with a regression test before final delivery.
 - Source-only audit may miss visual/layout regressions, overflow at runtime widths, and real contrast issues.
 - Other screens were not exhaustively audited for all copy/empty-state issues; only source-evident a11y defects with clear fixes were selected.
+- Modal focus trap relies on DOM focusable elements present at render; runtime verification with a real browser was not possible in this environment.
