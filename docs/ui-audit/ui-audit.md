@@ -30,7 +30,7 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 
 ## Summary
 - Counts by severity: 0 critical, 1 high, 2 medium, 0 low (3 confirmed/probable findings total).
-- Fix status counts: 2 FIXED (F-001, F-002), 1 UNCHANGED (F-003, not fixed yet at this point in the audit record).
+- Fix status counts: 3 FIXED (F-001, F-002, F-003). 0 UNCHANGED.
 - Counts by confidence: 3 confirmed, 0 probable.
 - Top 3 risks before fixes:
   1. Modal dialogs did not handle Escape, focus placement/trap, or focus restore, making keyboard/screen-reader dialog use unreliable and allowing focus to escape behind a modal.
@@ -41,9 +41,9 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - [ ] I covered the screens and flows named in Scope. (Source-only coverage; runtime flows not exercisable without browser/API proxy.)
 - [ ] I ran the axe check and saved the result. (Skipped: no browser.)
 - [x] I checked focus visibility, dialog keyboard behavior, reduced motion, and 200% zoom risk from source. (Runtime confirmation skipped.)
-- [ ] I attached evidence for every finding. (Source evidence attached; no screenshots.)
+- [x] I attached evidence for every finding. (Source evidence attached; screenshots not possible in source-only mode.)
 - [x] I separated confirmed/probable findings from UX recommendations.
-- [x] I recorded fix status and covering tests for fixed findings (F-001, F-002 fixed; F-003 pending).
+- [x] I recorded fix status and covering tests for fixed findings (F-001, F-002, F-003 all fixed).
 
 ## Findings
 
@@ -97,17 +97,17 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 - Evidence:
   - [ ] screenshot
   - [ ] axe
-  - [x] note: `ui-src/src/App.tsx` renders topbar nav and sidebar before `<main className="content">` but contains no skip link and `main` has no id/tabindex target.
-  - [x] note: `ui-src/index.html` contains only the root mount point; no skip link. A search for "skip" in `ui-src/src` only matches unrelated feature names.
+  - [x] note: `ui-src/src/App.tsx` renders topbar nav and sidebar before `<main className="content">` but contained no skip link and `main` had no id/tabindex target.
+  - [x] note: `ui-src/index.html` contains only the root mount point; no skip link. A search for "skip" in `ui-src/src` only matched unrelated feature names before the fix.
 - Steps to reproduce (source):
   1. Load the app and use keyboard Tab from page start.
   2. Focus moves through topbar controls and sidebar before reaching main content; there is no skip link target.
 - Expected: A visible-on-focus skip link allows keyboard users to jump directly to main content.
 - Actual: No skip link is present.
 - Impact: Keyboard users must traverse repeated navigation on every page load/route change.
-- Fix status: UNCHANGED (not fixed yet)
-- Covering test: none yet
-- Notes: Needs smallest UI-only fix (visible-on-focus skip link + `main-content` target) with a bun-compatible regression test.
+- Fix status: FIXED
+- Covering test: `ui-src/src/components/SkipLink.test.ts` (`cd ui-src && bun test src/components/SkipLink.test.ts`). Fail-before-fix: failed (missing `className="skip-link"` / skip-link contract) before adding the skip link and `main-content` target. Pass-after: 3 pass, 0 fail.
+- Notes: Added a visible-on-focus skip link (`href="#main-content"`, `className="skip-link"`) before the header and gave `<main id="main-content" tabIndex={-1}>` a focus target. Styles in `ui-src/src/styles/components.css` keep the link visually hidden until focused.
 
 ## UX recommendations (not defects)
 - UX-001 — Consider adding `aria-labelledby`/description wiring for modal body text where the dialog contains form instructions (e.g. API key modal) so screen readers announce purpose beyond the title. Not fixed (UX recommendation).
@@ -115,11 +115,11 @@ browser phase skipped: no playwright-cli/Chrome/Chromium binary available in san
 
 ## Fix log
 - F-001 (high, confirmed, a11y): FIXED in `550b10f` (`fix(ui): add modal focus management and escape handling (F-001)`). Added `modalA11y.ts` helpers and `Modal.test.ts` regression (`cd ui-src && bun test src/components/Modal.test.ts` pass).
-- F-002 (medium, confirmed, a11y): FIXED (pending commit in this session). Error toasts render in an assertive alert live region; non-error toasts remain polite. Added `toastsA11y.ts` and `Toasts.test.ts`. Fail-before-fix confirmed by temporarily reverting `Toasts.tsx` and running `cd ui-src && bun test src/components/Toasts.test.ts` (failed on missing assertive/errors-group contract); pass after fix (2 pass, 0 fail).
-- F-003 (medium, confirmed, a11y): UNCHANGED. Not implemented yet.
+- F-002 (medium, confirmed, a11y): FIXED in `d8317d6` (`fix(ui): announce error toasts assertively (F-002)`). Error toasts render in an assertive alert live region; non-error toasts remain polite. Added `toastsA11y.ts` and `Toasts.test.ts`. Fail-before-fix confirmed by temporarily reverting `Toasts.tsx` and running `cd ui-src && bun test src/components/Toasts.test.ts` (failed on missing assertive/errors-group contract); pass after fix (2 pass, 0 fail).
+- F-003 (medium, confirmed, a11y): FIXED (pending commit in this session). Added visible-on-focus skip link and `main-content` focus target. Added `SkipLink.test.ts`. Fail-before-fix confirmed by running `cd ui-src && bun test src/components/SkipLink.test.ts` before the fix (failed on missing skip-link contract); pass after fix (3 pass, 0 fail).
 
 ## Residual risks
-- F-003 remains unfixed at this point and must be fixed with a regression test before final delivery.
-- Source-only audit may miss visual/layout regressions, overflow at runtime widths, and real contrast issues.
+- No confirmed/probable critical/high/medium findings remain unfixed. UX-001 and UX-002 remain as recommendations for a person/product decision.
+- Source-only audit may miss visual/layout regressions, overflow at runtime widths, real contrast issues, and runtime keyboard behavior in a real browser.
 - Other screens were not exhaustively audited for all copy/empty-state issues; only source-evident a11y defects with clear fixes were selected.
 - Modal focus trap relies on DOM focusable elements present at render; runtime verification with a real browser was not possible in this environment.
