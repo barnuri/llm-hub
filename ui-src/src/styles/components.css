@@ -937,10 +937,6 @@ button.stat-tile-link:hover {
   gap: 8px;
 }
 
-.toasts-group:empty {
-  display: none;
-}
-
 .toast {
   padding: 9px 14px;
   border: 1px solid var(--border);

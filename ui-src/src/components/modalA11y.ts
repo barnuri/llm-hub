@@ -14,11 +14,3 @@ export function nextFocusIndex(current: number, total: number, shiftKey: boolean
   }
   return current < 0 || current >= total - 1 ? 0 : current + 1;
 }
-
-export function shouldCloseOnBackdrop(
-  target: EventTarget | null,
-  currentTarget: EventTarget | null,
-  closeOnBackdrop: boolean,
-): boolean {
-  return closeOnBackdrop && target === currentTarget;
-}

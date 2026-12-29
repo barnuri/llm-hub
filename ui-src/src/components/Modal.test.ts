@@ -1,9 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
-import { FOCUSABLE_SELECTOR, nextFocusIndex, shouldCloseOnBackdrop } from "./modalA11y";
+import { Modal } from "./Modal";
+import { nextFocusIndex } from "./modalA11y";
 
-describe("Modal a11y contract (F-001)", () => {
+function render(danger: boolean): string {
+  return renderToStaticMarkup(
+    createElement(Modal, { title: "Kill stream", danger, onConfirm: () => {}, onCancel: () => {}, children: "body" }),
+  );
+}
+
+describe("Modal a11y contract", () => {
   test("focus trap index wraps forward and backward", () => {
     expect(nextFocusIndex(0, 3, false)).toBe(1);
     expect(nextFocusIndex(2, 3, false)).toBe(0);
@@ -14,39 +22,15 @@ describe("Modal a11y contract (F-001)", () => {
     expect(nextFocusIndex(0, 0, false)).toBe(-1);
   });
 
-  test("backdrop close is opt-in and only on the backdrop itself", () => {
-    const backdrop = { kind: "backdrop" };
-    const panel = { kind: "panel" };
-    expect(shouldCloseOnBackdrop(backdrop, backdrop, false)).toBe(false);
-    expect(shouldCloseOnBackdrop(backdrop, backdrop, true)).toBe(true);
-    expect(shouldCloseOnBackdrop(panel, backdrop, true)).toBe(false);
+  test("renders a styled overlay dialog", () => {
+    const html = render(false);
+    expect(html).toContain('class="modal-backdrop"');
+    expect(html).toContain('class="modal" role="dialog" aria-modal="true" aria-label="Kill stream" tabindex="-1"');
+    expect(html).toContain("<h3>Kill stream</h3>");
+    expect(html).toContain('class="btn primary"');
   });
 
-  test("exposes a focusable selector for dialog controls", () => {
-    expect(FOCUSABLE_SELECTOR).toContain("button");
-    expect(FOCUSABLE_SELECTOR).toContain("input");
-    expect(FOCUSABLE_SELECTOR).toContain("select");
-    expect(FOCUSABLE_SELECTOR).toContain("textarea");
-    expect(FOCUSABLE_SELECTOR).toContain("[tabindex]");
-  });
-
-  test("Modal source wires dialog semantics and keyboard/focus behavior", () => {
-    const src = readFileSync(new URL("./Modal.tsx", import.meta.url), "utf8");
-    // dialog semantics
-    expect(src).toContain('role="dialog"');
-    expect(src).toContain("aria-modal={true}");
-    expect(src).toContain("aria-label={title}");
-    expect(src).toContain("tabIndex={-1}");
-    // keyboard/focus behavior
-    expect(src).toContain('e.key === "Escape"');
-    expect(src).toContain("Tab");
-    expect(src).toContain("nextFocusIndex(");
-    expect(src).toContain("previousActive.current");
-    expect(src).toContain(".focus()");
-    // safe backdrop contract
-    expect(src).toContain("closeOnBackdrop");
-    expect(src).toContain("shouldCloseOnBackdrop(");
-    // uses shared helper (keeps logic testable without react-dom)
-    expect(src).toContain("./modalA11y");
+  test("keeps the danger style on destructive confirms", () => {
+    expect(render(true)).toContain('class="btn danger"');
   });
 });

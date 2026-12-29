@@ -1,3 +1,5 @@
+import { partitionToasts } from "./toastsA11y";
+
 export interface ToastItem {
   readonly id: number;
   readonly message: string;
@@ -9,8 +11,7 @@ interface ToastsProps {
 }
 
 export function Toasts({ items }: ToastsProps) {
-  const errors = items.filter((toast) => toast.isError);
-  const notices = items.filter((toast) => !toast.isError);
+  const { errors, notices } = partitionToasts(items);
 
   return (
     <div className="toasts">
