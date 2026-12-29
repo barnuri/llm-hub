@@ -271,7 +271,9 @@ pub async fn get_model_by_id(
         ))
     })?;
     if state.config().excludes_qualified(&id.qualified()) {
-        return Err(AppError::NotFound(format!("model \"{resolved}\" is excluded")));
+        return Err(AppError::NotFound(format!(
+            "model \"{resolved}\" is excluded"
+        )));
     }
     let target = format!("/v1/models/{}", id.model);
     let changed =
@@ -6323,7 +6325,13 @@ async fn passthrough_oversized(
         AppError::BadRequest("could not find \"model\" in request body prefix".to_string())
     })?;
     let config = state.config();
-    let model_id = parse_model_or_alias(state, &model)?;
+    // The body is streamed unchanged, so the upstream would receive the alias name.
+    if state.resolve_alias(&model).is_some() {
+        return Err(AppError::BadRequest(format!(
+            "request body is too large to rewrite the alias \"{model}\": send the full <profile>/<model> id"
+        )));
+    }
+    let model_id = parse_model_or_400(&config, &model)?;
 
     // NOTE: the model field is NOT rewritten in oversized mode (body is not
     // re-serialized); upstreams that reject unknown model ids will 404.
@@ -14874,6 +14882,25 @@ mod attempt_identity_tests {
         assert_eq!(requests.len(), 1);
         let sent: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(sent["model"], "m");
+    }
+
+    #[tokio::test]
+    async fn an_oversized_request_that_names_an_alias_is_rejected() {
+        let (state, _dir) = alias_state("http://127.0.0.1:9", "opus", "gem/m");
+
+        let result = passthrough_oversized(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &HeaderMap::new(),
+            Bytes::from_static(br#"{"model":"opus","messages":["#),
+            Body::empty().into_data_stream(),
+        )
+        .await;
+
+        assert!(
+            matches!(result, Err(AppError::BadRequest(message)) if message.contains("\"opus\""))
+        );
     }
 
     fn alias_state(base: &str, alias: &str, target: &str) -> (AppState, tempfile::TempDir) {

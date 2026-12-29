@@ -25,7 +25,7 @@ pub fn resolve_request(aliases: &HashMap<String, String>, raw: &str) -> Option<S
     let (bare, window) = strip_window_suffix(raw);
     let target = aliases.get(bare)?;
     Some(match window {
-        Some(tokens) => format!("{target}{}", window_suffix(tokens)),
+        Some(tokens) => format!("{}{}", strip_window_suffix(target).0, window_suffix(tokens)),
         None => target.clone(),
     })
 }
@@ -78,7 +78,7 @@ pub fn served_ids(payload: &Value) -> HashSet<String> {
 }
 
 fn window_suffix(tokens: u64) -> String {
-    if tokens % 1_000_000 == 0 {
+    if tokens.is_multiple_of(1_000_000) {
         format!("[{}m]", tokens / 1_000_000)
     } else {
         format!("[{}k]", tokens / 1_000)
@@ -135,6 +135,20 @@ mod tests {
     }
 
     #[test]
+    fn a_request_window_replaces_the_target_window() {
+        let map = aliases(&[("opus", "anthropic/claude-opus-4.5[1m]")]);
+
+        assert_eq!(
+            resolve_request(&map, "opus[200k]").as_deref(),
+            Some("anthropic/claude-opus-4.5[200k]")
+        );
+        assert_eq!(
+            resolve_request(&map, "opus").as_deref(),
+            Some("anthropic/claude-opus-4.5[1m]")
+        );
+    }
+
+    #[test]
     fn a_target_resolves_through_alias_chain() {
         let map = aliases(&[("fast", "small"), ("small", "openai/gpt-4o")]);
 
@@ -142,7 +156,10 @@ mod tests {
             resolve_target(&map, "tiny", "fast").unwrap(),
             "openai/gpt-4o"
         );
-        assert_eq!(resolve_target(&map, "tiny", "openai/gpt-4o").unwrap(), "openai/gpt-4o");
+        assert_eq!(
+            resolve_target(&map, "tiny", "openai/gpt-4o").unwrap(),
+            "openai/gpt-4o"
+        );
     }
 
     #[test]

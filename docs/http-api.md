@@ -114,7 +114,9 @@ An alias is a short name for a served model id, for example `opus` for
   other `/v1/*` paths, `/v1/models/{id}` and each fallback entry. The model allowlist
   (`?profiles=`), `exclude_models` and the quota rules apply to the target.
 - A `[1m]` or `[200k]` suffix on an alias stays on the target, so `opus[1m]` resolves like the
-  target with that window.
+  target with that window. It replaces a window suffix that the target already has.
+- A request body over the body limit is streamed unchanged, so the hub rejects an alias there with
+  400. Send the full `<profile>/<model>` id.
 - `/v1/models` lists an alias only while its target is in the same list. The entry carries
   `"llm_hub_alias": true`, `"llm_hub_alias_target": "<target>"` and `"owned_by": "alias"`.
 - Aliases live in the store and need `LLM_HUB_PERSISTENT=true`. With persistence off,

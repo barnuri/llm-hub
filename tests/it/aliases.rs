@@ -99,12 +99,7 @@ fn alias_entry<'a>(models: &'a Value, id: &str) -> Option<&'a Value> {
 
 async fn wait_stopped(client: &reqwest::Client, base: &str) {
     for _ in 0..200 {
-        if client
-            .get(format!("{base}/healthz"))
-            .send()
-            .await
-            .is_err()
-        {
+        if client.get(format!("{base}/healthz")).send().await.is_err() {
             return;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -116,11 +111,8 @@ async fn wait_stopped(client: &reqwest::Client, base: &str) {
 async fn an_alias_resolves_on_every_route_and_is_listed() {
     let upstream = upstream().await;
     let dir = tempfile::tempdir().unwrap();
-    let (_hub, base) = start_hub_with_dir(
-        dir.path(),
-        hub_vars(dir.path(), &upstream.uri(), true),
-    )
-    .await;
+    let (_hub, base) =
+        start_hub_with_dir(dir.path(), hub_vars(dir.path(), &upstream.uri(), true)).await;
     let client = reqwest::Client::new();
 
     let created = create_alias(&client, &base, "opus", "up/m").await;
@@ -210,11 +202,8 @@ async fn an_alias_resolves_on_every_route_and_is_listed() {
 async fn alias_admin_rejects_invalid_names_targets_and_unknown_rows() {
     let upstream = upstream().await;
     let dir = tempfile::tempdir().unwrap();
-    let (_hub, base) = start_hub_with_dir(
-        dir.path(),
-        hub_vars(dir.path(), &upstream.uri(), true),
-    )
-    .await;
+    let (_hub, base) =
+        start_hub_with_dir(dir.path(), hub_vars(dir.path(), &upstream.uri(), true)).await;
     let client = reqwest::Client::new();
 
     assert_eq!(

@@ -18,6 +18,7 @@ import { KeysScreen } from "./screens/KeysScreen";
 import { LocalModelsScreen } from "./screens/LocalModelsScreen";
 import { AvailabilityScreen } from "./screens/AvailabilityScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
+import { withoutAliases } from "./lib/aliases";
 import { AliasesScreen } from "./screens/AliasesScreen";
 import { ProfilesScreen } from "./screens/ProfilesScreen";
 import { SetupScreen } from "./screens/SetupScreen";
@@ -139,7 +140,7 @@ export function App() {
       .then((build) => setBuildSha(build.git_sha.slice(0, 7)))
       .catch(() => setBuildSha(""));
     api<ModelsResponse>("/v1/models?include_excluded=true")
-      .then((body) => setListedEntries(body.data))
+      .then((body) => setListedEntries(withoutAliases(body.data)))
       .catch(handleError);
   }, [handleError]);
 
@@ -373,7 +374,7 @@ export function App() {
             ) : null}
             {tab === "aliases" ? (
               <AliasesScreen
-                models={modelEntries.filter((model) => !model.llm_hub_alias).map((model) => model.id)}
+                models={models}
                 persistent={meta?.persistent ?? false}
                 onToast={toast}
               />

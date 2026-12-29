@@ -1533,7 +1533,9 @@ fn create_alias_apply(
             alias = name,
             "model alias create refused: the name already exists"
         );
-        return Err(AppError::Conflict(format!("alias \"{name}\" already exists")));
+        return Err(AppError::Conflict(format!(
+            "alias \"{name}\" already exists"
+        )));
     }
     if served.contains(name) {
         tracing::warn!(
@@ -1587,7 +1589,10 @@ fn update_alias_apply(
     }
     let existing = store.list_aliases().map_err(AppError::Internal)?;
     let Some(current) = existing.iter().find(|alias| alias.name == name) else {
-        tracing::warn!(alias = name, "model alias update refused: the name is unknown");
+        tracing::warn!(
+            alias = name,
+            "model alias update refused: the name is unknown"
+        );
         return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
     };
     if served.contains(name) {
@@ -1609,7 +1614,10 @@ fn update_alias_apply(
         .update_alias(name, &target, now)
         .map_err(AppError::Internal)?
     {
-        tracing::warn!(alias = name, "model alias update refused: the name is unknown");
+        tracing::warn!(
+            alias = name,
+            "model alias update refused: the name is unknown"
+        );
         return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
     }
     state.refresh_aliases();
@@ -1635,7 +1643,10 @@ pub async fn delete_alias(
 fn delete_alias_apply(state: &AppState, name: &str) -> Result<Json<Value>, AppError> {
     let store = alias_store(state)?;
     if !store.delete_alias(name).map_err(AppError::Internal)? {
-        tracing::warn!(alias = name, "model alias delete refused: the name is unknown");
+        tracing::warn!(
+            alias = name,
+            "model alias delete refused: the name is unknown"
+        );
         return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
     }
     state.refresh_aliases();
@@ -3838,13 +3849,16 @@ mod tests {
             &served,
         )
         .unwrap();
+        assert_eq!(
+            state.resolve_alias("opus").as_deref(),
+            Some("openai/gpt-4o")
+        );
         let Json(deleted) = delete_alias_apply(&state, "opus").unwrap();
 
         assert_eq!(created["name"], "opus");
         assert_eq!(created["target"], "anthropic/claude-opus-4.5");
         assert_eq!(listed["persistent"], true);
         assert_eq!(listed["aliases"][0]["name"], "opus");
-        assert_eq!(state.resolve_alias("opus").as_deref(), Some("openai/gpt-4o"));
         assert_eq!(updated["target"], "openai/gpt-4o");
         assert_eq!(deleted["ok"], true);
         assert_eq!(state.resolve_alias("opus"), None);
@@ -3946,15 +3960,15 @@ mod tests {
                 ("LLM_HUB_LOCAL_MODELS", "m"),
             ],
         );
-        state.set_model_cache(json!({"object": "list", "data": [{"id": "local/m", "owned_by": "local"}]}));
+        state.set_model_cache(
+            json!({"object": "list", "data": [{"id": "local/m", "owned_by": "local"}]}),
+        );
         let saved = gate_state(&state, vec![ConfigKind::AliasDeleted]);
 
-        let Json(created) = create_alias(
-            State(state.clone()),
-            Json(alias_input("opus", "local/m")),
-        )
-        .await
-        .unwrap();
+        let Json(created) =
+            create_alias(State(state.clone()), Json(alias_input("opus", "local/m")))
+                .await
+                .unwrap();
         let stopped = delete_alias(State(state.clone()), UrlPath("opus".into())).await;
 
         assert_eq!(created["target"], "local/m");

@@ -1,3 +1,5 @@
+import type { HubModel } from "./types";
+
 const NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
 const NAME_MAX_LENGTH = 64;
 
@@ -13,4 +15,9 @@ export function aliasNameProblem(name: string): string | null {
     return "Use only letters, digits, dot, underscore or dash.";
   }
   return null;
+}
+
+/** The entries that are real models. Screens that read `<profile>/<model>` ids take only these. */
+export function withoutAliases(entries: readonly HubModel[]): readonly HubModel[] {
+  return entries.filter((entry) => !entry.llm_hub_alias);
 }

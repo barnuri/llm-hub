@@ -1696,7 +1696,9 @@ impl Store {
             Store::Sqlite(conn) => {
                 let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
                 let mut stmt = guard
-                    .prepare("SELECT name, target, created_ms, updated_ms FROM aliases ORDER BY name")
+                    .prepare(
+                        "SELECT name, target, created_ms, updated_ms FROM aliases ORDER BY name",
+                    )
                     .map_err(|e| e.to_string())?;
                 let aliases = stmt
                     .query_map([], |r| {
