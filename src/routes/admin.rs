@@ -16,6 +16,8 @@ use crate::consts::{DEFAULT_INSIGHTS_MIN_REQUESTS, DEFAULT_INSIGHTS_RANGE, VERSI
 use crate::dependencies::state::AppState;
 use crate::ext::ConfigKind;
 use crate::routes::models::send_models_request;
+use crate::schemas::alias_input::{AliasInput, AliasUpdateInput};
+use crate::schemas::alias_record::AliasRecord;
 use crate::schemas::api_key_input::ApiKeyInput;
 use crate::schemas::api_key_record::ApiKeyRecord;
 use crate::schemas::app_error::AppError;
@@ -35,6 +37,7 @@ use crate::schemas::media_fallback_input::MediaFallbackInput;
 use crate::schemas::model_id::ModelId;
 use crate::schemas::profile_input::ProfileInput;
 use crate::schemas::usage_report::UsageReport;
+use crate::services::aliases;
 use crate::services::env_writer;
 use crate::services::error_class::{ErrorClass, classify};
 use crate::services::error_signature::{error_signature, group_errors};
@@ -46,7 +49,7 @@ use crate::services::local_serving::registry_rows;
 use crate::services::pricing::PricingBook;
 use crate::services::session_insights;
 use crate::services::stats::RequestOutcome;
-use crate::services::store::{StatsFilter, TierRoleRow, hash_key, now_ms};
+use crate::services::store::{StatsFilter, Store, TierRoleRow, hash_key, now_ms};
 use crate::utils::hex::to_hex;
 use crate::utils::time::elapsed_ms;
 
@@ -1420,6 +1423,222 @@ fn delete_api_key_apply(state: &AppState, name: &str) -> Result<Json<Value>, App
     };
     store.delete_api_key(name).map_err(AppError::Internal)?;
     state.refresh_api_key_hashes();
+    Ok(Json(json!({ "ok": true })))
+}
+
+// --- model aliases ---
+
+fn alias_persistence_error() -> AppError {
+    AppError::BadRequest(
+        "persistence is off — set LLM_HUB_PERSISTENT=true to manage model aliases".into(),
+    )
+}
+
+fn alias_store(state: &AppState) -> Result<&Store, AppError> {
+    state.store().ok_or_else(|| {
+        tracing::warn!("model alias change refused: persistence is off");
+        alias_persistence_error()
+    })
+}
+
+fn alias_row(alias: &AliasRecord) -> Value {
+    json!({
+        "name": alias.name,
+        "target": alias.target,
+        "created_ms": alias.created_ms,
+        "updated_ms": alias.updated_ms,
+    })
+}
+
+async fn served_alias_targets(state: &AppState) -> HashSet<String> {
+    let payload = crate::routes::models::enabled_models(state).await;
+    aliases::served_ids(&payload)
+}
+
+fn alias_name_problem(name: &str) -> Option<AppError> {
+    if aliases::valid_name(name) {
+        return None;
+    }
+    tracing::warn!(
+        alias = name,
+        "model alias name rejected: use letters, digits, dot, underscore or dash"
+    );
+    Some(AppError::BadRequest(format!(
+        "alias name \"{name}\" must be 1 to {} characters of [A-Za-z0-9._-]",
+        aliases::NAME_MAX_BYTES
+    )))
+}
+
+fn resolve_alias_target(
+    name: &str,
+    target: &str,
+    aliases_by_name: &HashMap<String, String>,
+    served: &HashSet<String>,
+) -> Result<String, AppError> {
+    let resolved = aliases::resolve_target(aliases_by_name, name, target).map_err(|message| {
+        tracing::warn!(alias = name, requested = target, "{message}");
+        AppError::BadRequest(message)
+    })?;
+    if !resolved.contains('/') || !served.contains(&resolved) {
+        tracing::warn!(
+            alias = name,
+            requested = resolved.as_str(),
+            "model alias target is not a model this hub serves"
+        );
+        return Err(AppError::BadRequest(format!(
+            "alias \"{name}\" target \"{resolved}\" is not a model this hub serves; see GET /v1/models"
+        )));
+    }
+    Ok(resolved)
+}
+
+#[utoipa::path(get, path = "/api/aliases", tag = "aliases", summary = "List model aliases", responses((status = 200, description = "Alias names, targets and timestamps.", body = Object), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn list_aliases(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
+    let Some(store) = state.store() else {
+        return Ok(Json(json!({ "persistent": false, "aliases": [] })));
+    };
+    let aliases = store.list_aliases().map_err(AppError::Internal)?;
+    let rows: Vec<Value> = aliases.iter().map(alias_row).collect();
+    Ok(Json(json!({ "persistent": true, "aliases": rows })))
+}
+
+#[utoipa::path(post, path = "/api/aliases", tag = "aliases", summary = "Create a model alias", request_body(content = Object, description = "Alias name and the target model id", content_type = "application/json"), responses((status = 200, description = "The saved alias", body = Object), (status = 400, description = "Invalid name, unknown target, or persistence is off.", body = ErrorBody), (status = 409, description = "An alias with this name exists.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn create_alias(
+    State(state): State<AppState>,
+    Json(input): Json<AliasInput>,
+) -> Result<Json<Value>, AppError> {
+    alias_store(&state)?;
+    let served = served_alias_targets(&state).await;
+    extension_phases::changing(
+        &state,
+        ConfigKind::AliasSaved,
+        Some(input.name.trim()),
+        || create_alias_apply(&state, &input, &served),
+    )
+}
+
+fn create_alias_apply(
+    state: &AppState,
+    input: &AliasInput,
+    served: &HashSet<String>,
+) -> Result<Json<Value>, AppError> {
+    let store = alias_store(state)?;
+    let name = input.name.trim();
+    if let Some(problem) = alias_name_problem(name) {
+        return Err(problem);
+    }
+    let existing = store.list_aliases().map_err(AppError::Internal)?;
+    if existing.iter().any(|alias| alias.name == name) {
+        tracing::warn!(
+            alias = name,
+            "model alias create refused: the name already exists"
+        );
+        return Err(AppError::Conflict(format!("alias \"{name}\" already exists")));
+    }
+    if served.contains(name) {
+        tracing::warn!(
+            alias = name,
+            "model alias name rejected: it is also a served model id"
+        );
+        return Err(AppError::BadRequest(format!(
+            "alias name \"{name}\" is also a served model id; choose another name"
+        )));
+    }
+    let aliases_by_name: HashMap<String, String> = existing
+        .iter()
+        .map(|alias| (alias.name.clone(), alias.target.clone()))
+        .collect();
+    let target = resolve_alias_target(name, input.target.trim(), &aliases_by_name, served)?;
+    let now = now_ms();
+    let record = AliasRecord {
+        name: name.to_owned(),
+        target,
+        created_ms: now,
+        updated_ms: now,
+    };
+    store.insert_alias(&record).map_err(AppError::Internal)?;
+    state.refresh_aliases();
+    Ok(Json(alias_row(&record)))
+}
+
+#[utoipa::path(put, path = "/api/aliases/{name}", tag = "aliases", summary = "Update a model alias", params(("name" = String, Path, description = "Alias name")), request_body(content = Object, description = "New target model id", content_type = "application/json"), responses((status = 200, description = "The saved alias", body = Object), (status = 400, description = "Invalid name or unknown target.", body = ErrorBody), (status = 404, description = "Unknown alias.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn update_alias(
+    State(state): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+    Json(input): Json<AliasUpdateInput>,
+) -> Result<Json<Value>, AppError> {
+    alias_store(&state)?;
+    let served = served_alias_targets(&state).await;
+    let name = name.trim().to_owned();
+    extension_phases::changing(&state, ConfigKind::AliasSaved, Some(&name), || {
+        update_alias_apply(&state, &name, &input, &served)
+    })
+}
+
+fn update_alias_apply(
+    state: &AppState,
+    name: &str,
+    input: &AliasUpdateInput,
+    served: &HashSet<String>,
+) -> Result<Json<Value>, AppError> {
+    let store = alias_store(state)?;
+    if let Some(problem) = alias_name_problem(name) {
+        return Err(problem);
+    }
+    let existing = store.list_aliases().map_err(AppError::Internal)?;
+    let Some(current) = existing.iter().find(|alias| alias.name == name) else {
+        tracing::warn!(alias = name, "model alias update refused: the name is unknown");
+        return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
+    };
+    if served.contains(name) {
+        tracing::warn!(
+            alias = name,
+            "model alias name rejected: it is also a served model id"
+        );
+        return Err(AppError::BadRequest(format!(
+            "alias name \"{name}\" is also a served model id; choose another name"
+        )));
+    }
+    let aliases_by_name: HashMap<String, String> = existing
+        .iter()
+        .map(|alias| (alias.name.clone(), alias.target.clone()))
+        .collect();
+    let target = resolve_alias_target(name, input.target.trim(), &aliases_by_name, served)?;
+    let now = now_ms();
+    if !store
+        .update_alias(name, &target, now)
+        .map_err(AppError::Internal)?
+    {
+        tracing::warn!(alias = name, "model alias update refused: the name is unknown");
+        return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
+    }
+    state.refresh_aliases();
+    Ok(Json(json!({
+        "name": name,
+        "target": target,
+        "created_ms": current.created_ms,
+        "updated_ms": now,
+    })))
+}
+
+#[utoipa::path(delete, path = "/api/aliases/{name}", tag = "aliases", summary = "Delete a model alias", params(("name" = String, Path, description = "Alias name")), responses((status = 200, description = "Deleted", body = Object), (status = 400, description = "Persistence is off.", body = ErrorBody), (status = 404, description = "Unknown alias.", body = ErrorBody), (status = 500, description = "Internal error.", body = ErrorBody), (status = 401, description = "Missing or invalid hub key.", body = ErrorBody)))]
+pub async fn delete_alias(
+    State(state): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+) -> Result<Json<Value>, AppError> {
+    alias_store(&state)?;
+    extension_phases::changing(&state, ConfigKind::AliasDeleted, Some(&name), || {
+        delete_alias_apply(&state, &name)
+    })
+}
+
+fn delete_alias_apply(state: &AppState, name: &str) -> Result<Json<Value>, AppError> {
+    let store = alias_store(state)?;
+    if !store.delete_alias(name).map_err(AppError::Internal)? {
+        tracing::warn!(alias = name, "model alias delete refused: the name is unknown");
+        return Err(AppError::NotFound(format!("alias \"{name}\" not found")));
+    }
+    state.refresh_aliases();
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -3582,6 +3801,172 @@ mod tests {
         let result = create_api_key(State(state), Json(ApiKeyInput { name: "  ".into() })).await;
 
         assert!(matches!(result, Err(AppError::BadRequest(_))));
+    }
+
+    fn alias_served() -> HashSet<String> {
+        ["openai/gpt-4o", "anthropic/claude-opus-4.5"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn alias_input(name: &str, target: &str) -> AliasInput {
+        AliasInput {
+            name: name.into(),
+            target: target.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn aliases_are_created_listed_updated_and_deleted() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        let served = alias_served();
+
+        let Json(created) = create_alias_apply(
+            &state,
+            &alias_input(" opus ", " anthropic/claude-opus-4.5 "),
+            &served,
+        )
+        .unwrap();
+        let Json(listed) = list_aliases(State(state.clone())).await.unwrap();
+        let Json(updated) = update_alias_apply(
+            &state,
+            "opus",
+            &AliasUpdateInput {
+                target: "openai/gpt-4o".into(),
+            },
+            &served,
+        )
+        .unwrap();
+        let Json(deleted) = delete_alias_apply(&state, "opus").unwrap();
+
+        assert_eq!(created["name"], "opus");
+        assert_eq!(created["target"], "anthropic/claude-opus-4.5");
+        assert_eq!(listed["persistent"], true);
+        assert_eq!(listed["aliases"][0]["name"], "opus");
+        assert_eq!(state.resolve_alias("opus").as_deref(), Some("openai/gpt-4o"));
+        assert_eq!(updated["target"], "openai/gpt-4o");
+        assert_eq!(deleted["ok"], true);
+        assert_eq!(state.resolve_alias("opus"), None);
+        assert!(matches!(
+            delete_alias_apply(&state, "opus"),
+            Err(AppError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn alias_validation_rejects_duplicates_shadows_and_unknown_targets() {
+        let (_dir, state) = persistent_state("sqlite", &[]);
+        let mut served = alias_served();
+        served.insert("taken".to_owned());
+
+        let duplicate = || alias_input("opus", "openai/gpt-4o");
+        create_alias_apply(&state, &duplicate(), &served).unwrap();
+        let cases = [
+            create_alias_apply(&state, &duplicate(), &served),
+            create_alias_apply(&state, &alias_input("taken", "openai/gpt-4o"), &served),
+            create_alias_apply(&state, &alias_input("bad/name", "openai/gpt-4o"), &served),
+            create_alias_apply(&state, &alias_input("x", "unknown/model"), &served),
+            create_alias_apply(&state, &alias_input("y", "bare-model"), &served),
+            update_alias_apply(
+                &state,
+                "opus",
+                &AliasUpdateInput {
+                    target: "opus".into(),
+                },
+                &served,
+            ),
+            update_alias_apply(
+                &state,
+                "missing",
+                &AliasUpdateInput {
+                    target: "openai/gpt-4o".into(),
+                },
+                &served,
+            ),
+        ];
+
+        assert!(matches!(cases[0], Err(AppError::Conflict(_))));
+        assert!(matches!(cases[1], Err(AppError::BadRequest(_))));
+        assert!(matches!(cases[2], Err(AppError::BadRequest(_))));
+        assert!(matches!(cases[3], Err(AppError::BadRequest(_))));
+        assert!(matches!(cases[4], Err(AppError::BadRequest(_))));
+        assert!(matches!(cases[5], Err(AppError::BadRequest(_))));
+        assert!(matches!(cases[6], Err(AppError::NotFound(_))));
+    }
+
+    #[test]
+    fn alias_target_validation_rejects_a_cycle() {
+        let served = alias_served();
+        let aliases = HashMap::from([
+            ("a".to_owned(), "b".to_owned()),
+            ("b".to_owned(), "a".to_owned()),
+        ]);
+
+        let error = resolve_alias_target("a", "b", &aliases, &served).unwrap_err();
+
+        assert!(matches!(error, AppError::BadRequest(message) if message.contains("cycle")));
+    }
+
+    #[tokio::test]
+    async fn aliases_are_listed_without_persistence_as_empty() {
+        let Json(body) = list_aliases(State(state_for(&[]))).await.unwrap();
+
+        assert_eq!(body, json!({"persistent": false, "aliases": []}));
+    }
+
+    #[test]
+    fn alias_changes_need_a_store() {
+        let state = state_for(&[]);
+        let served = alias_served();
+
+        let created = create_alias_apply(&state, &alias_input("opus", "openai/gpt-4o"), &served);
+        let updated = update_alias_apply(
+            &state,
+            "opus",
+            &AliasUpdateInput {
+                target: "openai/gpt-4o".into(),
+            },
+            &served,
+        );
+        let deleted = delete_alias_apply(&state, "opus");
+
+        assert!(matches!(created, Err(AppError::BadRequest(_))));
+        assert!(matches!(updated, Err(AppError::BadRequest(_))));
+        assert!(matches!(deleted, Err(AppError::BadRequest(_))));
+    }
+
+    #[tokio::test]
+    async fn alias_changes_pass_the_config_phases() {
+        let (_dir, state) = persistent_state(
+            "sqlite",
+            &[
+                ("LLM_HUB_PROFILES", "local"),
+                ("LLM_HUB_LOCAL_BASE_URL", DEAD_BASE_URL),
+                ("LLM_HUB_LOCAL_MODELS", "m"),
+            ],
+        );
+        state.set_model_cache(json!({"object": "list", "data": [{"id": "local/m", "owned_by": "local"}]}));
+        let saved = gate_state(&state, vec![ConfigKind::AliasDeleted]);
+
+        let Json(created) = create_alias(
+            State(state.clone()),
+            Json(alias_input("opus", "local/m")),
+        )
+        .await
+        .unwrap();
+        let stopped = delete_alias(State(state.clone()), UrlPath("opus".into())).await;
+
+        assert_eq!(created["target"], "local/m");
+        assert!(matches!(
+            stopped,
+            Err(AppError::Rejected(StatusCode::FORBIDDEN, _))
+        ));
+        assert_eq!(
+            *saved.lock().unwrap(),
+            [(ConfigKind::AliasSaved, Some("opus".to_owned()))]
+        );
+        assert_eq!(state.resolve_alias("opus").as_deref(), Some("local/m"));
     }
 
     const INSIGHT_PROFILES: [(&str, &str); 5] = [

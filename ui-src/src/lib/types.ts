@@ -27,6 +27,9 @@ export interface HubModel {
   readonly engine?: LocalEngine;
   /** The model's profile excludes it (`exclude_models`). Only `/v1/models?include_excluded=true` lists it. */
   readonly llm_hub_excluded?: boolean;
+  /** True for a model alias: `id` is the short name and `llm_hub_alias_target` is the model it resolves to. */
+  readonly llm_hub_alias?: boolean;
+  readonly llm_hub_alias_target?: string;
 }
 
 export interface ProfileRow {
@@ -364,6 +367,18 @@ export interface ApiKeyRow {
 export interface KeysResponse {
   readonly persistent: boolean;
   readonly keys: readonly ApiKeyRow[];
+}
+
+export interface AliasRow {
+  readonly name: string;
+  readonly target: string;
+  readonly created_ms: number;
+  readonly updated_ms: number;
+}
+
+export interface AliasesResponse {
+  readonly persistent: boolean;
+  readonly aliases: readonly AliasRow[];
 }
 
 export type ExtensionKind = "builtin" | "rules" | "library" | "hook";

@@ -18,6 +18,7 @@ import { KeysScreen } from "./screens/KeysScreen";
 import { LocalModelsScreen } from "./screens/LocalModelsScreen";
 import { AvailabilityScreen } from "./screens/AvailabilityScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
+import { AliasesScreen } from "./screens/AliasesScreen";
 import { ProfilesScreen } from "./screens/ProfilesScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { StatsScreen } from "./screens/StatsScreen";
@@ -55,6 +56,7 @@ const INSIGHTS_PAGES: readonly Page[] = [
 
 const MODELS_PAGES: readonly Page[] = [
   { id: "models", label: "Models" },
+  { id: "aliases", label: "Aliases" },
   { id: "rankings", label: "Rankings" },
   { id: "availability", label: "Availability" },
   { id: "local-models", label: "Local Models" },
@@ -366,6 +368,13 @@ export function App() {
                 meta={meta}
                 onCopy={copy}
                 onSaved={loadAll}
+                onToast={toast}
+              />
+            ) : null}
+            {tab === "aliases" ? (
+              <AliasesScreen
+                models={modelEntries.filter((model) => !model.llm_hub_alias).map((model) => model.id)}
+                persistent={meta?.persistent ?? false}
                 onToast={toast}
               />
             ) : null}

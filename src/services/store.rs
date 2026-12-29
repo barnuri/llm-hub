@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::schemas::alias_record::AliasRecord;
 use crate::schemas::api_key_record::ApiKeyRecord;
 use crate::schemas::attempt_outcome::{AttemptOutcome, OutcomeCode, OutcomeSource};
 use crate::schemas::cost_parts::CostParts;
@@ -85,6 +86,9 @@ struct JsonState {
     totals: Totals,
     recent: Vec<UsageRow>,
     api_keys: Vec<ApiKeyRecord>,
+    /// Short model alias names and their concrete targets. Absent from older files.
+    #[serde(default)]
+    aliases: Vec<AliasRecord>,
     /// Older files have no catalogs; without the default the whole file would fail to parse.
     #[serde(default)]
     model_catalogs: HashMap<String, Vec<Value>>,
@@ -313,6 +317,12 @@ impl Store {
                 masked TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 created_ms INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS aliases (
+                name TEXT PRIMARY KEY,
+                target TEXT NOT NULL,
+                created_ms INTEGER NOT NULL,
+                updated_ms INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS model_catalogs (
                 profile TEXT PRIMARY KEY,
@@ -1677,6 +1687,113 @@ impl Store {
                 let mut guard = store.lock().map_err(|_| "json store lock poisoned")?;
                 guard.state.api_keys.retain(|k| k.name != name);
                 guard.flush()
+            }
+        }
+    }
+
+    pub fn list_aliases(&self) -> Result<Vec<AliasRecord>, String> {
+        match self {
+            Store::Sqlite(conn) => {
+                let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+                let mut stmt = guard
+                    .prepare("SELECT name, target, created_ms, updated_ms FROM aliases ORDER BY name")
+                    .map_err(|e| e.to_string())?;
+                let aliases = stmt
+                    .query_map([], |r| {
+                        Ok(AliasRecord {
+                            name: r.get(0)?,
+                            target: r.get(1)?,
+                            created_ms: db_u64(r.get::<_, i64>(2)?),
+                            updated_ms: db_u64(r.get::<_, i64>(3)?),
+                        })
+                    })
+                    .map_err(|e| e.to_string())?
+                    .filter_map(Result::ok)
+                    .collect();
+                Ok(aliases)
+            }
+            Store::Json(store) => {
+                let guard = store.lock().map_err(|_| "json store lock poisoned")?;
+                let mut aliases = guard.state.aliases.clone();
+                aliases.sort_by(|left, right| left.name.cmp(&right.name));
+                Ok(aliases)
+            }
+        }
+    }
+
+    pub fn insert_alias(&self, record: &AliasRecord) -> Result<(), String> {
+        match self {
+            Store::Sqlite(conn) => {
+                let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+                guard
+                    .execute(
+                        "INSERT INTO aliases (name, target, created_ms, updated_ms) VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![
+                            record.name,
+                            record.target,
+                            db_i64(record.created_ms),
+                            db_i64(record.updated_ms)
+                        ],
+                    )
+                    .map_err(|e| format!("insert alias failed (duplicate name?): {e}"))?;
+                Ok(())
+            }
+            Store::Json(store) => {
+                let mut guard = store.lock().map_err(|_| "json store lock poisoned")?;
+                if guard.state.aliases.iter().any(|a| a.name == record.name) {
+                    return Err(format!("alias name already exists: {}", record.name));
+                }
+                guard.state.aliases.push(record.clone());
+                guard.flush()
+            }
+        }
+    }
+
+    /// Sets `name`'s target and update time. Returns whether a row changed.
+    pub fn update_alias(&self, name: &str, target: &str, updated_ms: u64) -> Result<bool, String> {
+        match self {
+            Store::Sqlite(conn) => {
+                let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+                let changed = guard
+                    .execute(
+                        "UPDATE aliases SET target = ?2, updated_ms = ?3 WHERE name = ?1",
+                        rusqlite::params![name, target, db_i64(updated_ms)],
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(changed > 0)
+            }
+            Store::Json(store) => {
+                let mut guard = store.lock().map_err(|_| "json store lock poisoned")?;
+                let Some(record) = guard.state.aliases.iter_mut().find(|a| a.name == name) else {
+                    return Ok(false);
+                };
+                record.target = target.to_owned();
+                record.updated_ms = updated_ms;
+                guard.flush()?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Removes `name`. Returns whether a row was deleted.
+    pub fn delete_alias(&self, name: &str) -> Result<bool, String> {
+        match self {
+            Store::Sqlite(conn) => {
+                let guard = conn.lock().map_err(|_| "sqlite lock poisoned")?;
+                let deleted = guard
+                    .execute("DELETE FROM aliases WHERE name = ?1", [name])
+                    .map_err(|e| e.to_string())?;
+                Ok(deleted > 0)
+            }
+            Store::Json(store) => {
+                let mut guard = store.lock().map_err(|_| "json store lock poisoned")?;
+                let before = guard.state.aliases.len();
+                guard.state.aliases.retain(|a| a.name != name);
+                let deleted = guard.state.aliases.len() != before;
+                if deleted {
+                    guard.flush()?;
+                }
+                Ok(deleted)
             }
         }
     }
@@ -4868,6 +4985,68 @@ mod tests {
         assert_eq!(store.list_api_keys().unwrap().len(), 1);
         store.delete_api_key("ci").unwrap();
         assert!(store.list_api_keys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sqlite_alias_crud() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.db");
+        let store = Store::open("sqlite", Some(path.to_str().unwrap())).unwrap();
+        let record = AliasRecord {
+            name: "opus".into(),
+            target: "anthropic/claude-opus-4.5".into(),
+            created_ms: 1,
+            updated_ms: 1,
+        };
+        store.insert_alias(&record).unwrap();
+        assert!(store.insert_alias(&record).is_err());
+        assert_eq!(store.list_aliases().unwrap(), [record]);
+        assert!(store.update_alias("opus", "openai/gpt-4o", 2).unwrap());
+        assert!(!store.update_alias("missing", "openai/gpt-4o", 2).unwrap());
+        let updated = store.list_aliases().unwrap();
+        assert_eq!(updated[0].target, "openai/gpt-4o");
+        assert_eq!(updated[0].updated_ms, 2);
+        assert!(store.delete_alias("opus").unwrap());
+        assert!(!store.delete_alias("opus").unwrap());
+        assert!(store.list_aliases().unwrap().is_empty());
+    }
+
+    #[test]
+    fn json_aliases_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("aliases.json");
+        let path = path.to_str().unwrap();
+        {
+            let store = Store::open("json", Some(path)).unwrap();
+            store
+                .insert_alias(&AliasRecord {
+                    name: "opus".into(),
+                    target: "anthropic/claude-opus-4.5".into(),
+                    created_ms: 1,
+                    updated_ms: 1,
+                })
+                .unwrap();
+            assert!(store.update_alias("opus", "openai/gpt-4o", 2).unwrap());
+        }
+        let store = Store::open("json", Some(path)).unwrap();
+        let aliases = store.list_aliases().unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases[0].target, "openai/gpt-4o");
+        assert!(store.delete_alias("opus").unwrap());
+        assert!(store.list_aliases().unwrap().is_empty());
+    }
+
+    #[test]
+    fn json_store_without_aliases_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.json");
+        std::fs::write(
+            &path,
+            r#"{"totals":{"requests":1,"errors":0,"tokens_in":0,"tokens_out":0,"cache_read_tokens":0,"cache_write_tokens":0},"recent":[],"api_keys":[]}"#,
+        )
+        .unwrap();
+        let store = Store::open("json", Some(path.to_str().unwrap())).unwrap();
+        assert!(store.list_aliases().unwrap().is_empty());
     }
 
     #[test]

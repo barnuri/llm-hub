@@ -878,6 +878,8 @@ fn api_router(state: &AppState) -> OpenApiRouter<AppState> {
         .routes(routes!(admin::insights_analyze))
         .routes(routes!(admin::list_api_keys, admin::create_api_key))
         .routes(routes!(admin::delete_api_key))
+        .routes(routes!(admin::list_aliases, admin::create_alias))
+        .routes(routes!(admin::update_alias, admin::delete_alias))
         .routes(routes!(
             routes::notifications::list,
             routes::notifications::ingest

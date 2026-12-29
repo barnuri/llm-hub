@@ -1,5 +1,7 @@
 pub mod affinity_key;
 pub mod affinity_scope;
+pub mod alias_input;
+pub mod alias_record;
 pub mod anthropic_error;
 pub mod api_key_input;
 pub mod api_key_record;

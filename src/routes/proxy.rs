@@ -264,11 +264,14 @@ pub async fn get_model_by_id(
 ) -> Result<Response, AppError> {
     let (parts, _) = req.into_parts();
     let path = parts.uri.path().trim_start_matches("/v1/models/");
-    let id = ModelId::parse(path).ok_or_else(|| {
-        AppError::BadRequest(format!("model id must be <profile>/<model>, got: {path}"))
+    let resolved = state.resolve_alias(path).unwrap_or_else(|| path.to_owned());
+    let id = ModelId::parse(&resolved).ok_or_else(|| {
+        AppError::BadRequest(format!(
+            "model id must be <profile>/<model> or an alias from /v1/models, got: {path}"
+        ))
     })?;
     if state.config().excludes_qualified(&id.qualified()) {
-        return Err(AppError::NotFound(format!("model \"{path}\" is excluded")));
+        return Err(AppError::NotFound(format!("model \"{resolved}\" is excluded")));
     }
     let target = format!("/v1/models/{}", id.model);
     let changed =
@@ -379,7 +382,7 @@ async fn attempt_loop_inner(
     let headers = changed_headers.as_ref().unwrap_or(headers);
     let config = state.config();
     let (mut bodies, requested_id) =
-        AttemptBodies::prepare(&config, path_and_query, headers, &body, route)?;
+        AttemptBodies::prepare(state, path_and_query, headers, &body, route)?;
     let session_headers = session_source::with_fallback(headers, bodies.client_body());
     let headers = session_headers.as_ref().map_or(headers, |changed| {
         bodies.set_session_header(changed);
@@ -408,7 +411,8 @@ async fn attempt_loop_inner(
     // Only a Smart Auto pool with the profile filters off may add a filtered model.
     let admits_filtered = smart.as_ref().is_some_and(|plan| plan.admits_filtered);
     for fallback in fallbacks {
-        if let Some(id) = ModelId::parse(&fallback)
+        let resolved = state.resolve_alias(&fallback).unwrap_or(fallback);
+        if let Some(id) = ModelId::parse(&resolved)
             .filter(|id| admits_filtered || !config.excludes_qualified(&id.qualified()))
         {
             chain.push(id);
@@ -2544,12 +2548,13 @@ impl<'a> AttemptBodies<'a> {
     /// Parses, translates and transforms the request once, before the chain
     /// runs, and returns it with the primary model.
     fn prepare(
-        config: &crate::configs::HubConfig,
+        state: &AppState,
         path_and_query: &'a str,
         headers: &'a HeaderMap,
         body: &'a Bytes,
         route: RouteKind,
     ) -> Result<(AttemptBodies<'a>, ModelId), AppError> {
+        let config = state.config();
         let mut json_body: Option<Value> = if body.is_empty() {
             None
         } else {
@@ -2588,7 +2593,7 @@ impl<'a> AttemptBodies<'a> {
             ));
         };
 
-        let primary_id = parse_model_or_400(config, &primary)?;
+        let primary_id = parse_model_or_alias(state, &primary)?;
         inject_stream_usage(&mut json_body);
 
         // The single request-side transform seam. It runs once, before the chain is
@@ -3502,6 +3507,12 @@ fn parse_model_or_400(config: &crate::configs::HubConfig, raw: &str) -> Result<M
         )));
     }
     Ok(id)
+}
+
+/// [`parse_model_or_400`] after resolving a model alias to its concrete target.
+fn parse_model_or_alias(state: &AppState, raw: &str) -> Result<ModelId, AppError> {
+    let resolved = state.resolve_alias(raw).unwrap_or_else(|| raw.to_owned());
+    parse_model_or_400(&state.config(), &resolved)
 }
 
 /// Q3 decision: ask upstreams for the usage chunk on streams so token stats
@@ -6312,7 +6323,7 @@ async fn passthrough_oversized(
         AppError::BadRequest("could not find \"model\" in request body prefix".to_string())
     })?;
     let config = state.config();
-    let model_id = parse_model_or_400(&config, &model)?;
+    let model_id = parse_model_or_alias(state, &model)?;
 
     // NOTE: the model field is NOT rewritten in oversized mode (body is not
     // re-serialized); upstreams that reject unknown model ids will 404.
@@ -14824,5 +14835,75 @@ mod attempt_identity_tests {
             cooled,
             "a mid-stream read failure must count against health"
         );
+    }
+
+    #[tokio::test]
+    async fn an_alias_resolves_before_routing_and_the_upstream_sees_the_target() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer};
+
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(body_partial_json(serde_json::json!({"model": "m"})))
+            .respond_with(chat_ok())
+            .mount(&upstream)
+            .await;
+        let (state, _dir) = alias_state(&upstream.uri(), "opus", "gem/m");
+
+        assert_eq!(state.resolve_alias("opus").as_deref(), Some("gem/m"));
+        assert_eq!(
+            state.resolve_alias("opus[1m]").as_deref(),
+            Some("gem/m[1m]")
+        );
+        assert_eq!(state.resolve_alias("gem/m"), None);
+
+        let response = attempt_loop(
+            &state,
+            Method::POST,
+            "/v1/chat/completions",
+            &HeaderMap::new(),
+            Bytes::from(r#"{"model":"opus","messages":[{"role":"user","content":"hi"}]}"#),
+            RouteKind::OpenAi,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let requests = upstream.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let sent: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(sent["model"], "m");
+    }
+
+    fn alias_state(base: &str, alias: &str, target: &str) -> (AppState, tempfile::TempDir) {
+        use crate::schemas::alias_record::AliasRecord;
+        use crate::services::store::Store;
+
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("hub.db");
+        let store = Store::open("sqlite", Some(db.to_str().unwrap())).unwrap();
+        store
+            .insert_alias(&AliasRecord {
+                name: alias.to_owned(),
+                target: target.to_owned(),
+                created_ms: 1,
+                updated_ms: 1,
+            })
+            .unwrap();
+        let vars: HashMap<String, String> = HashMap::from([
+            ("LLM_HUB_PROFILES".to_string(), "gem".to_string()),
+            ("LLM_HUB_GEM_BASE_URL".into(), format!("{base}/v1")),
+            ("LLM_HUB_GEM_PROVIDER".into(), "gemini".into()),
+            ("LLM_HUB_GEM_API_KEY".into(), "key-a".into()),
+        ]);
+        let state = AppState::new_in(
+            HubConfig::from_map(&vars).unwrap(),
+            Some(store),
+            crate::HubRuntime::in_dir(dir.path(), HashMap::new()),
+        )
+        .unwrap();
+        state.set_model_descriptors(vec![ModelDescriptor::for_test(target)]);
+        (state, dir)
     }
 }

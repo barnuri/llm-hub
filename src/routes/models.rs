@@ -72,12 +72,44 @@ pub async fn list_models(
     if !keep_excluded {
         drop_out_of_quota(&mut payload, &state);
     }
-    ProfileFilter::from_request(query.profiles.as_deref(), &headers).retain_models(&mut payload);
+    let filter = ProfileFilter::from_request(query.profiles.as_deref(), &headers);
+    filter.retain_models(&mut payload);
+    append_alias_entries(&mut payload, &state.aliases(), &filter);
     crate::services::model_picker::sort_models(&mut payload, &state);
     if headers.contains_key(ANTHROPIC_VERSION_HEADER) {
         add_anthropic_list_fields(&mut payload);
     }
     Json(payload)
+}
+
+/// Adds an entry for each alias whose target this payload serves, so the allowlist,
+/// `exclude_models`, a disabled profile and quota cooling apply to the target only.
+fn append_alias_entries(
+    payload: &mut Value,
+    aliases: &HashMap<String, String>,
+    filter: &ProfileFilter,
+) {
+    let served = crate::services::aliases::served_ids(payload);
+    let Some(models) = payload.get_mut("data").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let mut names: Vec<&String> = aliases.keys().collect();
+    names.sort();
+    for name in names {
+        let target = &aliases[name];
+        if !served.contains(target) || !filter.allows(target) {
+            continue;
+        }
+        models.push(json!({
+            "id": name,
+            "object": "model",
+            "owned_by": "alias",
+            "display_name": format!("{name} → {target}"),
+            "description": format!("Alias for {target}"),
+            "llm_hub_alias": true,
+            "llm_hub_alias_target": target,
+        }));
+    }
 }
 
 /// The cached model list, whatever its age, limited to enabled profiles.
@@ -1950,6 +1982,112 @@ mod tests {
 
         assert!(payload.get("has_more").is_none());
         assert!(payload["data"][0].get("type").is_none());
+    }
+
+    fn alias_state(aliases: &[(&str, &str)], models: Value) -> (AppState, tempfile::TempDir) {
+        use crate::schemas::alias_record::AliasRecord;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = sqlite_store(&dir.path().join("hub.db"));
+        for (name, target) in aliases {
+            store
+                .insert_alias(&AliasRecord {
+                    name: (*name).to_owned(),
+                    target: (*target).to_owned(),
+                    created_ms: 1,
+                    updated_ms: 1,
+                })
+                .unwrap();
+        }
+        let state = state_with_store(
+            &[
+                ("LLM_HUB_PROFILES", "copilot,ivrit"),
+                ("LLM_HUB_COPILOT_BASE_URL", DEAD_BASE_URL),
+                ("LLM_HUB_IVRIT_BASE_URL", DEAD_BASE_URL),
+            ],
+            Some(store),
+        );
+        state.set_model_cache(models);
+        (state, dir)
+    }
+
+    #[tokio::test]
+    async fn a_served_alias_is_listed_and_marked_with_its_target() {
+        let (state, _dir) = alias_state(
+            &[("opus", "ivrit/whisper")],
+            json!({"object": "list", "data": [
+                {"id": "ivrit/whisper", "owned_by": "ivrit"},
+            ]}),
+        );
+
+        let Json(payload) = list_models(
+            State(state),
+            Query(ProfilesQuery::default()),
+            HeaderMap::new(),
+        )
+        .await;
+
+        let entry = payload["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|model| model["id"] == "opus")
+            .unwrap();
+        assert_eq!(entry["llm_hub_alias"], true);
+        assert_eq!(entry["llm_hub_alias_target"], "ivrit/whisper");
+        assert_eq!(entry["owned_by"], "alias");
+    }
+
+    #[tokio::test]
+    async fn an_alias_whose_target_is_not_served_is_not_listed() {
+        let (state, _dir) = alias_state(
+            &[("opus", "anthropic/claude-opus-4.5")],
+            json!({"object": "list", "data": [
+                {"id": "ivrit/whisper", "owned_by": "ivrit"},
+            ]}),
+        );
+
+        let Json(payload) = list_models(
+            State(state),
+            Query(ProfilesQuery::default()),
+            HeaderMap::new(),
+        )
+        .await;
+
+        assert!(!ids(&payload).contains(&"opus"));
+    }
+
+    #[tokio::test]
+    async fn the_profile_filter_drops_an_alias_outside_it() {
+        let (state, _dir) = alias_state(
+            &[("opus", "ivrit/whisper")],
+            json!({"object": "list", "data": [
+                {"id": "copilot/auto", "owned_by": "copilot"},
+                {"id": "ivrit/whisper", "owned_by": "ivrit"},
+            ]}),
+        );
+
+        let Json(copilot_only) = list_models(
+            State(state.clone()),
+            Query(ProfilesQuery {
+                profiles: Some("copilot".to_owned()),
+                include_excluded: None,
+            }),
+            HeaderMap::new(),
+        )
+        .await;
+        let Json(ivrit_only) = list_models(
+            State(state),
+            Query(ProfilesQuery {
+                profiles: Some("ivrit".to_owned()),
+                include_excluded: None,
+            }),
+            HeaderMap::new(),
+        )
+        .await;
+
+        assert!(!ids(&copilot_only).contains(&"opus"));
+        assert!(ids(&ivrit_only).contains(&"opus"));
     }
 
     fn two_profile_state() -> AppState {

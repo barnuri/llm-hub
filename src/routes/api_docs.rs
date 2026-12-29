@@ -133,6 +133,7 @@ Headless: with `LLM_HUB_HEADLESS=true` the hub reads configuration from its proc
         (name = "notifications", description = "Notifications inbox, tuner approvals, mute rules and desktop popup setup."),
         (name = "extensions", description = "Turn built-in, library and rule extensions on and off."),
         (name = "system", description = "Liveness and restart."),
+        (name = "aliases", description = "Model aliases: short names that resolve to a served model id."),
     )
 )]
 pub struct ApiDoc;
