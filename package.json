@@ -1,10 +1,16 @@
 {
   "devDependencies": {
-    "playwright": "^1.62.1"
+    "playwright": "^1.62.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   },
   "scripts": {
+    "test": "bun test",
     "build:ui": "npm --prefix ui-src ci && npm --prefix ui-src run build",
     "record-demo": "node scripts/record-demo.mjs",
     "record-demo:terminal": "scripts/demo/record-terminal.sh"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
   }
 }
