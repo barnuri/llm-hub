@@ -1,8 +1,6 @@
 import { modelVendor } from "../lib/modelVendor";
 import "./ModelIcon.css";
 
-const FILES = import.meta.glob<string>("../assets/vendor-icons/*.svg", { eager: true, query: "?url", import: "default" });
-
 /** Single-color marks follow the text color, so both themes can read them. */
 const MONO = new Set([
   "openai", "meta", "qwen", "kimi", "grok", "cohere", "longcat", "ai21", "ibm", "wenxin", "xiaomimimo", "yi",
@@ -12,8 +10,7 @@ const MONO = new Set([
 /** The vendor mark of a model id. Decorative: the id next to it already names the model. */
 export function ModelIcon({ id }: { readonly id: string }) {
   const vendor = modelVendor(id);
-  const url = vendor ? FILES[`../assets/vendor-icons/${vendor.icon}.svg`] : undefined;
-  if (!vendor || !url) {
+  if (!vendor) {
     return (
       <span className="model-icon model-icon-unknown" title="Unknown vendor" aria-hidden="true">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
@@ -22,6 +19,7 @@ export function ModelIcon({ id }: { readonly id: string }) {
       </span>
     );
   }
+  const url = new URL(`../assets/vendor-icons/${vendor.icon}.svg`, import.meta.url).href;
   return (
     <span className="model-icon" title={vendor.title} aria-hidden="true">
       {MONO.has(vendor.icon) ? (
