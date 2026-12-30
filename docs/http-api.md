@@ -16,8 +16,8 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | Method | Path | Purpose | Auth |
 |---|---|---|---|
 | GET | `/healthz` | Liveness. Returns `ok`. | none |
-| GET | `/v1/models` | Merged model list, `<profile>/<model>` ids. | key |
-| GET | `/v1/models/{id}` | One model. | key |
+| GET | `/v1/models` | Merged model list, `<profile>/<model>` ids, plus model aliases marked `llm_hub_alias`. | key |
+| GET | `/v1/models/{id}` | One model. Accepts a model alias. | key |
 | POST | `/v1/chat/completions` | OpenAI chat completions, routed by model prefix. | key |
 | POST | `/v1/responses` | OpenAI Responses, routed by model prefix. | key |
 | POST | `/v1/messages` | Anthropic Messages. See [Anthropic Messages](anthropic-messages.md). | key |
@@ -77,6 +77,10 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 | GET | `/api/keys` | List hub API keys. | key |
 | POST | `/api/keys` | Create a hub API key. Returns it once. | key |
 | DELETE | `/api/keys/{name}` | Delete a hub API key. | key |
+| GET | `/api/aliases` | List model aliases with their targets and timestamps. | key |
+| POST | `/api/aliases` | Create a model alias. Body: `name`, `target`. | key |
+| PUT | `/api/aliases/{name}` | Change a model alias target. Body: `target`. | key |
+| DELETE | `/api/aliases/{name}` | Delete a model alias. | key |
 | POST | `/api/restart` | Restart the hub. A service manager restarts a service. A foreground run starts itself again. | key |
 | GET | `/api/update` | Update status, including the last result, available changes, comparison URL and next scheduled check. | key |
 | POST | `/api/update/check` | Check for an update and return status without installing it. | key |
@@ -92,6 +96,34 @@ Routes marked "key" need a key only when [hub auth](#hub-authentication) is on.
 `LLM_HUB_CONFIG_READONLY=true`. The `/api/update/auto` and `/api/update/schedule` writes also fail
 when their process environment variables are set. `PUT /api/local/hf/token` and every
 `POST` and `DELETE` under `/api/local/downloads` also fail then.
+
+## Model aliases
+
+An alias is a short name for a served model id, for example `opus` for
+`anthropic/claude-opus-4.5`. Send the alias in the `model` field or path like a model id.
+
+- A name is 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-`. It holds no `/`, so a
+  valid name cannot shadow a real model id.
+- A target must be a model id that `/v1/models` lists. The hub stores the concrete id, so a request
+  resolves with one in-memory lookup.
+- A target may name another alias. The hub follows the chain and stores the concrete id.
+- The hub rejects a name that targets itself, a chain that loops, a name that a served model id
+  already uses, and a target it does not serve. Each answers 400 with the reason. A duplicate
+  name answers 409.
+- Every request route resolves an alias before routing: chat completions, Responses, Messages, the
+  other `/v1/*` paths, `/v1/models/{id}` and each fallback entry. The model allowlist
+  (`?profiles=`), `exclude_models` and the quota rules apply to the target.
+- A `[1m]` or `[200k]` suffix on an alias stays on the target, so `opus[1m]` resolves like the
+  target with that window. It replaces a window suffix that the target already has.
+- A request body over the body limit is streamed unchanged, so the hub rejects an alias there with
+  400. Send the full `<profile>/<model>` id.
+- `/v1/models` lists an alias only while its target is in the same list. The entry carries
+  `"llm_hub_alias": true`, `"llm_hub_alias_target": "<target>"` and `"owned_by": "alias"`.
+- Aliases live in the store and need `LLM_HUB_PERSISTENT=true`. With persistence off,
+  `GET /api/aliases` reports `"persistent": false` and the other alias routes answer 400.
+
+The Models page of the dashboard has an **Aliases** sub page that lists, adds, edits and deletes
+aliases.
 
 ## Outcome reports
 

@@ -1,0 +1,82 @@
+.tab.active.aliases {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.aliases > .panel {
+  margin-top: 0;
+}
+
+.aliases-note {
+  margin: 0 0 10px;
+}
+
+.panel .toolbar.aliases-create {
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.aliases-create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.aliases-create-field .input {
+  width: 220px;
+  max-width: 100%;
+}
+
+.aliases-create-field > .dim {
+  line-height: 18px;
+}
+
+.aliases-create-field .field-error {
+  margin: 0;
+  color: var(--danger-text);
+  font-size: 12px;
+}
+
+.aliases-create-field .input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.aliases-target {
+  min-width: 240px;
+}
+
+.aliases-scroll {
+  max-height: calc(100vh - 360px);
+  overflow-y: auto;
+}
+
+.aliases-skeleton {
+  height: 96px;
+}
+
+.aliases .table td.aliases-actions-cell {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.aliases-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.aliases-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.aliases-error .note {
+  margin: 0;
+  color: var(--danger-text);
+}

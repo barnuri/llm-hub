@@ -19,6 +19,10 @@ pub enum ConfigKind {
     ApiKeyCreated,
     /// `DELETE /api/keys/{name}`. The subject is the name.
     ApiKeyDeleted,
+    /// `POST /api/aliases` and `PUT /api/aliases/{name}`: a model alias is saved. The subject is its name.
+    AliasSaved,
+    /// `DELETE /api/aliases/{name}`. The subject is the name.
+    AliasDeleted,
     /// `PUT /api/smart-auto/rules`: the Smart Auto include and exclude rules.
     SmartAutoRules,
 }

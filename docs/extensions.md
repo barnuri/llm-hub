@@ -58,8 +58,9 @@ A request carries typed state from `request` to `attempt`, `response` and `compl
 stood after the last `response` phase. A value must implement `Clone`.
 
 `config_change` runs for these admin calls: save or delete a profile, set the default fallbacks,
-the Copilot price refresh, keep-warm, media fallback, create or delete an API key, and save the
-Smart Auto rules. It sees the kind of change and, for a profile or key, its name. It never sees a secret.
+the Copilot price refresh, keep-warm, media fallback, create or delete an API key, create, update
+or delete a model alias, and save the Smart Auto rules. It sees the kind of change and, for a
+profile, key or alias, its name. It never sees a secret.
 
 ## Built-ins
 

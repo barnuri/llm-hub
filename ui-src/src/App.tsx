@@ -18,6 +18,8 @@ import { KeysScreen } from "./screens/KeysScreen";
 import { LocalModelsScreen } from "./screens/LocalModelsScreen";
 import { AvailabilityScreen } from "./screens/AvailabilityScreen";
 import { ModelsScreen } from "./screens/ModelsScreen";
+import { withoutAliases } from "./lib/aliases";
+import { AliasesScreen } from "./screens/AliasesScreen";
 import { ProfilesScreen } from "./screens/ProfilesScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { StatsScreen } from "./screens/StatsScreen";
@@ -55,6 +57,7 @@ const INSIGHTS_PAGES: readonly Page[] = [
 
 const MODELS_PAGES: readonly Page[] = [
   { id: "models", label: "Models" },
+  { id: "aliases", label: "Aliases" },
   { id: "rankings", label: "Rankings" },
   { id: "availability", label: "Availability" },
   { id: "local-models", label: "Local Models" },
@@ -137,7 +140,7 @@ export function App() {
       .then((build) => setBuildSha(build.git_sha.slice(0, 7)))
       .catch(() => setBuildSha(""));
     api<ModelsResponse>("/v1/models?include_excluded=true")
-      .then((body) => setListedEntries(body.data))
+      .then((body) => setListedEntries(withoutAliases(body.data)))
       .catch(handleError);
   }, [handleError]);
 
@@ -369,6 +372,13 @@ export function App() {
                 meta={meta}
                 onCopy={copy}
                 onSaved={loadAll}
+                onToast={toast}
+              />
+            ) : null}
+            {tab === "aliases" ? (
+              <AliasesScreen
+                models={models}
+                persistent={meta?.persistent ?? false}
                 onToast={toast}
               />
             ) : null}

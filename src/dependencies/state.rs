@@ -64,6 +64,8 @@ struct Inner {
     store: Option<Arc<Store>>,
     /// SHA-256 hex hashes of enabled hub api keys, refreshed on CRUD.
     api_key_hashes: ArcSwap<HashSet<String>>,
+    /// Short alias name -> concrete model id, loaded at startup and refreshed on CRUD.
+    aliases: ArcSwap<HashMap<String, String>>,
     model_cache: ArcSwap<Option<Arc<CachedModels>>>,
     /// Rebuilt with the model list on every refresh, never per request.
     model_descriptors: ArcSwap<ModelDescriptorSnapshot>,
@@ -271,6 +273,7 @@ impl AppState {
             live_feed: LiveFeed::new(),
             store,
             api_key_hashes: ArcSwap::from_pointee(HashSet::new()),
+            aliases: ArcSwap::from_pointee(HashMap::new()),
             model_cache: ArcSwap::from_pointee(None),
             model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
             all_model_descriptors: ArcSwap::from_pointee(ModelDescriptorSnapshot::default()),
@@ -329,6 +332,7 @@ impl AppState {
             runtime: Arc::new(runtime),
         }));
         state.refresh_api_key_hashes();
+        state.refresh_aliases();
         Ok(state)
     }
 
@@ -526,6 +530,34 @@ impl AppState {
                 self.0.api_key_hashes.store(Arc::new(hashes));
             }
             Err(e) => tracing::warn!("failed to refresh api key cache: {e}"),
+        }
+    }
+
+    pub fn aliases(&self) -> Arc<HashMap<String, String>> {
+        self.0.aliases.load_full()
+    }
+
+    /// The concrete model id `raw` names when it is an alias, with its window suffix moved
+    /// to the target.
+    pub fn resolve_alias(&self, raw: &str) -> Option<String> {
+        let aliases = self.0.aliases.load();
+        crate::services::aliases::resolve_request(&aliases, raw)
+    }
+
+    pub fn refresh_aliases(&self) {
+        let Some(store) = self.store() else {
+            self.0.aliases.store(Arc::new(HashMap::new()));
+            return;
+        };
+        match store.list_aliases() {
+            Ok(rows) => {
+                let aliases = rows
+                    .into_iter()
+                    .map(|alias| (alias.name, alias.target))
+                    .collect();
+                self.0.aliases.store(Arc::new(aliases));
+            }
+            Err(e) => tracing::warn!("failed to refresh alias cache: {e}"),
         }
     }
 

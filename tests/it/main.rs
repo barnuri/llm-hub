@@ -9,6 +9,7 @@
 #[path = "../support/hub.rs"]
 mod hub;
 
+mod aliases;
 mod anthropic_messages;
 mod bench;
 mod copilot_admin;
