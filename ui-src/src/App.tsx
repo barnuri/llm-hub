@@ -237,6 +237,9 @@ export function App() {
   return (
     <>
       <div className="app">
+        <a className="skip-link" href="#main-content">
+          Skip to content
+        </a>
         <header className="topbar">
           <div className="brand">
             <span className="brand-mark" aria-hidden="true" />
@@ -338,7 +341,7 @@ export function App() {
             {meta && enabledProfiles.length === 0 ? <div className="upstream-empty">No enabled profiles</div> : null}
           </aside>
 
-          <main className="content">
+          <main id="main-content" className="content" tabIndex={-1}>
             {tab === "overview" ? null : (
               <div className="page-head">
                 <h1 className="page-title">{groupLabel}</h1>
