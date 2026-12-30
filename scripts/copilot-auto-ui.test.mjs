@@ -79,7 +79,10 @@ function createUiServer() {
   });
 }
 
-test("Copilot Auto descriptions render once per tier", async () => {
+const hasDisplay = process.platform !== "linux" || Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
+const skip = !existsSync(chromium.executablePath()) || !hasDisplay;
+
+test("Copilot Auto descriptions render once per tier", { skip }, async () => {
   const server = createUiServer();
   await new Promise((resolveListen, reject) => {
     server.once("error", reject);
@@ -87,9 +90,9 @@ test("Copilot Auto descriptions render once per tier", async () => {
   });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const browser = await chromium.launch({ headless: false });
-
+  let browser;
   try {
+    browser = await chromium.launch({ headless: false });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(`http://127.0.0.1:${address.port}/auto`);
     const tierRows = page.locator(".auto-tier-row");
@@ -108,7 +111,7 @@ test("Copilot Auto descriptions render once per tier", async () => {
     assert.equal(await page.locator(".model-description").count(), MODELS.length);
     await page.screenshot({ path: resolve(SCREENSHOT_DIR, "copilot-auto-models.png"), fullPage: true });
   } finally {
-    await browser.close();
+    await browser?.close();
     await new Promise((resolveClose, reject) => {
       server.close((error) => (error ? reject(error) : resolveClose()));
     });
