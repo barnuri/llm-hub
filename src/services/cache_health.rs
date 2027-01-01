@@ -59,7 +59,6 @@ impl CacheHealth {
 
     /// True while the mark of `model_key` is live.
     #[must_use]
-    #[allow(dead_code, reason = "Smart Auto and the request warning call it next")]
     pub fn is_broken(&self, model_key: &str, now_ms: u64) -> bool {
         self.lock()
             .models

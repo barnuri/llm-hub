@@ -108,7 +108,7 @@ Response headers on a Smart Auto answer:
 - `x-llm-hub-model`: the model that served the answer, after any check.
 - `x-llm-hub-attempts`: each attempt and its status.
 - `x-llm-hub-smart-auto-tier` and `x-llm-hub-smart-auto-role`. For a rules role, the role header and history name its base role.
-- `x-llm-hub-smart-auto-reason`: `fresh`, `pinned`, `incumbent`, `role_switch`, `tool_continuation_replay`, `user_directive`, `user_pinned` or `exploration`.
+- `x-llm-hub-smart-auto-reason`: `fresh`, `pinned`, `incumbent`, `role_switch`, `tool_continuation_replay`, `user_directive`, `user_pinned`, `exploration` or `cache_broken`.
 - `x-llm-hub-smart-auto-effort`: missing when the model publishes no levels.
 
 When no model is eligible, the 400 names every active restriction:
@@ -185,6 +185,7 @@ The hub keeps one kept model per conversation. It also remembers the model used 
 
 - **The key.** The conversation id is the first of: the Claude Code session header (`x-claude-code-session-id`), the `prompt_cache_key`, a hash of the system prompt and first user message, or the worker header. The key also hashes the worker, parent and policy headers, the endpoint and the active restrictions (tier and globs). Changing a filter starts a new key.
 - **Lookup.** A kept model is used only while it is still in the pool. An ineligible one is dropped.
+- **Broken prompt cache.** A model whose prompt cache does not work (see [Broken prompt cache](notifications.md#broken-prompt-cache)) leaves the pick, the fallbacks and the checkers, unless no other model is eligible. A kept model that is broken is released at the next turn that is not a tool continuation, with reason `cache_broken`, also when a directive chose it. Its cache does not work, so the warm cache rules do not apply. A new directive that names the model still gets it.
 - **Tool continuation.** Replays the kept model, with reason `tool_continuation_replay`. No role is classified and no switch is considered.
 - **Switch.** A turn can move to another model only when the work changes weight. Conversation is light. Plan-backed implementation is cheap. Implementation, planning, investigation and validation are heavy. A switch needs a change to a non-light weight, with one exception: at the start of a user turn, a heavy kept model steps down to the cheap pick unless the turn is planning or implementation without a plan. The step-down ignores the warm cache and the dwell, because a premium tool loop costs more than one cache rewrite; only the switch budget limits it. A short approval ("yes, go") keeps the kept model. A tool continuation never switches, so a tool loop keeps its prompt cache and its signed thinking blocks.
 - **Budget.** An optional switch needs the kept model held for at least 2 user turns. It also needs fewer than 2 switches in the last 20 user turns. It also needs a cold cache: no switch while the kept model was used in the last 5 minutes, because a switch would rebuild the whole prompt cache on the new model (measured 32% cache hit on a switch, 95% on a stay).

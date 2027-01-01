@@ -21,6 +21,7 @@ const REASON_TEXT: Readonly<Record<string, string>> = {
   tool_continuation_replay: "A tool result continued the turn on the model that made the tool call.",
   incumbent: "Returned to a role and reused the model that role used before.",
   role_switch: "The role changed materially. Picked the best model for the new role.",
+  cache_broken: "The kept model's prompt cache does not work. Picked another model for the role.",
   fresh: "No pin or incumbent existed. Picked the best model for the role.",
 };
 
