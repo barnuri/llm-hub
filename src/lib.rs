@@ -299,7 +299,8 @@ fn spawn_notifications(state: &AppState) {
     });
     let desktop = std::sync::Arc::new(
         services::notifications::desktop::DesktopSink::new(notify.desktop, notify.timeout)
-            .with_confirmation(confirmed, Some(hook)),
+            .with_confirmation(confirmed, Some(hook))
+            .with_inbox_port(config.port),
     );
     state
         .notifier()
