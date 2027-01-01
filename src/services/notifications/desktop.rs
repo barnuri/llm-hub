@@ -1,9 +1,11 @@
 //! The desktop sink: a native popup per notification, through the OS's own command-line tool.
 //!
-//! macOS runs `osascript`, Linux `notify-send` and Windows a PowerShell toast. No crate is added.
+//! macOS runs `terminal-notifier` when it is installed, so a click opens the notification, and
+//! `osascript` otherwise. Linux runs `notify-send` and Windows a PowerShell toast. No crate is added.
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -24,6 +26,9 @@ pub const TITLE_CAP: usize = 120;
 /// The most body characters a popup shows.
 pub const BODY_CAP: usize = 400;
 const APP_NAME: &str = "llm-hub";
+const TERMINAL_NOTIFIER: &str = "terminal-notifier";
+// A launchd service gets a bare PATH that leaves out both Homebrew prefixes.
+const HOMEBREW_DIRS: [&str; 2] = ["/opt/homebrew/bin", "/usr/local/bin"];
 const MACOS_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.Notifications-Settings.extension";
 const WINDOWS_SETTINGS_URL: &str = "ms-settings:notifications";
@@ -177,6 +182,8 @@ pub struct DesktopSink {
     runner: Arc<dyn Runner>,
     timeout: Duration,
     env: EnvReader,
+    tool_dirs: Vec<PathBuf>,
+    inbox_port: u16,
     state: Mutex<SendState>,
     confirm_hook: Option<ConfirmHook>,
 }
@@ -192,6 +199,7 @@ impl DesktopSink {
             timeout,
             process_env,
         )
+        .with_tool_dirs(HOMEBREW_DIRS.iter().map(PathBuf::from).collect())
     }
 
     /// A sink with every dependency given, for tests and other hosts.
@@ -209,6 +217,8 @@ impl DesktopSink {
             runner,
             timeout,
             env,
+            tool_dirs: Vec::new(),
+            inbox_port: crate::consts::DEFAULT_PORT,
             state: Mutex::new(SendState::default()),
             confirm_hook: None,
         }
@@ -219,6 +229,20 @@ impl DesktopSink {
     pub fn with_confirmation(mut self, confirmed: bool, hook: Option<ConfirmHook>) -> DesktopSink {
         self.lock().confirmed = confirmed;
         self.confirm_hook = hook;
+        self
+    }
+
+    /// Directories searched for `terminal-notifier` after `PATH`.
+    #[must_use]
+    pub fn with_tool_dirs(mut self, dirs: Vec<PathBuf>) -> DesktopSink {
+        self.tool_dirs = dirs;
+        self
+    }
+
+    /// The hub port a clicked popup opens.
+    #[must_use]
+    pub fn with_inbox_port(mut self, port: u16) -> DesktopSink {
+        self.inbox_port = port;
         self
     }
 
@@ -233,17 +257,7 @@ impl DesktopSink {
     /// # Errors
     /// Returns a message when the OS has no popup tool or the tool fails.
     pub async fn send(&self, notification: &Notification) -> Result<(), String> {
-        let result = match desktop_argv(self.os, &notification.title, &notification.body) {
-            Some(argv) => {
-                let outcome = self.runner.run(&argv, None, self.timeout).await;
-                if outcome.ok {
-                    Ok(())
-                } else {
-                    Err(outcome.tail)
-                }
-            }
-            None => Err("desktop notifications are not supported on this OS".to_string()),
-        };
+        let result = self.show(notification).await;
         let mut state = self.lock();
         match &result {
             Ok(()) => {
@@ -253,6 +267,72 @@ impl DesktopSink {
             Err(error) => state.last_error = Some(error.clone()),
         }
         result
+    }
+
+    /// Runs the popup command. A failed `terminal-notifier` falls back to `osascript`, so a
+    /// blocked permission does not lose the popup.
+    async fn show(&self, notification: &Notification) -> Result<(), String> {
+        if let Some(tool) = self.terminal_notifier() {
+            let argv = terminal_notifier_argv(
+                &tool,
+                &notification.title,
+                &notification.body,
+                &inbox_url(self.inbox_port, &notification.id),
+            );
+            let outcome = self.runner.run(&argv, None, self.timeout).await;
+            if outcome.ok {
+                return Ok(());
+            }
+            tracing::warn!(
+                "terminal-notifier failed, using osascript: {}",
+                outcome.tail
+            );
+        }
+        let Some(argv) = desktop_argv(self.os, &notification.title, &notification.body) else {
+            return Err("desktop notifications are not supported on this OS".to_string());
+        };
+        let outcome = self.runner.run(&argv, None, self.timeout).await;
+        if outcome.ok {
+            Ok(())
+        } else {
+            Err(outcome.tail)
+        }
+    }
+
+    /// The path of `terminal-notifier` on macOS, from `PATH` and then the tool directories.
+    fn terminal_notifier(&self) -> Option<PathBuf> {
+        if self.os != DesktopOs::MacOs {
+            return None;
+        }
+        let path = (self.env)("PATH").unwrap_or_default();
+        std::env::split_paths(&path)
+            .chain(self.tool_dirs.iter().cloned())
+            .map(|dir| dir.join(TERMINAL_NOTIFIER))
+            .find(|tool| tool.is_file())
+    }
+
+    /// The setup steps, adjusted for whether `terminal-notifier` is installed.
+    fn steps(&self) -> Vec<FixStep> {
+        let mut steps = fix_steps(self.os);
+        if self.os != DesktopOs::MacOs {
+            return steps;
+        }
+        if self.terminal_notifier().is_some() {
+            for step in steps.iter_mut().filter(|s| s.id == STEP_OPEN_SETTINGS) {
+                step.text = "Open System Settings > Notifications, select \"terminal-notifier\" and allow notifications.".to_string();
+            }
+        } else {
+            steps.insert(
+                0,
+                step(
+                    "install_terminal_notifier",
+                    "Install terminal-notifier, so a click on a popup opens the notification.",
+                    Some("brew install terminal-notifier"),
+                    false,
+                ),
+            );
+        }
+        steps
     }
 
     /// Sends a fixed test popup.
@@ -268,10 +348,7 @@ impl DesktopSink {
     /// # Errors
     /// Returns a message for an unknown or copy-only step, or when the step fails.
     pub async fn run_fix(&self, step_id: &str) -> Result<(), String> {
-        let Some(step) = fix_steps(self.os)
-            .into_iter()
-            .find(|step| step.id == step_id)
-        else {
+        let Some(step) = self.steps().into_iter().find(|step| step.id == step_id) else {
             return Err(format!("unknown fix step {step_id}"));
         };
         if !step.runnable {
@@ -317,7 +394,7 @@ impl DesktopSink {
             last_ok_ms: state.last_ok_ms,
             last_error: state.last_error.clone(),
             confirmed: state.confirmed,
-            steps: fix_steps(self.os),
+            steps: self.steps(),
         }
     }
 
@@ -358,6 +435,33 @@ pub fn desktop_argv(os: DesktopOs, title: &str, body: &str) -> Option<Vec<String
         ]),
         DesktopOs::Other => None,
     }
+}
+
+/// The page a clicked popup opens: the inbox, scrolled to notification `id`.
+fn inbox_url(port: u16, id: &str) -> String {
+    let base = format!("http://127.0.0.1:{port}/notifications");
+    reqwest::Url::parse_with_params(&base, [("id", id)]).map_or(base, String::from)
+}
+
+/// The `terminal-notifier` command. It rejects a value that starts with `-`, `[`, `(`, `{`, `<`
+/// or a quote, and strips one leading backslash, so every text value gets that backslash.
+fn terminal_notifier_argv(
+    tool: &std::path::Path,
+    title: &str,
+    body: &str,
+    url: &str,
+) -> Vec<String> {
+    vec![
+        tool.to_string_lossy().into_owned(),
+        "-title".into(),
+        APP_NAME.into(),
+        "-subtitle".into(),
+        format!("\\{}", cap(title, TITLE_CAP)),
+        "-message".into(),
+        format!("\\{}", cap(body, BODY_CAP)),
+        "-open".into(),
+        url.into(),
+    ]
 }
 
 /// Keeps the first `max` characters, ending with `…` when it cut any.
@@ -853,6 +957,78 @@ mod tests {
         assert!(linux_session_ok(wayland));
         assert!(!linux_session_ok(empty));
         assert!(!linux_session_ok(no_env));
+    }
+
+    fn dir_with_terminal_notifier() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(TERMINAL_NOTIFIER), "").unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn macos_with_terminal_notifier_opens_the_notification_on_click() {
+        let tools = dir_with_terminal_notifier();
+        let runner = FakeRunner::new(true, "");
+        let sink = sink(DesktopOs::MacOs, &runner, no_env)
+            .with_tool_dirs(vec![tools.path().to_path_buf()])
+            .with_inbox_port(9999);
+        let mut item = notification("-dash", "[bracket]");
+        item.id = "cache-broken a&b".to_string();
+
+        sink.send(&item).await.unwrap();
+
+        let tool = tools.path().join(TERMINAL_NOTIFIER);
+        assert_eq!(
+            runner.calls(),
+            vec![vec![
+                tool.to_string_lossy().into_owned(),
+                "-title".to_string(),
+                "llm-hub".to_string(),
+                "-subtitle".to_string(),
+                "\\-dash".to_string(),
+                "-message".to_string(),
+                "\\[bracket]".to_string(),
+                "-open".to_string(),
+                "http://127.0.0.1:9999/notifications?id=cache-broken+a%26b".to_string(),
+            ]]
+        );
+        let steps = sink.status().steps;
+        assert!(steps[0].text.contains(TERMINAL_NOTIFIER), "{steps:?}");
+        assert_eq!(steps.len(), fix_steps(DesktopOs::MacOs).len());
+    }
+
+    #[tokio::test]
+    async fn failing_terminal_notifier_falls_back_to_osascript() {
+        let tools = dir_with_terminal_notifier();
+        let runner = FakeRunner::new(false, "denied");
+        let sink = sink(DesktopOs::MacOs, &runner, no_env)
+            .with_tool_dirs(vec![tools.path().to_path_buf()]);
+
+        let result = sink.send(&notification("t", "b")).await;
+
+        assert_eq!(result, Err("denied".into()));
+        let calls = runner.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[1], desktop_argv(DesktopOs::MacOs, "t", "b").unwrap());
+    }
+
+    #[tokio::test]
+    async fn macos_without_terminal_notifier_uses_osascript_and_suggests_the_install() {
+        let runner = FakeRunner::new(true, "");
+        let sink = sink(DesktopOs::MacOs, &runner, no_env);
+
+        sink.send(&notification("t", "b")).await.unwrap();
+        let refused = sink.run_fix("install_terminal_notifier").await.unwrap_err();
+
+        assert_eq!(
+            runner.calls(),
+            vec![desktop_argv(DesktopOs::MacOs, "t", "b").unwrap()]
+        );
+        assert!(refused.contains("copy-only"), "{refused}");
+        assert_eq!(
+            sink.status().steps[0].command.as_deref(),
+            Some("brew install terminal-notifier")
+        );
     }
 
     #[test]

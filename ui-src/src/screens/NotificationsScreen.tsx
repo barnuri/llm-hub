@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ModelIcon } from "../components/ModelIcon";
 import { InlineConfirm } from "../components/InlineConfirm";
@@ -9,6 +9,7 @@ import { Select, type SelectOption } from "../components/Select";
 import { api } from "../lib/api";
 import { errorText, formatDateTime, formatNumber } from "../lib/format";
 import { useLive } from "../lib/live";
+import { useRoute } from "../lib/router";
 import type {
   DesktopStatus,
   HubNotification,
@@ -164,11 +165,14 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const { tick } = useLive();
+  // A clicked desktop popup opens `?id=<notification>`; that card shows even when muted.
+  const linkedId = useRoute().query.get("id");
+  const withMuted = showMuted || linkedId !== null;
   const reload = () => setReloadKey((key) => key + 1);
 
   useEffect(() => {
     let cancelled = false;
-    api<NotificationsResponse>(`/api/notifications?include_muted=${showMuted ? 1 : 0}`)
+    api<NotificationsResponse>(`/api/notifications?include_muted=${withMuted ? 1 : 0}`)
       .then((body) => {
         if (!cancelled) {
           setItems(body.notifications);
@@ -203,7 +207,7 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
     return () => {
       cancelled = true;
     };
-  }, [showMuted, tick, reloadKey, onPending]);
+  }, [withMuted, tick, reloadKey, onPending]);
 
   const act = (id: string, action: "approve" | "dismiss") => {
     setBusy(true);
@@ -292,6 +296,7 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
   ];
   const shown = all.filter(
     (item) =>
+      (showMuted || !item.muted || item.id === linkedId) &&
       (source === ALL || item.source === source) &&
       (severity === ALL || item.severity === severity) &&
       (status === ALL || item.status === status),
@@ -350,6 +355,7 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
           <NotificationCard
             key={item.id}
             item={item}
+            linked={item.id === linkedId}
             busy={busy}
             confirming={confirmApprove === item.id}
             muting={muteFor === item.id}
@@ -421,6 +427,7 @@ export function NotificationsScreen({ onCopy, onToast, onPending }: Notification
 
 interface NotificationCardProps {
   readonly item: HubNotification;
+  readonly linked: boolean;
   readonly busy: boolean;
   readonly confirming: boolean;
   readonly muting: boolean;
@@ -432,8 +439,9 @@ interface NotificationCardProps {
   readonly onMute: (matcher: NotificationMatcher, untilMs: number | null, scope: NotificationMuteScope) => void;
 }
 
-function NotificationCard({
+export function NotificationCard({
   item,
+  linked,
   busy,
   confirming,
   muting,
@@ -449,10 +457,17 @@ function NotificationCard({
   const canDismiss = pending && item.actions.includes("dismiss");
   const lines = diffLines(item);
   const showResult = item.result !== null && (item.status === "applied" || item.status === "failed");
+  const head = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (linked) {
+      head.current?.closest(".notification-card")?.scrollIntoView({ block: "center" });
+    }
+  }, [linked]);
+  const className = ["notification-card", item.muted ? "muted" : "", linked ? "linked" : ""].filter(Boolean).join(" ");
 
   return (
-    <Panel className={item.muted ? "notification-card muted" : "notification-card"}>
-      <div className="notification-head">
+    <Panel className={className}>
+      <div className="notification-head" ref={head} aria-current={linked ? "true" : undefined}>
         <Pill tone={SEVERITY_TONE[item.severity]}>{item.severity}</Pill>
         <Pill tone={STATUS_TONE[item.status]}>{item.status}</Pill>
         {item.muted ? <Pill title="A mute rule with scope all matched">muted</Pill> : null}
