@@ -14,6 +14,7 @@ use crate::schemas::model_descriptor::ModelDescriptor;
 use crate::schemas::model_descriptor_snapshot::ModelDescriptorSnapshot;
 use crate::schemas::upstream_model::UpstreamModel;
 use crate::services::attempt_outcomes::AttemptTracker;
+use crate::services::cache_health::CacheHealth;
 use crate::services::copilot_auto::CopilotAutoRouter;
 use crate::services::copilot_betas::{self, UnsupportedBetas};
 use crate::services::copilot_body_fields::{BodyField, UnsupportedBodyFields};
@@ -158,6 +159,7 @@ struct Inner {
     local_tuner: Arc<LocalTuner>,
     /// The notifications inbox, mutes and sink delivery every source writes through.
     notifier: Arc<Notifier>,
+    cache_health: CacheHealth,
     /// Where this hub reads its settings and writes its files.
     runtime: Arc<HubRuntime>,
     /// This hub's APM exporter, `None` when export is off.
@@ -328,6 +330,7 @@ impl AppState {
             extensions_lock: Mutex::new(()),
             local_tuner: Arc::new(LocalTuner::default()),
             notifier,
+            cache_health: CacheHealth::default(),
             apm: crate::services::apm::Sink::from_vars(&vars),
             runtime: Arc::new(runtime),
         }));
@@ -424,6 +427,11 @@ impl AppState {
     ) {
         self.0.stats.record(outcome);
         self.0.notifier.note_error(outcome);
+        if let Some(notification) = self.0.cache_health.observe(outcome, || self.pricing_book())
+            && self.config().notify.cache_enabled
+        {
+            self.0.notifier.notify(notification);
+        }
         self.extensions()
             .complete(&CompleteCtx::new(outcome, request_state));
     }
@@ -504,6 +512,11 @@ impl AppState {
     }
 
     /// The notifications inbox and dispatcher.
+    #[allow(dead_code, reason = "Smart Auto and the request warning call it next")]
+    pub(crate) fn cache_health(&self) -> &CacheHealth {
+        &self.0.cache_health
+    }
+
     pub fn notifier(&self) -> &Arc<Notifier> {
         &self.0.notifier
     }
@@ -1272,6 +1285,42 @@ mod tests {
 
         assert!(!second.extensions().names().contains(&"upstream-limits"));
         assert_eq!(second.extensions().names().len(), 5);
+    }
+
+    #[test]
+    fn recorded_outcomes_mark_a_broken_cache_and_notify_unless_cache_alerts_are_off() {
+        for (enabled, notified) in [("true", 1), ("false", 0)] {
+            let state = toggle_state(
+                &[
+                    ("LLM_HUB_NOTIFY_CACHE", enabled),
+                    ("LLM_HUB_NOTIFY_DESKTOP", "false"),
+                    ("LLM_HUB_PROFILES", "demo"),
+                    ("LLM_HUB_DEMO_BASE_URL", "http://127.0.0.1:9"),
+                    ("LLM_HUB_DEMO_MODEL_PRICES", "model:10/20/1"),
+                ],
+                None,
+            );
+            for turn in 1..=6 {
+                state.record_outcome(
+                    &RequestOutcome {
+                        profile: "demo".to_owned(),
+                        model_key: "demo/model".to_owned(),
+                        status: 200,
+                        ts_ms: turn * 1000,
+                        tokens_in: 100_000,
+                        uncached_input_tokens: Some(100_000),
+                        worker: Some("worker".to_owned()),
+                        ..RequestOutcome::default()
+                    },
+                    None,
+                );
+            }
+
+            assert!(state.cache_health().is_broken("demo/model", 7000));
+            let listed = state.notifier().list();
+            let cache = listed.iter().filter(|n| n.source == "cache").count();
+            assert_eq!(cache, notified, "LLM_HUB_NOTIFY_CACHE={enabled}");
+        }
     }
 
     #[test]
