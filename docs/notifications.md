@@ -206,6 +206,27 @@ after a restart too when persistence is on. The period is the month of the quota
 the provider reports one, else the calendar month. A step below 100 has severity `warning`, so the
 desktop popup shows it at the default minimum severity. A step of 100 or more is `critical`.
 
+## Broken prompt cache
+
+The hub reads each finished request and marks a model whose prompt cache does not work. It keeps
+this state in memory, so a restart clears it. A request counts as a sample only when all of these
+are true:
+
+- the status is below 400, and the request is not a keep-warm ping
+- the request has a worker: an `x-llm-hub-worker` header or a session id
+- the worker's previous request used the same model at most 5 minutes before
+- the prompt (uncached plus cache read tokens) is at least 20,000 tokens and at least 70% of the
+  previous one
+- the model's price has a cache read price. A listed price without one gets the default of 10% of
+  the input price.
+
+A sample is bad when the cache read tokens are less than half of the prompt. 5 bad samples in a row
+for one `<profile>/<model>`, over all workers, mark the model for 1 hour. One good sample resets the
+count and clears the mark. At each new mark the hub logs one error and sends one `critical`
+notification from source `cache`, with the extra cost of those 5 turns against cached turns.
+`LLM_HUB_NOTIFY_CACHE=false` stops the notification, not the mark or the log. The mark does not
+change routing by itself.
+
 ## HTTP API
 
 These routes follow the `/api/*` auth rule: with hub auth on, send the key as
