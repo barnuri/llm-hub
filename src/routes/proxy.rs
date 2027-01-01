@@ -64,6 +64,7 @@ use crate::services::apm;
 use crate::services::attempt_outcomes::{classify_test_output, last_tool_result_text};
 use crate::services::body_transform::BodyTransform;
 use crate::services::buffered_reply_stream::BufferedReplyStream;
+use crate::services::cache_warning;
 use crate::services::copilot_auto::{
     AutoInput, AutoTier, AutoUpstream, CHAT_ENDPOINT, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT,
     bare_path, estimated_prompt_tokens, estimated_text_tokens,
@@ -559,6 +560,12 @@ async fn attempt_loop_inner(
             let body = std::mem::take(&mut attempt.body);
             attempt.body = media_fallback::convert(state, attempt.path.as_str(), body).await;
         }
+        // Smart Auto avoids a broken model itself, so only a named model is warned about.
+        let broken_cache = smart.is_none() && cache_warning::check(state, &qualified);
+        if broken_cache && config.cache_warning_prompt {
+            let body = std::mem::take(&mut attempt.body);
+            attempt.body = cache_warning::add_prompt_line(attempt.path.as_str(), body);
+        }
         clamp_known_output_cap(state, model_id, &mut attempt);
         strip_refused_fields(state, model_id, &mut attempt);
         let target = AttemptTarget {
@@ -837,6 +844,13 @@ async fn attempt_loop_inner(
                         }
                     };
                     out = client_changes.apply(out).await;
+                    if broken_cache {
+                        insert_header(
+                            out.headers_mut(),
+                            cache_warning::HEADER,
+                            &cache_warning::header_value(&qualified),
+                        );
+                    }
                     if let Some(pick) = &auto {
                         insert_header(out.headers_mut(), HEADER_AUTO_PICK, &pick.pick);
                         insert_header(out.headers_mut(), HEADER_AUTO_REASON, &pick.reason);
@@ -12653,6 +12667,64 @@ mod tests {
                 let team = ctx.state().get::<Team>().map_or("none", |team| team.0);
                 self.0.lock().unwrap().push((team.to_owned(), ctx.status()));
             }
+        }
+
+        /// One Responses request to `PLAIN_ID`: its warning header and the body sent upstream.
+        async fn cache_warning_request(copilot: &Copilot) -> (Option<String>, String) {
+            let body = json!({"model": format!("{PROFILE}/{PLAIN_ID}"), "input": "hi"}).to_string();
+            let response = attempt_loop(
+                &copilot.state,
+                Method::POST,
+                "/v1/responses",
+                &client_headers(),
+                Bytes::from(body),
+                RouteKind::OpenAi,
+            )
+            .await
+            .unwrap();
+            let header = response
+                .headers()
+                .get(cache_warning::HEADER)
+                .map(|value| value.to_str().unwrap().to_owned());
+            let sent = copilot.upstream.received_requests().await.unwrap();
+            let sent = String::from_utf8(sent.last().unwrap().body.clone()).unwrap();
+            (header, sent)
+        }
+
+        #[tokio::test]
+        async fn cache_warning_marks_only_a_broken_model_and_edits_the_prompt_only_when_on() {
+            let copilot = copilot().await;
+            Mock::given(method("POST"))
+                .and(path(RESPONSES_ENDPOINT))
+                .respond_with(ResponseTemplate::new(200).set_body_json(responses_text_reply("ok")))
+                .mount(&copilot.upstream)
+                .await;
+            let model = format!("{PROFILE}/{PLAIN_ID}");
+
+            let (header, healthy) = cache_warning_request(&copilot).await;
+            assert_eq!(header, None);
+
+            let now = crate::services::store::now_ms();
+            copilot.state.cache_health().mark_broken(&model, now);
+            let (header, off) = cache_warning_request(&copilot).await;
+            assert_eq!(header, Some(cache_warning::header_value(&model)));
+            assert_eq!(off, healthy);
+            // The request took the one warning of this mark, so no later request logs again.
+            assert!(
+                copilot
+                    .state
+                    .cache_health()
+                    .take_warning(&model, now)
+                    .is_none()
+            );
+            let listed = copilot.state.notifier().list();
+            assert_eq!(listed.iter().filter(|n| n.source == "cache").count(), 1);
+
+            let mut config = (*copilot.state.config()).clone();
+            config.cache_warning_prompt = true;
+            copilot.state.swap_config(config).unwrap();
+            let (_, on) = cache_warning_request(&copilot).await;
+            assert_eq!(on.matches(cache_warning::PROMPT_LINE).count(), 1);
         }
 
         #[tokio::test]

@@ -36,7 +36,6 @@ struct Model {
 struct Mark {
     until_ms: u64,
     warned: bool,
-    #[allow(dead_code, reason = "the request warning reads it next")]
     notification: Notification,
 }
 
@@ -59,7 +58,6 @@ impl CacheHealth {
 
     /// True while the mark of `model_key` is live.
     #[must_use]
-    #[allow(dead_code, reason = "Smart Auto and the request warning call it next")]
     pub fn is_broken(&self, model_key: &str, now_ms: u64) -> bool {
         self.lock()
             .models
@@ -70,7 +68,6 @@ impl CacheHealth {
 
     /// The notification of the live mark, once per mark, for a caller that warns about a use.
     #[must_use]
-    #[allow(dead_code, reason = "the request warning calls it next")]
     pub fn take_warning(&self, model_key: &str, now_ms: u64) -> Option<Notification> {
         let mut tables = self.lock();
         let mark = tables
@@ -195,6 +192,23 @@ fn notification(model: &str, profile: &str, now_ms: u64, wasted_usd: f64) -> Not
         updated_ms: now_ms,
         result: None,
         muted: false,
+    }
+}
+
+#[cfg(test)]
+impl CacheHealth {
+    /// Marks `model_key` as five bad turns would.
+    pub(crate) fn mark_broken(&self, model_key: &str, now_ms: u64) {
+        let profile = model_key.split('/').next().unwrap_or_default();
+        self.lock()
+            .models
+            .entry(model_key.to_owned())
+            .or_default()
+            .mark = Some(Mark {
+            until_ms: now_ms + BROKEN_MS,
+            warned: false,
+            notification: notification(model_key, profile, now_ms, 0.0),
+        });
     }
 }
 

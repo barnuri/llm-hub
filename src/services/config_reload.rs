@@ -166,6 +166,7 @@ mod tests {
             keep_warm: KeepWarmConfig::default(),
             media_fallback: crate::configs::MediaFallbackConfig::default(),
             pricing: TokenRates::default(),
+            cache_warning_prompt: false,
             local_tuner_enabled: false,
             notify: crate::configs::NotifyConfig::default(),
             budget_monthly_usd: None,

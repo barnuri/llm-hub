@@ -12,6 +12,7 @@ pub mod bounded_ring;
 pub mod buffered_reply_stream;
 pub mod cache_health;
 pub mod cache_stats;
+pub mod cache_warning;
 pub mod compaction_stats;
 pub mod config_reload;
 pub mod copilot_auto;

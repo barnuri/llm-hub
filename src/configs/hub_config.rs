@@ -100,6 +100,8 @@ pub struct HubConfig {
     pub keep_warm: KeepWarmConfig,
     /// Media parts converted to text for text-only models. Off by default.
     pub media_fallback: MediaFallbackConfig,
+    /// Tells the model, in its system prompt, that its prompt cache does not work.
+    pub cache_warning_prompt: bool,
     /// Global USD/1M token defaults when a profile/model has no rates.
     pub pricing: crate::configs::TokenRates,
     /// `LLM_HUB_LOCAL_TUNER`, off by default: run the local model probe and its proposals.
@@ -352,6 +354,7 @@ impl HubConfig {
             keep_warm,
             media_fallback,
             pricing,
+            cache_warning_prompt: get("CACHE_WARNING_PROMPT").is_some_and(|v| is_truthy(&v)),
             local_tuner_enabled: get("LOCAL_TUNER").is_some_and(|v| is_truthy(&v)),
             notify,
             budget_monthly_usd: parse_budget_usd(get("BUDGET_MONTHLY_USD"), "BUDGET_MONTHLY_USD")?,
