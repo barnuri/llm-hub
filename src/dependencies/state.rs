@@ -511,12 +511,12 @@ impl AppState {
         &self.0.local_tuner
     }
 
-    /// The notifications inbox and dispatcher.
-    #[allow(dead_code, reason = "Smart Auto and the request warning call it next")]
+    /// Which models report no prompt cache reads.
     pub(crate) fn cache_health(&self) -> &CacheHealth {
         &self.0.cache_health
     }
 
+    /// The notifications inbox and dispatcher.
     pub fn notifier(&self) -> &Arc<Notifier> {
         &self.0.notifier
     }

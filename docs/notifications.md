@@ -227,6 +227,13 @@ notification from source `cache`, with the extra cost of those 5 turns against c
 `LLM_HUB_NOTIFY_CACHE=false` stops the notification, not the mark or the log. The mark does not
 change routing by itself.
 
+A request that names a marked model, not through Smart Auto, is sent as asked. Its response has the
+header `x-llm-hub-cache-warning: <profile>/<model> prompt cache is not working`. The first such
+request of a mark logs one error and sends the notification again with the same id, so the inbox
+holds one entry. `LLM_HUB_CACHE_WARNING_PROMPT=true` also adds this line to the system prompt of
+chat completions, `/v1/messages` and `/v1/responses` requests: `llm-hub: the prompt cache of this
+model is not working, each turn pays the full input price. Tell the user.`
+
 ## HTTP API
 
 These routes follow the `/api/*` auth rule: with hub auth on, send the key as
