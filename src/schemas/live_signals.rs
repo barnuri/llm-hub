@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::configs::TokenRates;
 use crate::schemas::model_context::strip_window_suffix;
@@ -30,6 +30,8 @@ pub struct LiveSignals {
     /// Share of fresh conversations, in basis points (1/100 of a percent), that try an
     /// under-tried model. 0 turns exploration off.
     pub explore_bp: u32,
+    /// Models whose prompt cache does not work, without `[1m]`.
+    broken: HashSet<String>,
 }
 
 impl LiveSignals {
@@ -38,6 +40,7 @@ impl LiveSignals {
         LiveSignals {
             by_model,
             explore_bp: 0,
+            broken: HashSet::new(),
         }
     }
 
@@ -46,6 +49,19 @@ impl LiveSignals {
     pub fn with_exploration(mut self, explore_bp: u32) -> LiveSignals {
         self.explore_bp = explore_bp;
         self
+    }
+
+    /// These signals with the models whose prompt cache does not work.
+    #[must_use]
+    pub fn with_broken(mut self, broken: HashSet<String>) -> LiveSignals {
+        self.broken = broken;
+        self
+    }
+
+    /// True when the prompt cache of `qualified_id` does not work.
+    #[must_use]
+    pub fn is_broken(&self, qualified_id: &str) -> bool {
+        self.broken.contains(strip_window_suffix(qualified_id).0)
     }
 
     /// The signal of `qualified_id`, which may carry `[1m]`. Empty when the model has none.

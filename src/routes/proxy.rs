@@ -1416,6 +1416,7 @@ fn resolve_hub(
             admits: &|id: &str| {
                 profiles.as_ref().is_none_or(|filter| filter.allows(id))
                     && !live.unavailable.contains(strip_window_suffix(id).0)
+                    && !live.signals.is_broken(id)
             },
         },
         &|profile: &str| {

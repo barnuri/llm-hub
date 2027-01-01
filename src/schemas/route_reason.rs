@@ -17,6 +17,8 @@ pub enum RouteReason {
     UserPinned,
     /// A fresh conversation tried an under-tried model of the best model's quality band.
     Exploration,
+    /// The kept model was left because its prompt cache does not work.
+    CacheBroken,
 }
 
 impl RouteReason {
@@ -32,6 +34,7 @@ impl RouteReason {
             RouteReason::UserDirective => "user_directive",
             RouteReason::UserPinned => "user_pinned",
             RouteReason::Exploration => "exploration",
+            RouteReason::CacheBroken => "cache_broken",
         }
     }
 }
@@ -54,6 +57,7 @@ mod tests {
             (RouteReason::UserDirective, "user_directive"),
             (RouteReason::UserPinned, "user_pinned"),
             (RouteReason::Exploration, "exploration"),
+            (RouteReason::CacheBroken, "cache_broken"),
         ];
 
         for (reason, code) in cases {

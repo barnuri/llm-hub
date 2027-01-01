@@ -229,6 +229,21 @@ impl SmartAutoRouter {
         Some(choice)
     }
 
+    /// The pool without the models whose prompt cache does not work, or the whole pool when
+    /// that would leave none.
+    fn healthy<'a>(pool: &[&'a ModelDescriptor], live: &LiveSignals) -> Vec<&'a ModelDescriptor> {
+        let healthy: Vec<&ModelDescriptor> = pool
+            .iter()
+            .copied()
+            .filter(|model| !live.is_broken(&model.qualified_id))
+            .collect();
+        if healthy.is_empty() {
+            pool.to_vec()
+        } else {
+            healthy
+        }
+    }
+
     /// The role of the turn, naming a custom cue as the reason when one set the role.
     fn turn(signals: &TurnSignals, policy: &SmartAutoPolicy) -> RoleDecision {
         let mut turn = SmartAutoRoles::classify_user_text(signals, policy.role);
@@ -302,6 +317,9 @@ impl SmartAutoRouter {
                     })
             }
         };
+        // A kept model is looked up in the whole pool, so a tool loop can stay on a broken one.
+        let healthy = Self::healthy(pool, live);
+        let pool = healthy.as_slice();
         let (pinned, pinned_role, pinned_plan_backed, affinity, key) = match pin {
             Ok(found) => found,
             Err(miss) => {
@@ -345,6 +363,21 @@ impl SmartAutoRouter {
             });
         }
         let turn = Self::turn(signals, policy);
+        if Self::find(pool, &pinned.qualified_id).is_none() {
+            let incumbent = Self::incumbent(pool, anchor, turn.role, now);
+            let (model, _) = Self::pick(
+                pool,
+                tier,
+                turn,
+                incumbent,
+                usage,
+                live,
+                task_id,
+                task_scores,
+                RouteReason::CacheBroken,
+            )?;
+            return Some(Choice::routed(model, turn, RouteReason::CacheBroken, None));
+        }
         if user_pin {
             return Some(Choice {
                 user_pin,
@@ -557,7 +590,7 @@ impl SmartAutoRouter {
         limit: usize,
     ) -> Vec<String> {
         let taken: Vec<&str> = taken.iter().map(|id| strip_window_suffix(id).0).collect();
-        let mut ranked: Vec<&ModelDescriptor> = pool
+        let mut ranked: Vec<&ModelDescriptor> = Self::healthy(pool, live)
             .iter()
             .copied()
             .filter(|model| !taken.contains(&strip_window_suffix(&model.qualified_id).0))
@@ -839,6 +872,89 @@ mod tests {
         let key = key(&policy(SmartAutoTier::Balance));
         assert!(affinity.commit(&key, model, role, plan_backed, 1, now));
         affinity
+    }
+
+    fn route_with_broken<'a>(
+        pool: &[&'a ModelDescriptor],
+        affinity: &SmartAutoAffinity,
+        turn: &TurnSignals,
+        broken: &[&str],
+        now: Instant,
+    ) -> RouteDecision<'a> {
+        let policy = policy(SmartAutoTier::Balance);
+        let key = key(&policy);
+        let live =
+            LiveSignals::default().with_broken(broken.iter().map(|id| (*id).to_owned()).collect());
+        SmartAutoRouter::route(
+            pool,
+            &policy,
+            turn,
+            Some((affinity, &key)),
+            &HashMap::new(),
+            &live,
+            None,
+            &HashMap::new(),
+            None,
+            now,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_broken_model_is_not_picked_unless_every_model_is_broken() {
+        let owned = models(&[HAIKU, OPUS, SONNET]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let (now, empty) = (Instant::now(), SmartAutoAffinity::new());
+        let turn = signals(PLANNING_TEXT, 2, false);
+
+        let usual = route_with_broken(&pool, &empty, &turn, &[], now);
+        let avoided = route_with_broken(&pool, &empty, &turn, &[OPUS], now);
+        let all = route_with_broken(&pool, &empty, &turn, &[HAIKU, OPUS, SONNET], now);
+
+        assert_eq!(usual.model.qualified_id, OPUS);
+        assert_ne!(avoided.model.qualified_id, OPUS);
+        assert_eq!(all.model.qualified_id, OPUS);
+    }
+
+    #[test]
+    fn a_broken_kept_model_is_released_except_in_a_tool_loop() {
+        let owned = models(&[HAIKU, OPUS, SONNET]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let now = Instant::now();
+        let affinity = pinned_store(OPUS, WorkRole::Planning, false, now);
+        affinity.mark_user_pin(&key(&policy(SmartAutoTier::Balance)), OPUS);
+
+        let loop_turn = signals(PLANNING_TEXT, 2, true);
+        let kept = route_with_broken(&pool, &affinity, &loop_turn, &[OPUS], now);
+        let user_turn = signals(PLANNING_TEXT, 2, false);
+        let released = route_with_broken(&pool, &affinity, &user_turn, &[OPUS], now);
+
+        assert_eq!(kept.model.qualified_id, OPUS);
+        assert_eq!(kept.reason, RouteReason::ToolContinuationReplay);
+        assert_ne!(released.model.qualified_id, OPUS);
+        assert_eq!(released.reason, RouteReason::CacheBroken);
+        assert!(!released.user_pin);
+    }
+
+    #[test]
+    fn runners_up_skip_broken_models() {
+        let owned = models(&[HAIKU, OPUS, SONNET]);
+        let pool: Vec<&ModelDescriptor> = owned.iter().collect();
+        let live = LiveSignals::default().with_broken([OPUS.to_owned()].into());
+
+        let after = SmartAutoRouter::runners_up(
+            &pool,
+            SmartAutoTier::Balance,
+            SmartAutoRouter::CHEAP_WORK,
+            &[HAIKU.to_owned()],
+            &HashMap::new(),
+            &live,
+            None,
+            &HashMap::new(),
+            5,
+        );
+
+        assert_eq!(after, vec![SONNET.to_owned()]);
     }
 
     #[test]

@@ -76,9 +76,16 @@ impl SmartAutoLive {
                 },
             );
         }
+        let now_ms = now_ms();
+        let broken = by_model
+            .keys()
+            .filter(|id| state.cache_health().is_broken(id, now_ms))
+            .cloned()
+            .collect();
         CollectedSignals {
             signals: LiveSignals::new(by_model)
-                .with_exploration(state.config().smart_auto_explore_bp),
+                .with_exploration(state.config().smart_auto_explore_bp)
+                .with_broken(broken),
             unavailable,
         }
     }
