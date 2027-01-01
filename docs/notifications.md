@@ -80,7 +80,7 @@ A notification reaches the sinks only when all of these hold:
 
 | Sink | Turn on | What it does |
 |---|---|---|
-| Desktop | On by default. `LLM_HUB_NOTIFY_DESKTOP=false` turns it off. | Shows a native popup with the title and body (capped at 120 and 400 characters). macOS runs `osascript -e 'display notification …'`. Linux runs `notify-send --app-name=llm-hub`. Windows runs `powershell` with a toast script. Other systems have no popup. |
+| Desktop | On by default. `LLM_HUB_NOTIFY_DESKTOP=false` turns it off. | Shows a native popup with the title and body (capped at 120 and 400 characters). macOS runs `terminal-notifier` when it is installed, and a click opens `http://127.0.0.1:<port>/notifications?id=<id>`, which scrolls to that card and highlights it, also when it is muted. The hub looks on `PATH`, then in `/opt/homebrew/bin` and `/usr/local/bin`. Without the tool, or when it fails, macOS runs `osascript -e 'display notification …'`, which has no click action. Linux runs `notify-send --app-name=llm-hub`. Windows runs `powershell` with a toast script. Other systems have no popup. |
 | Webhook | `LLM_HUB_NOTIFY_WEBHOOK_URL` (`http://` or `https://`) | POSTs the notification as JSON. An answer other than 2xx counts as a failure. |
 | Command | `LLM_HUB_NOTIFY_COMMAND` | Runs the command with the notification as JSON on stdin. The hub splits the value like a shell (quotes work, `~/` is expanded) and runs the program directly, without a shell. A non-zero exit counts as a failure. |
 
@@ -113,7 +113,7 @@ The status check reads the environment and the file system only. It starts no pr
 
 | OS | Fix steps |
 |---|---|
-| macOS | 1. Open System Settings > Notifications, select "Script Editor" and allow notifications (**Run**: `open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"`). 2. Turn off Focus (Do Not Disturb) in Control Center. 3. Send a test popup (**Run**), then press "I saw it". |
+| macOS | Without `terminal-notifier`, the first step is `brew install terminal-notifier` (Copy only). Then: 1. Open System Settings > Notifications, select "terminal-notifier" ("Script Editor" without the tool) and allow notifications (**Run**: `open "x-apple.systempreferences:com.apple.Notifications-Settings.extension"`). 2. Turn off Focus (Do Not Disturb) in Control Center. 3. Send a test popup (**Run**), then press "I saw it". |
 | Linux | 1. Install libnotify: `sudo apt install libnotify-bin` (Debian, Ubuntu) or `sudo dnf install libnotify` (Fedora, RHEL). 2. Run the hub in your desktop session. For a systemd user service: `systemctl --user import-environment DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY`. 3. Send a test popup (**Run**), then press "I saw it". |
 | Windows | 1. Turn on notifications in Settings > System > Notifications, and allow Windows PowerShell (**Run**: `start ms-settings:notifications`). 2. Turn off Do not disturb. 3. Send a test popup (**Run**), then press "I saw it". |
 | Other | Desktop popups are not supported. Use `LLM_HUB_NOTIFY_WEBHOOK_URL` or `LLM_HUB_NOTIFY_COMMAND`. |
