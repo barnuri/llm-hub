@@ -10,6 +10,7 @@ use crate::schemas::notification::{
 use crate::services::harness::is_keep_warm;
 use crate::services::pricing::PricingBook;
 use crate::services::stats::{RequestOutcome, uncached_input_for};
+use crate::services::store::now_ms;
 
 const WARM_GAP_MS: u64 = 5 * 60 * 1000;
 const BROKEN_MS: u64 = 60 * 60 * 1000;
@@ -96,7 +97,11 @@ impl CacheHealth {
         let model = strip_window_suffix(&outcome.model_key).0;
         let uncached = uncached_input_for(outcome);
         let prompt_tokens = uncached + outcome.cache_read_tokens;
-        let now = outcome.ts_ms;
+        // Most request paths leave the time to the store, which stamps it later.
+        let now = match outcome.ts_ms {
+            0 => now_ms(),
+            ts_ms => ts_ms,
+        };
         let previous = self.remember(worker, model, now, prompt_tokens)?;
         if previous.model != model
             || now.saturating_sub(previous.ts_ms) > WARM_GAP_MS
@@ -311,6 +316,19 @@ mod tests {
 
         assert_eq!(warning.id, sent[0].id);
         assert!(health.take_warning(MODEL, 6 * MINUTE).is_none());
+    }
+
+    #[test]
+    fn an_outcome_without_a_time_is_stamped_now() {
+        let health = CacheHealth::default();
+        let mut turns = bad_turns(5);
+        for turn in &mut turns {
+            turn.ts_ms = 0;
+        }
+
+        assert_eq!(feed(&health, &turns).len(), 1);
+
+        assert!(health.is_broken(MODEL, now_ms()));
     }
 
     #[test]

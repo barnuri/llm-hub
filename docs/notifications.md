@@ -213,7 +213,7 @@ this state in memory, so a restart clears it. A request counts as a sample only 
 are true:
 
 - the status is below 400, and the request is not a keep-warm ping
-- the request has a worker: an `x-llm-hub-worker` header or a session id
+- the request has a session id. A Smart Auto request can use an `x-llm-hub-worker` header instead.
 - the worker's previous request used the same model at most 5 minutes before
 - the prompt (uncached plus cache read tokens) is at least 20,000 tokens and at least 70% of the
   previous one
